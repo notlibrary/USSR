@@ -1251,7 +1251,7 @@ If key pressed then menu appears
 Make it work both uefi and legacy bios
 bootloader prompt offers some options set timeout select non-default ascii art etc
 ascii art:
-```
+
 
         /\      /\
       <~  ~>  <~  ~>
@@ -1271,5 +1271,4 @@ ascii art:
  | |\/| |\___ \| |  | |
  | |  | |____) | |__| |
  |_|  |_|_____/|_____/
-```
  
