@@ -90,6 +90,18 @@ Run the QEMU account checks with `python src/moscow/tools/accounts_test.py`.
 
 ## Build and run
 
+Moscow shows its ASCII splash for five seconds on both BIOS and UEFI.
+Press **Space** during the splash to continue immediately, select
+single-user mode, reboot, or enter the bootloader prompt. Single-user
+mode starts the Rush console after the usual login and skips the
+automatic Kremlin launch.
+
+At `boot>`, use `help` to list commands. `timeout 0` through `timeout 60`
+sets the countdown in seconds, and `art default` or `art minimal`
+selects the splash. These settings apply to the current boot only.
+Use `splash` to restart the countdown with your choices, or `menu` to
+return to the menu. The prompt also accepts `boot`, `single`, and `reboot`.
+
 Needs GNU make, NASM, QEMU and a built `ussr` (it compiles the `.su` files
 and makes the disk with Stalin and Belarus); on Windows, make runs in WSL:
 

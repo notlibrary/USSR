@@ -138,6 +138,8 @@ msg_read1:   db "Moscow: cannot read stage 2", 13, 10, 0
 ; long mode, and the files are read with the ATA driver below.
 
 stage2:
+        mov dword [BOOTINFO + BI_SINGLE_USER], 0
+        call boot_menu
         mov si, msg_hello
         call bios_print
 
@@ -1034,5 +1036,7 @@ msg_long:    db "Moscow boot: long mode", 13, 10, 0
 msg_loaded:  db "Moscow boot: files loaded from 1 MiB, starting the runtime", 13, 10, 0
 msg_disk:    db "Moscow boot: disk read error", 13, 10, 0
 msg_toc:     db "Moscow boot: no file table (MOSCOWFS)", 13, 10, 0
+
+        %include "bootmenu.inc"
 
         times (1 + STAGE2_SECTORS) * 512 - ($ - $$) db 0

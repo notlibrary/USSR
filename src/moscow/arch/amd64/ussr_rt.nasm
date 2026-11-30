@@ -246,6 +246,12 @@ start:
         call env_init
         sti
         mov rbx, [boot_info]
+        cmp dword [rbx + BI_SINGLE_USER], 1
+        jne .input
+        mov esi, env_single_user
+        mov edi, val_single_user
+        call env_set_z
+.input:
         cmp dword [rbx + BI_UEFI], 1
         je .uefi_usb
         mov edi, val_input_legacy
@@ -8219,6 +8225,8 @@ msg_boot_legacy: db "Moscow runtime: legacy boot; xHCI probe skipped", 10, 0
 msg_boot_usb_probe: db "Moscow runtime: probing xHCI after UEFI handoff", 10, 0
 msg_boot_usb_missing: db "Moscow runtime: no xHCI USB boot keyboard", 10, 0
 msg_boot_usb_detail: db "  xHCI: ", 0
+env_single_user:   db "USSR_SINGLE_USER", 0
+val_single_user:   db "1", 0
 env_usb_input:     db "USSR_USB_INPUT", 0
 val_input_legacy:  db "legacy boot, xHCI probe skipped", 0
 val_input_missing: db "no xHCI USB boot keyboard detected", 0

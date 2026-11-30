@@ -70,7 +70,8 @@ BI_FB_FORMAT    equ 0x848               ; u64: 1 blue first (BGRX), 0 red first
 BI_RAMDISK_BASE equ 0x850
 BI_RAMDISK_BYTES equ 0x858
 BI_UEFI         equ 0x860               ; u32: native UEFI boot
-BI_END          equ 0x864
+BI_SINGLE_USER  equ 0x864               ; u32: select the console at boot
+BI_END          equ 0x868
 EDD_SIZE        equ 74
 CD_BUFFER       equ 0x70000             ; stage 2: one 2048-byte block of the CD
 ELTORITO_TABLE  equ 0x7c00 + 8          ; the boot information table, in stage 1
