@@ -269,15 +269,18 @@ Lenin runs on a hosted `ussr`, and in Moscow on its `/bin/ussr`: OpenSSL for the
 models' HTTPS, and `posix_spawn` to run each test as a program, Moscow having no
 shell.
 
-## The 5 main USSR tracks
+## The eightfold path main USSR tracks
 
-The project now has five main tracks(approved ways of using), with the Moscow OS kernel underneath:
+The project now has eight main tracks(approved ways of using), with the Moscow OS kernel underneath:
 
 1. The ROUND stack forum: Ryazan, Ukraine, Novgorod, Omsk and Dubna
 2. The Kremlin GUI desktop and its apps, with the USSR shell
 3. Lenin, the neuroslop code refining and enrichment AI agent
 4. Making moscow self sufficient able to build new version of itself with it's own tools 
-5. Deep network stack services(SSHD, FTPD, DNS) whole that network OS must have
+5. Deep network stack services(SSHD, FTPD, DNS and more) whole that network OS must have
+6. Switching to USSR from other OS
+7. Operating KGB markdown knowledge base
+8. The eighth path that I do not know but that is good
 
 ## The project is complete
 
