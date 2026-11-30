@@ -1637,9 +1637,11 @@ init(ret): arg_cnt arg_vec [
         print(_): "Moscow: login ended."
         k_halt(_):
     ]
+    getenv(single_user): "USSR_SINGLE_USER"
+    if(_): {single_user = "1"} [ print(_): "moscow: single-user mode, starting the console" ]
     # an installed system starts with the desktop, the shell after it;
     # a key within 3 seconds (the keyboard or the serial line) skips it
-    if(_): {mo_role = "ted" && gui_desktop && gui_lib != null} [
+    if(_): {single_user != "1" && mo_role = "ted" && gui_desktop && gui_lib != null} [
         print(_): "moscow: the desktop, Kremlin, in 3 seconds (a key: the shell)"
         mo_key_within(skip): 300
         if(_): skip [ print(_): "moscow: no desktop" ]

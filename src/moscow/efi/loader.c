@@ -30,6 +30,7 @@ typedef unsigned long long u64;
 typedef u64 UINTN;
 typedef u64 EFI_STATUS;
 typedef void *EFI_HANDLE;
+typedef void *EFI_EVENT;
 typedef u16 CHAR16;
 
 #define EFIAPI __attribute__((ms_abi))
@@ -64,7 +65,8 @@ typedef u16 CHAR16;
 #define BI_RAMDISK_BASE 0x850
 #define BI_RAMDISK_BYTES 0x858
 #define BI_UEFI         0x860
-#define BI_END          0x864
+#define BI_SINGLE_USER  0x864
+#define BI_END          0x868
 
 typedef struct { u32 a; u16 b, c; u8 d[8]; } EFI_GUID;
 
@@ -73,6 +75,23 @@ typedef struct
     u64 Signature;
     u32 Revision, HeaderSize, CRC32, Reserved;
 } EFI_TABLE_HEADER;
+
+typedef struct { u16 ScanCode; CHAR16 UnicodeChar; } EFI_INPUT_KEY;
+
+typedef struct EFI_SIMPLE_TEXT_INPUT_PROTOCOL
+{
+    void *Reset;
+    EFI_STATUS (EFIAPI *ReadKeyStroke)(struct EFI_SIMPLE_TEXT_INPUT_PROTOCOL *,
+                                       EFI_INPUT_KEY *);
+    EFI_EVENT WaitForKey;
+} EFI_SIMPLE_TEXT_INPUT_PROTOCOL;
+
+typedef struct
+{
+    EFI_TABLE_HEADER Hdr;
+    void *TimeServices[4], *VirtualServices[2], *VariableServices[4];
+    void (EFIAPI *ResetSystem)(int, EFI_STATUS, UINTN, void *);
+} EFI_RUNTIME_SERVICES;
 
 typedef struct EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL
 {
@@ -103,7 +122,12 @@ typedef struct
     EFI_STATUS (EFIAPI *GetMemoryMap)(UINTN *, EFI_MEMORY_DESCRIPTOR *, UINTN *, UINTN *, u32 *);
     EFI_STATUS (EFIAPI *AllocatePool)(int, UINTN, void **);
     EFI_STATUS (EFIAPI *FreePool)(void *);
-    void *CreateEvent, *SetTimer, *WaitForEvent, *SignalEvent, *CloseEvent, *CheckEvent;
+    EFI_STATUS (EFIAPI *CreateEvent)(u32, UINTN, void *, void *, EFI_EVENT *);
+    EFI_STATUS (EFIAPI *SetTimer)(EFI_EVENT, int, u64);
+    EFI_STATUS (EFIAPI *WaitForEvent)(UINTN, EFI_EVENT *, UINTN *);
+    void *SignalEvent;
+    EFI_STATUS (EFIAPI *CloseEvent)(EFI_EVENT);
+    void *CheckEvent;
     void *InstallProtocolInterface, *ReinstallProtocolInterface, *UninstallProtocolInterface;
     EFI_STATUS (EFIAPI *HandleProtocol)(EFI_HANDLE, EFI_GUID *, void **);
     void *Reserved, *RegisterProtocolNotify, *LocateHandle, *LocateDevicePath;
@@ -126,12 +150,12 @@ typedef struct
     CHAR16 *FirmwareVendor;
     u32 FirmwareRevision;
     EFI_HANDLE ConsoleInHandle;
-    void *ConIn;
+    EFI_SIMPLE_TEXT_INPUT_PROTOCOL *ConIn;
     EFI_HANDLE ConsoleOutHandle;
     EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL *ConOut;
     EFI_HANDLE StandardErrorHandle;
     void *StdErr;
-    void *RuntimeServices;
+    EFI_RUNTIME_SERVICES *RuntimeServices;
     EFI_BOOT_SERVICES *BootServices;
     UINTN NumberOfTableEntries;
     EFI_CONFIGURATION_TABLE *ConfigurationTable;
@@ -273,26 +297,212 @@ static void serial_putc(char c)
 static void say(const char *text)
 {
     CHAR16 buf[160];
-    int n = 0;
-    const char *p;
-    if (st == 0 || bs == 0)
+    if (st == 0 || bs == 0 || st->ConOut == 0)
     {
-        for (p = text; *p; ++p)
+        for (; *text; ++text)
         {
-            if (*p == '\n')
+            if (*text == '\n')
                 serial_putc('\r');
-            serial_putc(*p);
+            serial_putc(*text);
         }
         return;
     }
-    for (p = text; *p && n < 156; ++p)
+    while (*text)
     {
-        if (*p == '\n')
-            buf[n++] = '\r';
-        buf[n++] = (CHAR16)(u8)*p;
+        int n = 0;
+        while (*text && n < 157)
+        {
+            if (*text == '\n')
+                buf[n++] = '\r';
+            buf[n++] = (CHAR16)(u8)*text++;
+        }
+        buf[n] = 0;
+        st->ConOut->OutputString(st->ConOut, buf);
     }
-    buf[n] = 0;
-    st->ConOut->OutputString(st->ConOut, buf);
+}
+
+static const char boot_art_default[] =
+    "\n"
+    "       /\\      /\\\n"
+    "     <~  ~>  <~  ~>\n"
+    "      |/\\|    |/\\|\n"
+    "       /\\      /\\\n"
+    "      #  \\    /`-\\\n"
+    "     / ###\\  /`--_\\\n"
+    "   ,#     ##.`---__`.\n"
+    "  /  ####    \\--__ ~ \\\n"
+    "  #      #####__  ~~~~|\n"
+    "  \\#####     /  ~~~~~/\n"
+    "   `_____#####_~~---_'\n"
+    "\n"
+    " __  __  _____ _____\n"
+    "|  \\/  |/ ____|  __ \\\n"
+    "| \\  / | (___ | |  | |\n"
+    "| |\\/| |\\___ \\| |  | |\n"
+    "| |  | |____) | |__| |\n"
+    "|_|  |_|_____/|_____/\n";
+
+/* Return ASCII or 0 when nothing relevant is queued. */
+static int boot_key(void)
+{
+    EFI_INPUT_KEY key;
+    if (!st->ConIn || st->ConIn->ReadKeyStroke(st->ConIn, &key) != 0)
+        return 0;
+    if (key.ScanCode == 0x17)
+        return 27;
+    return key.UnicodeChar < 127 ? key.UnicodeChar : 0;
+}
+
+static int boot_key_wait(void)
+{
+    int key;
+    while ((key = boot_key()) == 0)
+        bs->Stall(10000);
+    return key;
+}
+
+static int boot_wait_for_space(unsigned seconds)
+{
+    EFI_EVENT events[2];
+    UINTN index;
+    int menu = 0;
+
+    if (!seconds)
+        return 0;
+    if (!EFI_ERROR(bs->CreateEvent(0x80000000u, 0, 0, 0, &events[0])))
+    {
+        /* EVT_TIMER, TimerRelative, expressed in 100 ns units. */
+        if (!EFI_ERROR(bs->SetTimer(events[0], 2, (u64)seconds * 10000000)))
+        {
+            events[1] = st->ConIn ? st->ConIn->WaitForKey : 0;
+            while (!EFI_ERROR(bs->WaitForEvent(events[1] ? 2 : 1, events, &index)))
+            {
+                if (index == 0)
+                    break;
+                if (boot_key() == ' ')
+                {
+                    menu = 1;
+                    break;
+                }
+            }
+            bs->CloseEvent(events[0]);
+            return menu;
+        }
+        bs->CloseEvent(events[0]);
+    }
+    for (unsigned i = 0; i < seconds * 100; ++i)
+    {
+        if (boot_key() == ' ')
+            return 1;
+        bs->Stall(10000);
+    }
+    return 0;
+}
+
+static void boot_read_line(char line[32])
+{
+    unsigned n = 0;
+    say("boot> ");
+    for (;;)
+    {
+        int key = boot_key_wait();
+        if (key == '\r')
+            break;
+        if (key == '\b' && n != 0)
+        {
+            --n;
+            say("\b \b");
+        }
+        else if (key >= ' ' && key <= '~' && n < 31)
+        {
+            char echo[] = { (char)key, 0 };
+            line[n++] = (char)key;
+            say(echo);
+        }
+    }
+    line[n] = 0;
+    say("\n");
+}
+
+static int boot_equal(const char *a, const char *b)
+{
+    while (*a && *a == *b)
+    {
+        ++a;
+        ++b;
+    }
+    return *a == *b;
+}
+
+static int boot_timeout_value(const char *line)
+{
+    const char *prefix = "timeout ";
+    int value = 0, digits = 0;
+    while (*prefix)
+        if (*line++ != *prefix++)
+            return -1;
+    while (*line >= '0' && *line <= '9' && digits < 2)
+    {
+        value = value * 10 + *line++ - '0';
+        ++digits;
+    }
+    return digits && !*line && value <= 60 ? value : -1;
+}
+
+static void boot_reboot(void)
+{
+    st->RuntimeServices->ResetSystem(0, 0, 0, 0); /* cold reset */
+    say("Firmware did not reboot.\n");
+}
+
+static int boot_menu(void)
+{
+    const char *art = boot_art_default;
+    unsigned timeout = 5;
+
+splash:
+    say(art);
+    say("Press Space for the boot menu.\n");
+    if (!boot_wait_for_space(timeout))
+        return 0;
+
+menu:
+    say("\n1. Continue boot\n2. Boot in single-user mode\n"
+        "3. Reboot\n4. Escape to bootloader prompt\n");
+    for (;;)
+    {
+        int key = boot_key_wait();
+        if (key == '1') return 0;
+        if (key == '2') return 1;
+        if (key == '3') boot_reboot();
+        if (key == '4' || key == 27) break;
+    }
+    for (;;)
+    {
+        char line[32];
+        int value;
+        boot_read_line(line);
+        if (boot_equal(line, "boot")) return 0;
+        if (boot_equal(line, "single")) return 1;
+        if (boot_equal(line, "reboot")) boot_reboot();
+        else if (boot_equal(line, "menu")) goto menu;
+        else if (boot_equal(line, "splash")) goto splash;
+        else if (boot_equal(line, "help"))
+            say("boot, single, reboot, menu, splash\n"
+                "timeout 0..60, art default, art minimal\n");
+        else if ((value = boot_timeout_value(line)) >= 0)
+        {
+            timeout = (unsigned)value;
+            say("Saved for this boot. Type splash to try it.\n");
+        }
+        else if (boot_equal(line, "art default") || boot_equal(line, "art minimal"))
+        {
+            art = boot_equal(line, "art default") ? boot_art_default : "\n=== Moscow ===\n";
+            say("Saved for this boot. Type splash to try it.\n");
+        }
+        else if (*line)
+            say("Unknown command or invalid value. Type help.\n");
+    }
 }
 
 static void say_hex(const char *label, u64 v)
@@ -559,10 +769,12 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *system)
     u32 desc_version;
     u8 *map;
     u64 scratch_at;
+    int single_user;
 
     st = system;
     bs = system->BootServices;
     bs->SetWatchdogTimer(0, 0, 0, 0);
+    single_user = boot_menu();
     say("Moscow UEFI: loader\n");
 
     scratch_at = 0xffffffff;
@@ -619,6 +831,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *system)
     *(u32 *)(bootinfo + BI_MAGIC) = 0x43534f4d;      /* 'MOSC' */
     *(u32 *)(bootinfo + BI_NFILES) = nfiles;
     *(u32 *)(bootinfo + BI_UEFI) = 1;
+    *(u32 *)(bootinfo + BI_SINGLE_USER) = (u32)single_user;
     at = RT_BASE;
     for (i = 0; i < nfiles; ++i)
     {
