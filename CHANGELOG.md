@@ -1,6 +1,6 @@
 # USSR programming language CHANGELOG
 
-## [0.5.1] - 2026-11-31
+## [0.5.1] - 2026-12-1
 
 ### Added
 
