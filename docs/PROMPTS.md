@@ -1237,8 +1237,39 @@ are the same
 
 Add useful utils tha I forgot to mention too
 
+Can you make moscow kernel driver for Realtek PCIe GbE family controller mark it re0
+I'll test it on real hardware when it's done It's located on Asus B450 motherboard
+Use USSR language where possible
 
+Make the bootloader timeout for 5 seconds showing ascii art and wait for space key press
+If key pressed then menu appears
+1. continue boot
+2. boot in single user mode
+3. reboot
+4. escape bootloader prompt
 
+Make it work both uefi and legacy bios
+bootloader prompt offers some options set timeout select non-default ascii art etc
+ascii art:
+```
 
+        /\      /\
+      <~  ~>  <~  ~>
+       |/\|    |/\|
+        /\      /\
+       #  \    /`-\
+      / ###\  /`--_\
+    ,#     ##.`---__`.
+   /  ####    \--__ ~ \
+   #      #####__  ~~~~|
+   \#####     /  ~~~~~/
+    `____#####_~~---_'
 
+  __  __  _____ _____
+ |  \/  |/ ____|  __ \
+ | \  / | (___ | |  | |
+ | |\/| |\___ \| |  | |
+ | |  | |____) | |__| |
+ |_|  |_|_____/|_____/
+```
  
