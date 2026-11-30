@@ -341,7 +341,8 @@ If you think you are the better just do it talk is cheap
 Moscow kernel is not Unix GNU/Linux POSIX Windows or *BSD 
 It's designed specifically to work in heavy AI environment
 It can be called quasi-pseudo WINnix but it's authors do not share this thought
-Also it has full giantic monolith construction there is no difference between world ports/packages and kernel
+Also it is full ultra monolith construction there is no difference between world ports/packages and kernel
+first party and third party
 
 ## Neuroslop and Dunning-Kruger effect
 The point against
