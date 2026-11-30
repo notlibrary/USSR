@@ -1,12 +1,117 @@
 # USSR programming language CHANGELOG
 
-## [0.5.1] - 2026-11-31
+## [0.5.1] - 2026-12-01
 
 ### Added
 
+- Moscow boots with a five-second ASCII splash on UEFI and legacy BIOS. Space
+  opens a menu to continue, start single-user mode, reboot, or enter the
+  bootloader prompt. The prompt can change the timeout or artwork for the
+  current boot. Single-user mode keeps the usual login and skips automatic
+  Kremlin startup. [#179](https://github.com/notlibrary/USSR/pull/179)
+- Moscow supports xHCI USB keyboards and mice under UEFI, including wheel
+  scrolling and middle-click. The boot console reports USB input detection.
+  [#162](https://github.com/notlibrary/USSR/pull/162) · [#164](https://github.com/notlibrary/USSR/pull/164) · [#165](https://github.com/notlibrary/USSR/pull/165)
+- Moscow adds `re0` for supported RTL8111H/RTL8168H-family Gigabit Ethernet
+  controllers. The driver uses the existing DHCP and IPv4 stack and keeps
+  Intel e1000 as a fallback. Verified on an ASUS B450 motherboard. [#178](https://github.com/notlibrary/USSR/pull/178)
+- Moscow supports console accounts in `/etc/passwd`. The `ted` master-admin
+  role can register users with `reguser`. New accounts get a private
+  `/home/<username>` directory. The live system starts as `ted`.
+  [#171](https://github.com/notlibrary/USSR/pull/171) · [#172](https://github.com/notlibrary/USSR/pull/172)
+- Belarus stores file owners and octal permission modes. China adds
+  `chmod`, including recursive `-R`, and `chown`.
+  [#172](https://github.com/notlibrary/USSR/pull/172)
+- China ships precompiled utilities for file operations, text inspection,
+  paging, process and filesystem information, accounts, and system information.
+  They include `head`, `tail`, `less`, `grep`, `ps`, `mount`, and `uptime`
+  and run directly from Rush on the live ISO and installed systems.
+  [#170](https://github.com/notlibrary/USSR/pull/170)
+- Kaliningrad opens interactive SSH sessions on Linux and Windows through
+  OpenSSH. Its Moscow backend supports password authentication with a pinned
+  server host-key fingerprint. [#175](https://github.com/notlibrary/USSR/pull/175)
+- Kremlin supports keyboard navigation in the desktop panel. Tab moves focus,
+  Enter opens the focused item, and Ctrl+Esc opens the Kremlin menu.
+  [#166](https://github.com/notlibrary/USSR/pull/166)
+- Tula adds a selection tool, layers, blocks, line types and weights, snapping,
+  circle segments, and splines. The Text, Linear Dimension, and Diameter
+  Dimension tools have toolbar icons and use Pobeda drafting lettering. DXF
+  exports retain the visible dimension arrows and labels.
+  [#121](https://github.com/notlibrary/USSR/pull/121) · [#140](https://github.com/notlibrary/USSR/pull/140) · [#145](https://github.com/notlibrary/USSR/pull/145) · [#176](https://github.com/notlibrary/USSR/pull/176)
+- Petersburg adds Open and Save dialogs, recent files, toolbar menus, icon
+  buttons, and rearrangeable toolbars. Dialogs support arrow-key navigation
+  and double-click. Siberia, Novosibirsk, and Tula gain scrollbars.
+  [#136](https://github.com/notlibrary/USSR/pull/136) · [#137](https://github.com/notlibrary/USSR/pull/137) · [#144](https://github.com/notlibrary/USSR/pull/144)
+- Siberia gains multiple sheets, drag selection, more spreadsheet functions,
+  and OpenDocument Spreadsheet (`.ods`) import and export. Novosibirsk adds
+  formatting, undo, and HTML, Markdown, and RTF support. Tver adds drive
+  selectors, F1 help, a viewer, ZIP browsing, and trash.
+  [#120](https://github.com/notlibrary/USSR/pull/120) · [#122](https://github.com/notlibrary/USSR/pull/122) · [#123](https://github.com/notlibrary/USSR/pull/123) · [#139](https://github.com/notlibrary/USSR/pull/139) · [#142](https://github.com/notlibrary/USSR/pull/142) · [#143](https://github.com/notlibrary/USSR/pull/143)
+- Mbl gains editor motions, operators, search, ex commands, and macros.
+  Mbltishi adds a VT emulator model and headless mode. Klin adds calculator
+  memory, ANS, and configurable word sizes.
+  [#111](https://github.com/notlibrary/USSR/pull/111) · [#112](https://github.com/notlibrary/USSR/pull/112) · [#115](https://github.com/notlibrary/USSR/pull/115)
+- Sochi adds a graphical table with bots and LAN host/join modes, plus saved
+  games, hand analysis, and CSV export. KGB adds a query engine and a knowledge
+  base for all 118 chemical elements.
+  [#113](https://github.com/notlibrary/USSR/pull/113) · [#129](https://github.com/notlibrary/USSR/pull/129) · [#131](https://github.com/notlibrary/USSR/pull/131) · [#132](https://github.com/notlibrary/USSR/pull/132) · [#138](https://github.com/notlibrary/USSR/pull/138)
+- Ural adds version constraints, package validation, dependency inspection,
+  and package execution commands. Stalin adds verification, backup and
+  restore, conversions, and FAT32 tools. Belarus adds symlinks, host-tree
+  operations, and inspection and repair tools.
+  [#124](https://github.com/notlibrary/USSR/pull/124) · [#125](https://github.com/notlibrary/USSR/pull/125) · [#127](https://github.com/notlibrary/USSR/pull/127)
+- The standard libraries gain text, encoding, path, date, JSON, and argument
+  helpers. Ryazan adds script HTTP, WebSocket, and SMTP tools. Omsk expands
+  its image formats and operations. Ukraine adds HTTP keep-alive and
+  framework helpers. Novgorod adds moderation, an API, and feeds. Dubna
+  adds prepared statements, typed rows, `COPY`, and `NOTIFY`.
+  [#105](https://github.com/notlibrary/USSR/pull/105) · [#106](https://github.com/notlibrary/USSR/pull/106) · [#107](https://github.com/notlibrary/USSR/pull/107) · [#108](https://github.com/notlibrary/USSR/pull/108) · [#109](https://github.com/notlibrary/USSR/pull/109) · [#110](https://github.com/notlibrary/USSR/pull/110)
+- Murmansk adds firewall lists, sets, limits, schedules, and profiles. USA
+  adds `_Generic`, `typeof`, `__COUNTER__`, GCC bit builtins, and warning
+  controls. Lenin adds beam search, mutation and crossover, weighted
+  criteria, cost tracking, and resume.
+  [#116](https://github.com/notlibrary/USSR/pull/116) · [#118](https://github.com/notlibrary/USSR/pull/118) · [#128](https://github.com/notlibrary/USSR/pull/128)
+
 ### Changed
 
+- Moscow now starts Rush (`rush`) as its default shell with the familiar
+  `russia>` prompt and command syntax. Rush resolves installed programs by
+  name and sends bytecode to the NASM runtime. Russia remains available
+  for source compilation and compatibility.
+  [#169](https://github.com/notlibrary/USSR/pull/169) · [#170](https://github.com/notlibrary/USSR/pull/170)
+- Moscow creates the first master administrator during setup on the first
+  boot from the installed disk, after installation completes.
+  [#173](https://github.com/notlibrary/USSR/pull/173)
+- Petersburg redraws windows when they change. Tula caches object snapping
+  and redraws only the crosshair on ordinary pointer movement. Mbl and
+  Novosibirsk handle large files faster, and large heaps avoid quadratic
+  garbage-collection work.
+  [#134](https://github.com/notlibrary/USSR/pull/134) · [#135](https://github.com/notlibrary/USSR/pull/135) · [#141](https://github.com/notlibrary/USSR/pull/141)
+- Kremlin adds trash, clipboard and undo operations, file associations, and
+  launcher shortcuts. The documentation gains generated references, a link
+  checker, and a Moscow Software Distribution license document.
+  [#117](https://github.com/notlibrary/USSR/pull/117) · [#130](https://github.com/notlibrary/USSR/pull/130) · [License commit](https://github.com/notlibrary/USSR/commit/5109b1241696c122cd36a5c4e2b55dccef6fd3d5)
+
 ### Fixed
+
+- Moscow copies installation data in bounded chunks, reducing memory use on
+  low-RAM machines. Kremlin startup now runs through Rush from the installed
+  system, and boot checkpoints help diagnose firmware handoff and input
+  failures. [#163](https://github.com/notlibrary/USSR/pull/163) · [#164](https://github.com/notlibrary/USSR/pull/164)
+- Moscow improves the BIOS USB boot path and the UEFI handoff on systems
+  without a serial port. The UEFI loader handles EFI filesystem images and
+  uses a low-memory runtime handoff. [#162](https://github.com/notlibrary/USSR/pull/162)
+- Mbl runs in the Moscow console and inside Kremlin’s Mbltishi terminal,
+  with its editor commands available on both paths.
+  [#167](https://github.com/notlibrary/USSR/pull/167)
+- Tula starts on Moscow using the NASM runtime, avoiding the compiler
+  fallback that overflowed the VM stack. Its label field is visible above
+  the canvas, and Petersburg textboxes accept Unicode and delete whole
+  characters on Backspace.
+  [#176](https://github.com/notlibrary/USSR/pull/176) · [#177](https://github.com/notlibrary/USSR/pull/177)
+- Belarus and KGB tests use deterministic random seeds, and Belarus
+  `stat` expectations cover the new permission and owner fields.
+  [#114](https://github.com/notlibrary/USSR/pull/114) · [#126](https://github.com/notlibrary/USSR/pull/126) · [#174](https://github.com/notlibrary/USSR/pull/174)
 
 ## [0.5.0] - 2026-11-16
 
