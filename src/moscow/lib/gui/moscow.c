@@ -207,6 +207,7 @@ static void gui_render(void)
                 term_draw(&terms[i], w->native_window);
     }
     gui_changed = 0;
+    petersburg_dirty = 0;
     gui_last_render = moscow_ticks();
 }
 
@@ -220,7 +221,7 @@ long gui_pump(void)
     if (!glfw.on)
         return 0;
     glfw_input();
-    if (petersburg_event_count != before)
+    if (petersburg_dirty || petersburg_event_count != before)
         gui_changed = 1;
     for (;;)
     {
@@ -262,17 +263,17 @@ static int gui_is_query(const char *name)
 }
 
 /* a native: name, kinds ("i" integer, "s" string, "n" number as text,
- * "b" boolean, "z" null) and up to seven arguments. 1 done, -1 failed */
+ * "b" boolean, "z" null) and up to eight arguments. 1 done, -1 failed */
 long gui_call(const char *name, const char *kinds, long a0, long a1, long a2,
-              long a3, long a4, long a5, long a6)
+              long a3, long a4, long a5, long a6, long a7)
 {
-    long raw[7] = { a0, a1, a2, a3, a4, a5, a6 };
-    ussr_value_t values[7];
+    long raw[] = { a0, a1, a2, a3, a4, a5, a6, a7 };
+    ussr_value_t values[sizeof(raw) / sizeof(raw[0])];
     size_t n = strlen(kinds);
     size_t i;
     int status;
 
-    if (n > 7)
+    if (n > sizeof(raw) / sizeof(raw[0]))
         return -1;
     for (i = 0; i < n; ++i)
     {
@@ -383,6 +384,7 @@ const char *gui_events(void)
     size_t keep = 0;
 
     gui_pump();
+    petersburg_flush_motion();
     if (gui_run_requested(gui_owner_now))
         for (w = petersburg_widgets; w != NULL; w = w->next)
             if (w->type == PETERSBURG_WINDOW && gui_owner_of(w->id) == gui_owner_now)
