@@ -123,7 +123,7 @@ interpreter in suicide war against own assembler
 USSR has a piece of ware for each decade of the computing since the PDP-11 vi fans of 70s to the AI vibe coders of 20s
 
 It doesn't want to replace(you can't replace the lies that let a thousand days go)
-Linux or Windows instead USSR refines enriches and complements with it while following it's own 3 tracks 
+Linux or Windows instead USSR refines enriches and complements with it while following it's own 8 tracks 
 
 
 USSR is a neuroslopware it's created entirely by prompting an AI with beforehand refined prompt followed by enrichment results with the next AI "centrifuge"
