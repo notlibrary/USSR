@@ -397,12 +397,25 @@ sys_halt:
 
 sys_reboot:
         cli
+        ; Reset through the chipset first. A UEFI boot may have no 8042,
+        ; and reading an absent controller can return a permanently busy 0xff.
+        mov dx, 0xcf9
+        mov al, 0x02
+        out dx, al
+        mov al, 0x06
+        out dx, al
+        mov ecx, 100000
 .wait:
         in al, 0x64
         test al, 2
-        jnz .wait
+        jz .keyboard_reset
+        pause
+        loop .wait
+        jmp .fault
+.keyboard_reset:
         mov al, 0xfe
         out 0x64, al
+.fault:
         lidt [null_idtr]                ; no luck: a triple fault resets
         int3
         jmp sys_halt

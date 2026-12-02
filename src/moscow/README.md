@@ -327,7 +327,7 @@ The file commands are the kernel's (`moscow.su` takes them over with
 | `clear(_):`, `color(_): fg bg` | the screen, VGA colours 0..15 |
 | `sleep(_): ms` | waits |
 | `getenv`, `setenv`, `unsetenv` | the environment (`PS1` is the prompt, `HOSTNAME` comes from `/etc/hostname`) |
-| `reboot(_):`, `halt(_):` | reset; stop |
+| `reboot(_):`, `halt(_):` | Restart or power off the machine from a master-admin session. |
 | `help(_):` | this list |
 
 Ctrl-D on an empty line ends the shell, and Moscow powers the machine
