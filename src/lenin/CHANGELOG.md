@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Discover OpenRouter text-chat models using `OPENROUTER_API_KEY`.
+  `--openrouter --list-models` lists the eligible catalog. Experiments use
+  the first eight models by default, with `--model-limit N` to adjust the count.
+
 ## 0.2.0
 Refine pass 1 from REFINE.md; the new code is `more.su`.
 - Search: `--beam K` shows the next model the top K answers that pass;
