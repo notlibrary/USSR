@@ -77,6 +77,8 @@ static struct
     int hint_visible;
     int hint_decorated;
     int cursor_x, cursor_y;
+    int drawn_cursor_x, drawn_cursor_y;
+    int cursor_drawn, cursor_dirty;
     int buttons;
     GLFWwindow *pressed;    /* where the button went down */
     GLFWwindow *dragging;
@@ -523,12 +525,38 @@ static const char *glfw_arrow[19] = {
     "X...X..X", "X..XX..X", "X.X  X..X", "XX   X..X", "     X..X", "      XX"
 };
 
+static uint32_t glfw_screen_pixel(uint32_t color)
+{
+    if (glfw.lfb_bgrx)
+        return color;
+    return (color << 16 & 0x00ff0000) | (color & 0x0000ff00) |
+           (color >> 16 & 0x000000ff);
+}
+
+/* The composed screen stays cursor-free. Restore only the old arrow's
+ * pixels for pointer-only frames, so motion never copies the whole GOP. */
 static void glfw_pointer(void)
 {
     int r, c;
+    if (glfw.cursor_drawn)
+    {
+        for (r = 0; r < 19 && glfw.drawn_cursor_y + r < glfw.height; ++r)
+            for (c = 0; glfw_arrow[r][c] && glfw.drawn_cursor_x + c < glfw.width; ++c)
+            {
+                int x = glfw.drawn_cursor_x + c, y = glfw.drawn_cursor_y + r;
+                if (glfw_arrow[r][c] != ' ')
+                    glfw.lfb[(size_t)y * glfw.lfb_stride + x] =
+                        glfw_screen_pixel(glfw.screen[(size_t)y * glfw.width + x]);
+            }
+    }
+    glfw.cursor_drawn = 0;
+    glfw.cursor_dirty = 0;
     if (glfw.cursor_window != NULL &&
         glfw.cursor_window->cursor_mode == GLFW_CURSOR_HIDDEN)
         return;
+    glfw.drawn_cursor_x = glfw.cursor_x;
+    glfw.drawn_cursor_y = glfw.cursor_y;
+    glfw.cursor_drawn = 1;
     for (r = 0; r < 19; ++r)
         for (c = 0; glfw_arrow[r][c] != '\0'; ++c)
         {
@@ -536,7 +564,7 @@ static void glfw_pointer(void)
             char k = glfw_arrow[r][c];
             if (k == ' ' || x >= glfw.width || y >= glfw.height)
                 continue;
-            glfw.screen[(size_t)y * glfw.width + x] = k == 'X' ? 0x000000 : 0xffffff;
+            glfw.lfb[(size_t)y * glfw.lfb_stride + x] = k == 'X' ? 0x000000 : 0xffffff;
         }
 }
 
@@ -641,8 +669,14 @@ static void glfw_present(void)
     int covered = 0;
     int r;
 
-    if (!glfw.on || !glfw.dirty)
+    if (!glfw.on)
         return;
+    if (!glfw.dirty)
+    {
+        if (glfw.cursor_dirty)
+            glfw_pointer();
+        return;
+    }
     for (w = glfw.bottom; w != NULL; w = w->above)
         if (w->visible && !w->decorated && w->x <= 0 && w->y <= 0 &&
             w->width >= glfw.width && w->height >= glfw.height)
@@ -658,7 +692,6 @@ static void glfw_present(void)
         glfw_blit(w);
     }
     glfw_switcher_draw();
-    glfw_pointer();
     for (r = 0; r < glfw.height; ++r)
     {
         uint32_t *dst = glfw.lfb + (size_t)r * glfw.lfb_stride;
@@ -668,11 +701,11 @@ static void glfw_present(void)
             memcpy(dst, src, (size_t)glfw.width * 4);
         else
             for (c = 0; c < glfw.width; ++c)
-                dst[c] = (src[c] << 16 & 0x00ff0000) |
-                         (src[c] & 0x0000ff00) |
-                         (src[c] >> 16 & 0x000000ff);
+                dst[c] = glfw_screen_pixel(src[c]);
     }
     glfw.dirty = 0;
+    glfw.cursor_drawn = 0;
+    glfw_pointer();
 }
 
 /* --- windows */
@@ -971,7 +1004,7 @@ void glfwSetInputMode(GLFWwindow *w, int mode, int value)
         (value == GLFW_CURSOR_NORMAL || value == GLFW_CURSOR_HIDDEN))
     {
         w->cursor_mode = value;
-        glfw.dirty = 1;
+        glfw.cursor_dirty = 1;
     }
 }
 
@@ -1304,9 +1337,10 @@ static void glfw_move_to(int x, int y)
         return;
     glfw.cursor_x = x;
     glfw.cursor_y = y;
-    glfw.dirty = 1;
+    glfw.cursor_dirty = 1;
     if (glfw.dragging != NULL)
     {
+        glfw.dirty = 1;
         glfw.dragging->x = glfw.cursor_x - glfw.drag_dx;
         glfw.dragging->y = glfw.cursor_y - glfw.drag_dy;
         if (glfw.dragging->y < GLFW_TITLE)

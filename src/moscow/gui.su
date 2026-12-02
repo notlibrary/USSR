@@ -265,7 +265,7 @@ gui_native(r): name a [
         ]
         set(i): {i + 1}
     ]
-    while(_): {i < 7} [
+    while(_): {i < 8} [
         push(_): args 0
         set(i): {i + 1}
     ]
@@ -276,8 +276,9 @@ gui_native(r): name a [
     at(a4): args 4
     at(a5): args 5
     at(a6): args 6
+    at(a7): args 7
     gui_f(fc): "gui_call"
-    c_call(st): fc name kinds a0 a1 a2 a3 a4 a5 a6
+    c_call(st): fc name kinds a0 a1 a2 a3 a4 a5 a6 a7
     if(_): gui_trace [
         str_from_int(sts): st
         concat(tl): "gui: " name " " kinds " -> " sts

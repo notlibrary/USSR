@@ -1918,6 +1918,19 @@ static int petersburg_input_blocked(GLFWwindow *native)
     return window->id != petersburg_modal_id;
 }
 
+/* Publish the most recent motion once per event collection. */
+static void petersburg_flush_motion(void)
+{
+    petersburg_widget_t *widget;
+    for (widget = petersburg_widgets; widget != NULL; widget = widget->next)
+        if (widget->motion_dirty)
+        {
+            widget->motion_dirty = 0;
+            petersburg_queue(widget, widget->motion_callback, 2,
+                             widget->motion_x, widget->motion_y, 0);
+        }
+}
+
 /* The cursor moved: the canvas under it keeps the position for its
    "motion" callback, sent once per pump (so a fast mouse does not flood
    the scheduler); leaving a canvas sends -1, -1. A canvas may ask for the
@@ -4427,13 +4440,7 @@ int ussr_petersburg_pump(
         glfwPollEvents();
     if (petersburg_last_error)
         return -1;
-    for (widget = petersburg_widgets; widget != NULL; widget = widget->next)
-        if (widget->motion_dirty)
-        {
-            widget->motion_dirty = 0;
-            petersburg_queue(widget, widget->motion_callback, 2,
-                             widget->motion_x, widget->motion_y, 0);
-        }
+    petersburg_flush_motion();
 
     for (;;)
     {
