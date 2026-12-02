@@ -5,6 +5,37 @@ neuroslop code. USSR itself is made by prompting an AI with a prompt refined
 beforehand, then enriching what comes back with the next AI of the "centrifuge".
 Lenin is that process as a program.
 
+## Discovering models with OpenRouter
+
+Set `OPENROUTER_API_KEY` in your environment. List the text-chat models
+available to the key without running an experiment:
+
+```sh
+ussr src/lenin/lenin.su --openrouter --list-models
+```
+
+Run an enrichment experiment directly from that catalog:
+
+```sh
+ussr src/lenin/lenin.su --openrouter --model-limit 4 --budget 12 \
+  --method enrich --cycles 2 --ext .py --test "python {file}" \
+  "Write a Python program that prints the first ten Fibonacci numbers"
+```
+
+Lenin uses the first eight eligible models in catalog order by default.
+`--model-limit` changes the experiment size, and `--list-models` always
+lists the full eligible catalog. Discovery excludes duplicate IDs,
+models without text input and output, and automatic routing aliases.
+Use `--models FILE` for a hand-picked lineup. To use OpenRouter in that
+file, enter each model as one line:
+
+```text
+openai provider/model OPENROUTER_API_KEY https://openrouter.ai/api/v1/chat/completions
+```
+
+Catalog discovery uses Ryazan HTTPS. On Moscow, launch Lenin through the native
+`/bin/ussr` for model requests.
+
 ```bash
 ussr src/lenin/lenin.su --models models.conf --dir out --cycles 3 \
      --test "python test.py {file}" --ext .py "what you want"
@@ -376,7 +407,10 @@ In the output directory (`--dir`, `lenin-out` by default):
 | `--refine N` | refining rounds; each after the first drafts and adds what it shows is missing | 1 |
 | `--no-refine` | send the prompt as it is (`--refine 0`) | refines |
 | **Who answers, how** | | |
-| `--models FILE` | the centrifuge | required |
+| `--models FILE` | Use a model configuration file. | Alternative to `--openrouter` |
+| `--openrouter` | Discover text-chat models available to `OPENROUTER_API_KEY`. | Alternative to `--models FILE` |
+| `--model-limit N` | Use the first N eligible OpenRouter models in catalog order. | 8 |
+| `--list-models` | Print model IDs and exit before making completion calls. | off |
 | `--method rounds\|chain\|funnel\|enrich` | when the best is passed on: after each cycle; after each model; after cycle 1 and then each model; or after each model until nothing better comes | `rounds` |
 | `--cycles N` | generation cycles; for `enrich`, the most | 2 |
 | `--patience N` | `enrich` stops after N cycles in a row with nothing better | 1 |

@@ -18,6 +18,7 @@
 # the models vote, and the report says that nothing was run. See README.md.
 
 $include "../libs/strings.su"
+$include "../ryazan/http.su"
 $include "more.su"
 
 global(_): lenin_reply
@@ -210,6 +211,96 @@ lenin_load_models(r): path [
         ]
         set(i): {i + 1}
     ]
+]
+
+# OpenRouter's authenticated catalog is scoped to the account/key.
+# Convert text chat models to the same records as a models.conf file.
+lenin_openrouter_models(r): body [
+    set(r): null
+    json_parse(catalog): body
+    typeof(kind): catalog
+    if(_): {kind != "btree"} [ return(r): r ]
+    btget(entries): catalog "data" null
+    typeof(kind): entries
+    if(_): {kind != "vector"} [ return(r): r ]
+    vec(r): ""
+    btree(seen):
+    len(count): entries
+    set(i): 0
+    while(_): {i < count} [
+        at(entry): entries i
+        lenin_openrouter_model(model): entry
+        if(_): {model != ""} [
+            bthas(duplicate): seen model
+            if(_): {duplicate = false} [
+                btput(_): seen model true
+                vec(record): ""
+                push(_): record "openai"
+                push(_): record model
+                push(_): record "OPENROUTER_API_KEY"
+                push(_): record "https://openrouter.ai/api/v1/chat/completions"
+                push(_): r record
+            ]
+        ]
+        set(i): {i + 1}
+    ]
+]
+
+lenin_openrouter_model(r): entry [
+    set(r): ""
+    typeof(kind): entry
+    if(_): {kind != "btree"} [ return(r): r ]
+    btget(id): entry "id" null
+    typeof(kind): id
+    if(_): {kind != "string" || id = ""} [ return(r): r ]
+    # Avoid aliases that route to a different model on each call.
+    if(_): {id = "openrouter/auto" || id = "openrouter/free"} [ return(r): r ]
+    btget(architecture): entry "architecture" null
+    typeof(kind): architecture
+    if(_): {kind != "btree"} [ return(r): r ]
+    btget(input): architecture "input_modalities" null
+    btget(output): architecture "output_modalities" null
+    typeof(in_kind): input
+    typeof(out_kind): output
+    if(_): {in_kind != "vector" || out_kind != "vector"} [ return(r): r ]
+    list_contains(text_in): input "text"
+    list_contains(text_out): output "text"
+    if(_): {text_in && text_out} [ set(r): id ]
+]
+
+lenin_openrouter_catalog(r): [
+    set(r): null
+    getenv(key): "OPENROUTER_API_KEY"
+    if(_): {key = null || key = ""} [
+        print(_): "lenin: set OPENROUTER_API_KEY to discover models"
+        return(r): r
+    ]
+    str_find(cr): key "\r" 0
+    str_find(lf): key "\n" 0
+    str_trim(trimmed): key
+    if(_): {cr >= 0 || lf >= 0 || trimmed != key} [
+        print(_): "lenin: invalid whitespace in OPENROUTER_API_KEY"
+        return(r): r
+    ]
+    concat(headers): "Authorization: Bearer " key
+    btree(opts):
+    btput(_): opts "timeout" 30
+    btput(_): opts "max_redirects" 0
+    ryazan_fetch(response): "GET" "https://openrouter.ai/api/v1/models/user" headers "" opts
+    if(_): {response = null} [
+        print(_): "lenin: could not reach the OpenRouter catalog over HTTPS"
+        return(r): r
+    ]
+    btget(status): response "status"
+    if(_): {status != 200} [
+        str_from_int(code): status
+        concat(message): "lenin: OpenRouter catalog request failed (HTTP " code ")"
+        print(_): message
+        return(r): r
+    ]
+    btget(body): response "body"
+    lenin_openrouter_models(r): body
+    if(_): {r = null} [ print(_): "lenin: invalid OpenRouter model catalog" ]
 ]
 
 # the environment prompt reads, for model m: false when its key is not set
@@ -1659,7 +1750,7 @@ lenin_run(r): args [
 
 lenin_usage(r): [
     set(r): 2
-    print(_): "usage: lenin --models FILE [--dir DIR] [--cycles N] [--criteria speed|size|lines|complexity|deps|size:W,speed:W]"
+    print(_): "usage: lenin (--models FILE | --openrouter [--model-limit N]) [--dir DIR] [--cycles N] [--criteria speed|size|lines|complexity|deps|size:W,speed:W]"
     print(_): "             [--method rounds|chain|enrich|funnel]"
     print(_): "             [--test COMMAND] [--score COMMAND] [--ext .EXT] [--baseline FILE]"
     print(_): "             [--window SECONDS] [--refine N] [--no-refine] [--holdout COMMAND]"
@@ -1671,8 +1762,10 @@ lenin_usage(r): [
     print(_): "             [--money X] [--retries N] [--retry-ms MS] [--fake DIR] [--resume]"
     print(_): "             [--multi] [--json] [--context N] [--save-prompt NAME]"
     print(_): "             [--use-prompt NAME[@V]] [--dry-run] [--config FILE] [--no-config]"
+    print(_): "       lenin --openrouter --list-models"
     print(_): "       lenin --stats [--history FILE]"
     print(_): "--models: a file of lines: provider model KEY_ENV [url]; KEY_ENV - for no key"
+    print(_): "--openrouter: discover text chat models with OPENROUTER_API_KEY (first 8 per run by default)"
     print(_): "--test: a command that exits 0 when a candidate works; {file} is the candidate"
     print(_): "--score: a test suite that prints, last, how many of its checks {file} passes"
 ]
@@ -1719,6 +1812,9 @@ lenin_main(r): argv [
     btput(_): args "budget" -1
     vec(tasks): ""
     set(modelfile): ""
+    set(openrouter): false
+    set(list_models): false
+    set(model_limit): 8
     set(task): ""
     set(histfile): ""
     set(keep_history): true
@@ -1735,6 +1831,14 @@ lenin_main(r): argv [
         lenin_more_arg(mtook): a value more args
         if(_): {mtook = 2} [ set(took): true ]
         elif(_): {mtook = 1} [ set(took): false ]
+        elif(_): {a = "--model-limit"} [
+            str_to_number(model_limit): value
+            typeof(lt): model_limit
+            if(_): {lt != "integer" || model_limit < 1} [
+                print(_): "lenin: --model-limit requires a positive integer"
+                return(r): 2
+            ]
+        ]
         elif(_): {a = "--models"} [ set(modelfile): value ]
         elif(_): {a = "--dir"} [ btput(_): args "dir" value ]
         elif(_): {a = "--criteria"} [ btput(_): args "criteria" value ]
@@ -1796,7 +1900,9 @@ lenin_main(r): argv [
         ]
         else(_): [
             set(took): false
-            if(_): {a = "--no-refine"} [ btput(_): args "refine" false ]
+            if(_): {a = "--openrouter"} [ set(openrouter): true ]
+            elif(_): {a = "--list-models"} [ set(list_models): true ]
+            elif(_): {a = "--no-refine"} [ btput(_): args "refine" false ]
             elif(_): {a = "--no-history"} [ set(keep_history): false ]
             elif(_): {a = "--direct"} [ btput(_): args "direct" true ]
             elif(_): {a = "--stats"} [ set(stats): true ]
@@ -1822,18 +1928,49 @@ lenin_main(r): argv [
     btget(method): args "method"
     btput(_): args "tasks" tasks
     lenin_more_criteria_ok(cok): criteria
-    if(_): {modelfile = "" || task = "" || cycles < 1 || cok = false || (method != "rounds" && method != "chain" && method != "enrich" && method != "funnel")} [
+    if(_): {(modelfile = "" && openrouter = false) || (modelfile != "" && openrouter)} [
         lenin_usage(r):
         return(r): r
     ]
-    lenin_load_models(models): modelfile
+    if(_): {list_models = false && (task = "" || cycles < 1 || cok = false || (method != "rounds" && method != "chain" && method != "enrich" && method != "funnel"))} [
+        lenin_usage(r):
+        return(r): r
+    ]
+    if(_): openrouter [
+        lenin_openrouter_catalog(models):
+        if(_): {models = null} [ return(r): 2 ]
+        set(source): "the OpenRouter catalog"
+    ]
+    else(_): [
+        lenin_load_models(models): modelfile
+        set(source): modelfile
+    ]
     set(nm): 0
     if(_): {models != null} [ len(nm): models ]
     if(_): {nm = 0} [
-        concat(m): "lenin: no models in " modelfile
+        concat(m): "lenin: no models in " source
         print(_): m
-        set(r): 2
-        return(r): r
+        return(r): 2
+    ]
+    if(_): list_models [
+        set(i): 0
+        while(_): {i < nm} [
+            at(model): models i
+            at(id): model 1
+            print(_): id
+            set(i): {i + 1}
+        ]
+        return(r): 0
+    ]
+    if(_): {openrouter && nm > model_limit} [
+        vec(selected): ""
+        set(i): 0
+        while(_): {i < model_limit} [
+            at(model): models i
+            push(_): selected model
+            set(i): {i + 1}
+        ]
+        set(models): selected
     ]
     btget(test): args "test"
     btget(score): args "score"
