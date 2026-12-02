@@ -474,7 +474,7 @@ The tests' leak: 2 of 4 answers that passed a test the models saw failed the hid
 Under 20 measured runs: too few to conclude anything.
 
 PASS stats gives the tests' leak
-usage: lenin --models FILE [--dir DIR] [--cycles N] [--criteria speed|size|lines|complexity|deps|size:W,speed:W]
+usage: lenin (--models FILE | --openrouter [--model-limit N]) [--dir DIR] [--cycles N] [--criteria speed|size|lines|complexity|deps|size:W,speed:W]
              [--method rounds|chain|enrich|funnel]
              [--test COMMAND] [--score COMMAND] [--ext .EXT] [--baseline FILE]
              [--window SECONDS] [--refine N] [--no-refine] [--holdout COMMAND]
@@ -486,8 +486,10 @@ usage: lenin --models FILE [--dir DIR] [--cycles N] [--criteria speed|size|lines
              [--money X] [--retries N] [--retry-ms MS] [--fake DIR] [--resume]
              [--multi] [--json] [--context N] [--save-prompt NAME]
              [--use-prompt NAME[@V]] [--dry-run] [--config FILE] [--no-config]
+       lenin --openrouter --list-models
        lenin --stats [--history FILE]
 --models: a file of lines: provider model KEY_ENV [url]; KEY_ENV - for no key
+--openrouter: discover text chat models with OPENROUTER_API_KEY (first 8 per run by default)
 --test: a command that exits 0 when a candidate works; {file} is the candidate
 --score: a test suite that prints, last, how many of its checks {file} passes
 PASS a method there is not
