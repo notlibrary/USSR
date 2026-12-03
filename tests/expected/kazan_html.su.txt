@@ -1,0 +1,5 @@
+Kazan HTML tests passed.
+
+--- stderr ---
+
+--- exit 0 ---
