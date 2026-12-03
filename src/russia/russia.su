@@ -7587,6 +7587,10 @@ vm_petersburg(r): name nb [
         petersburg_get_checked(r): vpb_0
         set(vpb_done): 1
     ]
+    elif(_): {name = "petersburg_keyboard_layout" && nb = 0} [
+        petersburg_keyboard_layout(r):
+        set(vpb_done): 1
+    ]
     elif(_): {name = "petersburg_get_focus" && nb = 1} [
         petersburg_get_focus(r): vpb_0
         set(vpb_done): 1

@@ -1651,6 +1651,7 @@ init(ret): arg_cnt arg_vec [
             setenv(_): "USSR_MOSCOW_DESKTOP" "1"
         ]
     ]
+    k_vt_enable(_):
     set(go): true
     while(_): go [
         print(_): "moscow: starting rush.ru"

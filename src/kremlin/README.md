@@ -29,6 +29,11 @@ remembers it in the settings.
 
 ## Using it
 
+On Moscow, the square next to the clock shows **EN** or **RU**. Press and
+release **Alt+Shift** to switch between the English and Russian keyboard
+layouts. The layout applies to text entry in Moscow’s GUI apps. Alt+Tab
+and Alt+Shift+Tab still switch windows.
+
 - **Mouse.** Click selects, double-click opens, right-click shows what you
   can do with an icon, with the folder (on empty space) or with a pin. A
   single click on a pin starts it. The mouse wheel, or the arrow tabs at the

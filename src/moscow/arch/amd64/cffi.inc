@@ -151,6 +151,11 @@ c_gui:
         jnz .reset_keyboard
         mov qword [fb_wipe], 1          ; the console's screen again, all of it
 .reset_keyboard:
+        mov dword [kbd_modifiers], 0
+        mov byte [kbd_layout_chord], 0
+        mov qword [kbd_shift], 0
+        mov qword [kbd_ctrl], 0
+        mov qword [kbd_e0], 0
         test byte [xhci_input], 1
         jz .out
         xor edi, edi

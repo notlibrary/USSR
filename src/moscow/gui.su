@@ -565,6 +565,7 @@ sys_pb_get_text(r): a [ gui_native(r): "petersburg_get_text" a ]
 sys_pb_get_width(r): a [ gui_native(r): "petersburg_get_width" a ]
 sys_pb_grid(r): a [ gui_native(r): "petersburg_grid" a ]
 sys_pb_inject(r): a [ gui_native(r): "petersburg_inject" a ]
+sys_pb_keyboard_layout(r): a [ gui_native(r): "petersburg_keyboard_layout" a ]
 sys_pb_maximize(r): a [ gui_native(r): "petersburg_maximize" a ]
 sys_pb_message_box(r): a [ gui_native(r): "petersburg_message_box" a ]
 sys_pb_mouse_held(r): a [ gui_native(r): "petersburg_mouse_held" a ]
@@ -632,6 +633,7 @@ gui_syscalls(r): [
     k_syscall(_): "petersburg_get_width" "sys_pb_get_width"
     k_syscall(_): "petersburg_grid" "sys_pb_grid"
     k_syscall(_): "petersburg_inject" "sys_pb_inject"
+    k_syscall(_): "petersburg_keyboard_layout" "sys_pb_keyboard_layout"
     k_syscall(_): "petersburg_maximize" "sys_pb_maximize"
     k_syscall(_): "petersburg_message_box" "sys_pb_message_box"
     k_syscall(_): "petersburg_mouse_held" "sys_pb_mouse_held"

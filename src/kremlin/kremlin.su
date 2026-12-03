@@ -1609,6 +1609,7 @@ kremlinreset(r): root [
     set(km_window): null!
     set(km_bands_for): {0 - 1}!
     set(km_clock_shown): ""!
+    set(km_layout_shown): ""!
     set(km_size_shown): ""!
     set(km_tick_count): 0!
     set(km_tick_gen): 0!
@@ -2818,6 +2819,31 @@ km_panel_outline(r): canvas x y w h [
     canvasrect(r): canvas {x + 1} {y + 1} {w - 2} {h - 2} KM_WHITE
 ]
 
+# Moscow owns the keyboard layout across all its GUI apps.
+km_keyboard_layout(r): [
+    set(r): ""
+    km_moscow(moscow):
+    if(_): moscow [
+        petersburg_keyboard_layout(layout):
+        set(r): "EN"
+        if(_): {layout = 1} [ set(r): "RU" ]
+    ]
+]
+
+km_draw_keyboard_layout(r): canvas limit y size ty scale [
+    set(r): limit
+    km_keyboard_layout(layout):
+    set(km_layout_shown): layout!
+    if(_): {layout = ""} [ return(r): r ]
+    set(x): {limit - size}
+    canvasfill(_): canvas x y size size KM_BUTTON
+    canvasrect(_): canvas x y size size KM_PANEL_LINE
+    km_text_width(w): layout scale
+    km_div(pad): {size - w} 2
+    km_text(_): canvas {x + pad} ty layout KM_TEXT scale
+    set(r): {x - 6 * scale}
+]
+
 km_draw_panel(r): canvas m hits [
     at(_kdp_s): m 0
     at(_kdp_p): m 7
@@ -2865,6 +2891,7 @@ km_draw_panel(r): canvas m hits [
     # pinned items, as long as they fit
     set(_kdp_x): {_kdp_bw + 10 * _kdp_s}
     set(_kdp_limit): {_kdp_cx - 16 * _kdp_s}
+    km_draw_keyboard_layout(_kdp_limit): canvas _kdp_limit _kdp_by _kdp_bh _kdp_ty _kdp_s
     set(_kdp_pins): km_pins?
     len(_kdp_n): _kdp_pins
     set(_kdp_i): 0
@@ -3710,6 +3737,9 @@ km_tick_once(r): [
     km_more_clock(_kto_clock): _kto_t
     set(_kto_shown): km_clock_shown?
     if(_): {_kto_clock != _kto_shown} [ set(_kto_redraw): true ]
+    km_keyboard_layout(layout):
+    set(layout_shown): km_layout_shown?
+    if(_): {layout != layout_shown} [ set(_kto_redraw): true ]
     set(_kto_msg): km_status?
     set(_kto_when): km_status_time?
     time(_kto_now):
