@@ -432,6 +432,7 @@ $(IMG): $(OUT)/moscow.img $(addprefix $(OUT)/,$(addsuffix .ru,$(BIN_RU))) $(LIBS
 	for f in $(BIN_RU); do $(BELARUS) put $@ $(OUT)/$$f.ru /bin/$$f.ru; done
 	$(BELARUS) write $@ /etc/hostname "moscow-install"
 	$(BELARUS) write $@ /etc/motd "$(MOTD)"
+	$(BELARUS) put $@ $(ROOT)/LICENSE /etc/LICENSE
 	$(BELARUS) put $@ $(OUT)/murmansk.rules /etc/murmansk.rules
 # Petersburg's screen (gui.su); an installed system adds desktop=on
 	$(BELARUS) write $@ /etc/gui.conf "screen=1024x768"
@@ -474,6 +475,7 @@ $(ISO): $(IMG) $(ISO_EFI) FORCE
 	done
 	printf '%s' "moscow-install" >$(STAGE)/etc/hostname
 	printf '%s' "$(MOTD)" >$(STAGE)/etc/motd
+	cp $(ROOT)/LICENSE $(STAGE)/etc/LICENSE
 	printf '%s' "screen=1024x768" >$(STAGE)/etc/gui.conf
 	cp $(OUT)/murmansk.rules $(STAGE)/etc/murmansk.rules
 	if [ -f $(DL)/$(CACERT) ]; then cp $(DL)/$(CACERT) $(STAGE)/etc/ssl/certs.pem; fi

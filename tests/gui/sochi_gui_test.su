@@ -54,6 +54,15 @@ init(ret): arg_count arg_values [
     sgu_tick(_):
     canvascount(shapes): sgu_cv
     sgt_check(_): "the table draws (cards, icons, buttons)" {shapes > 500}
+    sgt_find(scores): "scores"
+    sgt_click(_): scores
+    sgu_tick(_):
+    len(nh): sgu_hits
+    sgt_check(_): "Score sheet opens with just the Back button" {sgu_show_scores && nh = 1}
+    sgt_find(back): "scores"
+    sgt_click(_): back
+    sgu_tick(_):
+    sgt_check(_): "Back restores the game" {sgu_show_scores = false}
     sgt_find(bid): "b:"
     len(nb): bid
     sgt_check(_): "your bids are buttons" {nb = 3 || sg_turn != 0}

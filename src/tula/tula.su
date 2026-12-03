@@ -15,8 +15,7 @@
 #   tulafit(r):                  -> fit the whole drawing in the canvas
 #   tulatoolbar(toolbar): window -> toolbar wired to every command above
 #   tulakey(r): window key       -> window "key" callback body: arrows pan,
-#                                   + / - zoom, F fits, Enter runs the
-#                                   command line (more.su: help lists them)
+#                                   + / - zoom, F fits, Escape cancels
 #
 # World coordinates are drawing units with y up. The view maps a world point
 # to canvas pixels as  sx = ox + x * scale,  sy = oy - y * scale.
@@ -360,7 +359,6 @@ tulainitialize(canvas): window status filename [
     set(tula_entities): _ti_entities!
     tl_doc_new(_ti_doc):
     set(tula_doc): _ti_doc!
-    set(tula_cmdbox): 0!
     set(tula_label_text): ""!
     tula_drafting_font(font):
     set(tula_draft_font): font!
@@ -417,10 +415,7 @@ tula_tool_body(r): name [
         tula_set_status(_): "CIRCLE SEGMENT: click center, radius, then end angle"
     ]
     elif(_): {name = "text"} [
-        set(tula_label_text): ""!
-        set(box): tula_cmdbox?
-        if(_): {box != 0} [ setfocus(_): box ]
-        tula_set_status(_): "TEXT: type in the Command / drawing label field below, press Enter, then click the drawing"
+        tula_set_status(_): "Click to place the text"
     ]
     elif(_): {name = "linear dimension"} [
         tula_set_status(_): "LINEAR DIMENSION: click the first measured point"
@@ -459,6 +454,15 @@ tula_mark_tool(r): name [
 
 tulatool(result): name [
     uilock(_):
+    if(_): {name = "text"} [
+        tula_label_prompt(text):
+        if(_): {text = ""} [
+            uiunlock(_):
+            set(result): 0
+            return(result): result
+        ]
+        set(tula_label_text): text!
+    ]
     tula_tool_body(result): name
     uiunlock(_):
 ]
@@ -1710,14 +1714,6 @@ tula_tools_select(result): menu index [
 # "-" 45, keypad + 334, keypad - 333, "F" 70.
 tulakey(result): window key [
     set(result): 0
-    set(tool): tula_tool?
-    if(_): {key = 257 || key = 335} [
-        uilock(_):
-        if(_): {tool = "text"} [ tula_annotation_text(_): ]
-        else(_): [ tl_gui_command(_): ]
-        uiunlock(_):
-        return(_): result
-    ]
     if(_): {key = 261} [
         uilock(_):
         tula_sel_erase(_):
@@ -1730,18 +1726,18 @@ tulakey(result): window key [
         uilock(_):
         vec(_tk_none): ""
         set(tula_anchor): _tk_none!
-        set(tula_label_text): ""!
+        set(active_tool): tula_tool?
+        if(_): {active_tool = "text"} [
+            set(tula_label_text): ""!
+            set(tula_tool): "select"!
+            tula_mark_tool(_): "select"
+        ]
         set(tula_sel_on): false!
         tula_sel_set(_): _tk_none
         tula_set_status(_): "Cancelled"
         tula_redraw(_):
         uiunlock(_):
         return(_): result
-    ]
-    if(_): {tool = "text"} [
-        set(box): tula_cmdbox?
-        getfocus(focused): window
-        if(_): {box != 0 && focused = box} [ return(result): result ]
     ]
     if(_): {key = 263} [
         tulapan(_): TULA_PAN_STEP 0
@@ -2342,10 +2338,7 @@ init(result): arg_count arg_values [
     createwindow(window): "Tula 2D CAD" 1100 800
     textbox(filename): window _tla_file
     label(status): window ""
-    label(_): window "Command / drawing label"
-    textbox(_tla_cmd): window ""
     tulainitialize(canvas): window status filename
-    set(tula_cmdbox): _tla_cmd!
     tulatoolbar(_): window
     on(_): canvas "pointer" "tula_app_pointer"
     on(_): canvas "menu" "tula_app_menu"

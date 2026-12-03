@@ -1162,9 +1162,30 @@ vga_putc:
         ; The framebuffer font stores Cyrillic in CP866 glyph slots.
         cmp al, 0x80
         jae .non_ascii
-        mov byte [fb_utf8_lead], 0
+        mov word [fb_utf8_lead], 0
         jmp .wrap
 .non_ascii:
+        cmp al, 0xe2
+        je .utf8_lead
+        cmp word [fb_utf8_lead], 0x00e2
+        jne .quote_end
+        cmp al, 0x80
+        jne .quote_end
+        mov word [fb_utf8_lead], 0x80e2
+        jmp .done
+.quote_end:
+        cmp word [fb_utf8_lead], 0x80e2
+        jne .cyrillic
+        mov word [fb_utf8_lead], 0
+        sub al, 0x9c                    ; U+201C and U+201D
+        cmp al, 1
+        ja .done
+        add al, 1                      ; framebuffer glyph slots 1 and 2
+        cmp qword [fb_on], 0
+        jne .wrap
+        mov al, '"'
+        jmp .wrap
+.cyrillic:
         cmp qword [fb_on], 0
         je .other_utf8
         cmp al, 0xd0
@@ -1172,7 +1193,7 @@ vga_putc:
         cmp al, 0xd1
         je .utf8_lead
         mov cl, [fb_utf8_lead]
-        mov byte [fb_utf8_lead], 0
+        mov word [fb_utf8_lead], 0
         cmp al, 0x80
         jb .other_utf8
         cmp al, 0xbf
@@ -1201,7 +1222,8 @@ vga_putc:
         sub al, 0x10
         jmp .wrap
 .utf8_lead:
-        mov [fb_utf8_lead], al
+        movzx ecx, al
+        mov [fb_utf8_lead], cx
         jmp .done
 .other_utf8:
         cmp al, 0xc0

@@ -116,8 +116,6 @@ init(result): arg_count arg_values [
     textbox(filename): window ""
     label(status_label): window ""
     tulainitialize(canvas): window status_label filename
-    textbox(command): window ""
-    set(tula_cmdbox): command!
     tulatoolbar(_): window
     on(_): window "key" "tulakey"
 
@@ -158,18 +156,31 @@ init(result): arg_count arg_values [
     status(t):
     check(_): "Spline button selects tool" t "SPLINE: click at least three points; right-click to finish"
 
-    press(_): "Text"
-    check(_): "Text button selects tool" tula_tool? "text"
+    button_for(text_button): "Text"
+    inject(_): text_button "click" 0 0 0
+    set(dialog_window): 0
+    set(tries): 0
+    while(_): {dialog_window = 0 && tries < 100} [
+        sleep(_): 20
+        set(dialog): tula_label_dialog?
+        typeof(dt): dialog
+        if(_): {dt = "btree"} [ btget(dialog_window): dialog "win" 0 ]
+        set(tries): {tries + 1}
+    ]
+    check(_): "Text opens a label dialog" {dialog_window != 0} true
+    if(_): {dialog_window = 0} [ return(result): 1 ]
     set(font): tula_draft_font?
     check(_): "Drafting font loads" {font > 0} true
-    getfocus(focused): window
-    check(_): "Text focuses the drawing label field" focused command
-    inject(_): window "char" 1044 0 0
-    inject(_): window "char" 1068 0 0
-    inject(_): window "key" 259 0 0
-    inject(_): window "char" 1040 0 0
-    inject(_): window "key" 257 0 0
+    btget(box): dialog "box"
+    getfocus(focused): dialog_window
+    check(_): "Text focuses the label field" focused box
+    inject(_): dialog_window "char" 1044 0 0
+    inject(_): dialog_window "char" 1068 0 0
+    inject(_): dialog_window "key" 259 0 0
+    inject(_): dialog_window "char" 1040 0 0
+    inject(_): dialog_window "key" 257 0 0
     settle(_):
+    check(_): "Accepted text selects the tool" tula_tool? "text"
     tula_to_screen_x(sx): 0
     tula_to_screen_y(sy): 12
     tulaclick(_): canvas sx sy

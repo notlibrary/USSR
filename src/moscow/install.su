@@ -367,6 +367,20 @@ ins_main(r): args [
     bl_mount(src): src_dev src_base
     typeof(ts): src
     if(_): {ts != "btree"} [ return(r): r ]
+    bl_read_text(license): src "/etc/LICENSE"
+    typeof(license_type): license
+    if(_): {license_type != "string" || license = ""} [
+        ins_fail(r): "the install media is missing /etc/LICENSE"
+        return(r): r
+    ]
+    print(_): "USSR license agreement"
+    print(_): license
+    ins_ask(accepted): "Type yes to accept the license agreement" "no"
+    if(_): {accepted != "yes"} [
+        print(_): "License declined. Nothing changed."
+        return(r): r
+    ]
+
     btget(src_label): src "label"
     concat(line): "Installing from " src_dev " (Belarus '" src_label "')"
     print(_): line
