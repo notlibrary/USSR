@@ -21,20 +21,82 @@ tula_annotation_add(r): entity message [
     tula_set_status(_): message
 ]
 
-tula_annotation_text(r): [
+# The dialog callbacks share a small state table with the waiting tool.
+tula_label_accept(r): widget [
     set(r): 0
-    set(box): tula_cmdbox?
-    if(_): {box = 0} [ return(r): r ]
+    set(dialog): tula_label_dialog?
+    btget(done): dialog "done"
+    if(_): done [ return(r): r ]
+    btget(box): dialog "box"
     gettext(text): box
     str_trim(trimmed): text
     if(_): {trimmed = ""} [
+        btget(hint): dialog "hint"
+        settext(_): hint "Enter a label before choosing OK."
         setfocus(_): box
-        tula_set_status(_): "Type in the Command / drawing label field, then press Enter"
         return(r): r
     ]
-    set(tula_label_text): text!
-    settext(_): box ""
-    tula_set_status(_): "Click to place the text"
+    btput(_): dialog "text" text
+    btput(_): dialog "done" true
+]
+
+tula_label_cancel(r): widget [
+    set(r): 0
+    set(dialog): tula_label_dialog?
+    btput(_): dialog "done" true
+]
+
+tula_label_key(r): window key [
+    set(r): 0
+    if(_): {key = 256} [ tula_label_cancel(_): window ]
+    elif(_): {key = 257 || key = 335} [
+        set(dialog): tula_label_dialog?
+        btget(cancel): dialog "cancel"
+        getfocus(focused): window
+        if(_): {focused = cancel} [ tula_label_cancel(_): window ]
+        else(_): [ tula_label_accept(_): window ]
+    ]
+]
+
+tula_label_prompt(r): [
+    btree(dialog):
+    set(tula_label_dialog): dialog!
+    btput(_): dialog "text" ""
+    btput(_): dialog "done" false
+    createwindow(win): "Drawing label" 380 145
+    label(hint): win "Text to place in the drawing"
+    grid(_): hint 0 2 false
+    textbox(box): win ""
+    grid(_): box 1 2 false
+    button(ok): win "OK"
+    grid(_): ok 2 0 false
+    button(cancel): win "Cancel"
+    grid(_): cancel 2 1 false
+    btput(_): dialog "box" box
+    btput(_): dialog "hint" hint
+    btput(_): dialog "cancel" cancel
+    on(_): ok "click" "tula_label_accept"
+    on(_): cancel "click" "tula_label_cancel"
+    on(_): win "key" "tula_label_key"
+    setfocus(_): box
+    setmodal(_): win true
+    show(_): win
+    run(_):
+    btput(_): dialog "win" win
+    getenv(os): "OS"
+    set(waiting): true
+    while(_): waiting [
+        if(_): {os = "Moscow"} [ try(_): "petersburg_poll_events" ]
+        sleep(_): 20
+        btget(done): dialog "done"
+        alive(up): win
+        set(waiting): {done = false && up}
+    ]
+    btget(r): dialog "text"
+    if(_): up [
+        setmodal(_): win false
+        destroy(_): win
+    ]
 ]
 
 # Pick a drawn circle by its edge, favoring the nearest outline.
@@ -71,11 +133,11 @@ tula_annotation_click(r): tool x y [
     if(_): {tool = "text"} [
         set(text): tula_label_text?
         if(_): {text = ""} [
-            tula_set_status(_): "Type in the Command / drawing label field and press Enter"
+            tula_set_status(_): "Choose Text to enter a label"
             return(r): r
         ]
         tl_text_e(entity): x y 2.5 text
-        tula_annotation_add(r): entity "Text added; click again to repeat, or enter a new label"
+        tula_annotation_add(r): entity "Text added; click again to repeat, or choose Text for a new label"
         return(r): r
     ]
     set(points): tula_anchor?

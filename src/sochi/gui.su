@@ -25,12 +25,13 @@
 $once
 $include "sochi.su"
 $include "../petersburg/petersburg.su"
+$include "../petersburg/manual-events.su"
 $include "../libs/math.su"
 
 global(_): sgu_win sgu_cv sgu_q sgu_hits sgu_sel sgu_w sgu_h sgu_dirty
 global(_): sgu_wait sgu_msg sgu_pause
 global(_): sgu_mode sgu_hhost sgu_hport sgu_sent sgu_resend sgu_botseq sgu_botat
-global(_): sgu_lastview sgu_seen_seq
+global(_): sgu_lastview sgu_seen_seq sgu_show_scores sgu_score_font
 
 $define SGU_FELT 3042874
 $define SGU_FELT_DARK 2305579
@@ -467,6 +468,108 @@ sgu_scores(r): x y view [
     ]
 ]
 
+# Traditional three-seat sheet. Seat 0 is above, 1 at the left, 2 below.
+# The coordinates are scaled together so the center remains a circle.
+sgu_sheet_line(r): x y z x1 y1 x2 y2 [
+    canvasline(r): sgu_cv {x + x1 * z} {y + y1 * z} {x + x2 * z} {y + y2 * z} SGU_BLACK
+]
+
+sgu_sheet_value(r): x y z px py scale title score [
+    so_int(value): score
+    concat(line): title " " value
+    sgu_text(r): {x + px * z} {y + py * z} line SGU_BLACK scale
+]
+
+sgu_sheet_name(r): x y name size [
+    if(_): {sgu_score_font != 0} [
+        canvasfonttext(r): sgu_cv x y name SGU_BLACK sgu_score_font {size * 10 + 3}
+    ]
+    else(_): [ sgu_text(r): x y name SGU_BLACK size ]
+]
+
+sgu_sheet(r): w h view [
+    set(r): 0
+    set(z): {(w - 48) / 1000.0}
+    set(zy): {(h - 104) / 600.0}
+    if(_): {zy < z} [ set(z): zy ]
+    set(x): {(w - 1000 * z) / 2}
+    set(y): {64 + (h - 88 - 600 * z) / 2}
+    set(scale): 1
+    if(_): {z >= 0.85} [ set(scale): 2 ]
+    sgu_chip(_): 24 16 130 34 "Back" "scores"
+    at(psize): view V_PSIZE
+    so_int(goal): psize
+    concat(title): "Score sheet   |   Pool to " goal
+    sgu_text(_): 178 24 title SGU_GOLD 2
+    canvasfill(_): sgu_cv x y {1000 * z} {600 * z} SGU_CARD
+    canvasrect(_): sgu_cv x y {1000 * z} {600 * z} SGU_BLACK
+    sgu_sheet_line(_): x y z 0 0 600 300
+    sgu_sheet_line(_): x y z 0 600 600 300
+    sgu_sheet_line(_): x y z 600 300 1000 300
+    sgu_sheet_line(_): x y z 170 85 1000 85
+    sgu_sheet_line(_): x y z 250 125 1000 125
+    sgu_sheet_line(_): x y z 170 515 1000 515
+    sgu_sheet_line(_): x y z 250 475 1000 475
+    sgu_sheet_line(_): x y z 170 85 170 515
+    sgu_sheet_line(_): x y z 250 125 250 475
+    sgu_sheet_line(_): x y z 0 300 170 300
+    sgu_sheet_line(_): x y z 470 0 470 85
+    sgu_sheet_line(_): x y z 470 515 470 600
+    canvascircle(_): sgu_cv {x + 600 * z} {y + 300 * z} {60 * z} SGU_BLACK
+
+    vec(initials): ""
+    at(names): view V_NAMES
+    set(seat): 0
+    while(_): {seat < 3} [
+        sgu_name_of(nick): view seat
+        utf8_index(first): nick 1
+        slice(initial): nick 0 first
+        push(_): initials initial
+        set(seat): {seat + 1}
+    ]
+    at(a): initials 0
+    at(b): initials 1
+    at(c): initials 2
+    sgu_sheet_name(_): {x + 596 * z} {y + 260 * z} a scale
+    sgu_sheet_name(_): {x + 554 * z} {y + 289 * z} b scale
+    sgu_sheet_name(_): {x + 596 * z} {y + 326 * z} c scale
+
+    at(pool): view V_POOL
+    at(mountain): view V_MOUNT
+    at(whists): view V_WHIST
+    at(p): pool 0
+    sgu_sheet_value(_): x y z 535 96 scale "Pool" p
+    at(p): pool 1
+    sgu_sheet_value(_): x y z 178 283 1 "Pool" p
+    at(p): pool 2
+    sgu_sheet_value(_): x y z 535 487 scale "Pool" p
+    at(nick): names 0
+    sgu_sheet_name(_): {x + 420 * z} {y + 155 * z} nick 1
+    at(m): mountain 0
+    sgu_sheet_value(_): x y z 420 181 scale "Mountain" m
+    at(nick): names 1
+    sgu_sheet_name(_): {x + 272 * z} {y + 265 * z} nick 1
+    at(m): mountain 1
+    sgu_sheet_value(_): x y z 272 291 scale "Mountain" m
+    at(nick): names 2
+    sgu_sheet_name(_): {x + 420 * z} {y + 409 * z} nick 1
+    at(m): mountain 2
+    sgu_sheet_value(_): x y z 420 433 scale "Mountain" m
+
+    at(points): whists 1
+    sgu_sheet_value(_): x y z 210 32 scale "Whists vs left" points
+    at(points): whists 2
+    sgu_sheet_value(_): x y z 635 32 scale "Whists vs bottom" points
+    at(points): whists 3
+    sgu_sheet_value(_): x y z 14 188 1 "Whists vs top" points
+    at(points): whists 5
+    sgu_sheet_value(_): x y z 14 400 1 "Whists vs bottom" points
+    at(points): whists 7
+    sgu_sheet_value(_): x y z 210 550 scale "Whists vs left" points
+    at(points): whists 6
+    sgu_sheet_value(_): x y z 635 550 scale "Whists vs top" points
+]
+
 # what you may do now, as buttons
 sgu_actions(r): view x y w [
     set(r): 0
@@ -533,6 +636,11 @@ sgu_draw(r): [
         set(sgu_dirty): false
         return(r): r
     ]
+    if(_): sgu_show_scores [
+        sgu_sheet(_): w h view
+        set(sgu_dirty): false
+        return(r): r
+    ]
     at(phase): view V_PHASE
     at(me): view V_SEAT
     set(left): {(me + 1) % 3}
@@ -546,7 +654,8 @@ sgu_draw(r): [
     set(cx): {(w - 300) / 2}
     sgu_center(_): view cx {h / 2 - 40}
     # the score sheet on the right
-    sgu_scores(_): {w - 290} {h / 2 - 120} view
+    sgu_scores(_): {w - 290} {h / 2 - 95} view
+    sgu_chip(_): {w - 300} {h / 2 - 150} 160 34 "Score sheet" "scores"
     # your hand along the bottom
     at(hand): view V_HAND
     sgu_legal_set(legal): view
@@ -639,6 +748,11 @@ sgu_send(r): action [
 
 sgu_do(r): action [
     set(r): 0
+    if(_): {action = "scores"} [
+        set(sgu_show_scores): {sgu_show_scores = false}
+        set(sgu_dirty): true
+        return(r): r
+    ]
     set(sgu_msg): ""
     str_starts(sel): action "sel:"
     if(_): sel [
@@ -942,16 +1056,21 @@ sgu_events(r): [
             if(_): {act != ""} [ sgu_do(_): act ]
         ]
         elif(_): {kind = "key"} [
-            # Enter: the next hand; Escape: close
-            if(_): {a1 = 257 || a1 = 335} [
-                sgu_view(kv):
-                typeof(tkv): kv
-                if(_): {tkv = "vector"} [
-                    at(kph): kv V_PHASE
-                    if(_): {kph = "done"} [ sgu_do(_): "n:" ]
-                ]
+            if(_): sgu_show_scores [
+                if(_): {a1 = 256} [ sgu_do(_): "scores" ]
             ]
-            if(_): {a1 = 256} [ close(_): sgu_win ]
+            else(_): [
+                # Enter: the next hand; Escape: close
+                if(_): {a1 = 257 || a1 = 335} [
+                    sgu_view(kv):
+                    typeof(tkv): kv
+                    if(_): {tkv = "vector"} [
+                        at(kph): kv V_PHASE
+                        if(_): {kph = "done"} [ sgu_do(_): "n:" ]
+                    ]
+                ]
+                if(_): {a1 = 256} [ close(_): sgu_win ]
+            ]
         ]
     ]
 ]
@@ -1056,8 +1175,14 @@ sgu_main(r): args [
     show(_): sgu_win
     run(_):
     sleep(_): 150
+    getenv(os): "OS"
     alive(sgu_up): sgu_win
     while(_): sgu_up [
+        if(_): {os = "Moscow"} [
+            petersburg_poll_events(_):
+            alive(sgu_up): sgu_win
+            if(_): {sgu_up = false} [ break(_): ]
+        ]
         sgu_tick(_):
         # the network steps wait for packets themselves
         if(_): {sgu_mode = "local"} [ sleep(_): 50 ]
@@ -1096,6 +1221,7 @@ sgu_open(r): name pool seed [
     set(sgu_pause): 12
     set(sgu_msg): ""
     set(sgu_dirty): true
+    set(sgu_show_scores): false
     set(sgu_w): 0
     set(sgu_h): 0
     set(sgu_sent): -1
@@ -1110,6 +1236,16 @@ sgu_open(r): name pool seed [
         so_new_game(_):
     ]
     createwindow(sgu_win): "Sochi" 1200 800
+    set(fontpath): "fonts/pobeda.ttf"
+    getenv(home): "USSR_HOME"
+    if(_): {home != null && home != ""} [
+        concat(candidate): home "/" fontpath
+        file_exists(found): candidate
+        if(_): found [ set(fontpath): candidate ]
+    ]
+    set(sgu_score_font): 0
+    file_exists(found): fontpath
+    if(_): found [ loadfont(sgu_score_font): fontpath ]
     canvas(sgu_cv): sgu_win
     pack(_): sgu_cv true
     on(_): sgu_cv "pointer" "sgu_pointer"

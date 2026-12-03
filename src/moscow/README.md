@@ -239,6 +239,9 @@ russia> install(_):
 
 === USSR installer ===
 
+USSR license agreement
+...
+Type yes to accept the license agreement [no]: yes
 Installing from /dev/hda (Belarus 'ussr-install')
 Disks:
   /dev/hda  64 MiB  QEMU HARDDISK  (the install disk)

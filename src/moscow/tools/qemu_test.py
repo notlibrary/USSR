@@ -228,7 +228,10 @@ CHECKS = [
 # the installer's questions and the answers given
 INSTALL_TEST_PASSWORD = "moscow-test-passphrase"
 
+LICENSE_PROMPT = b"Type yes to accept the license agreement [no]: "
+
 ANSWERS = [
+    (LICENSE_PROMPT, "yes"),
     (b"Install onto [/dev/hdb]: ", ""),
     (b"Choose [1]: ", ""),
     (b"or max [max]: ", ""),
@@ -1677,7 +1680,7 @@ def cd_boot(qemu, work, port, log, check):
         check("nothing written is left after a reboot", got == "false", got)
         serial.command("install(_):")
         said = []
-        for question, answer in [(b"Install onto [/dev/hda]: ", "")] + ANSWERS[1:]:
+        for question, answer in ANSWERS[:1] + [(b"Install onto [/dev/hda]: ", "")] + ANSWERS[2:]:
             said.append(clean(serial.read_until(question, timeout=120)))
             serial.command(answer)
         said.append(clean(serial.output_to_prompt(timeout=1200)))
@@ -1725,6 +1728,16 @@ def install(qemu, disk, work, port, log, check, desktop=True):
     try:
         boot = clean(serial.output_to_prompt(timeout=60))
         check("the second disk is there", "disk:    /dev/hdb, 96 MiB, QEMU HARDDISK" in boot, boot)
+        serial.command("install(_):")
+        displayed = serial.read_until(LICENSE_PROMPT, timeout=120)
+        with open(os.path.join(ROOT, "LICENSE"), encoding="utf-8") as f:
+            license_text = f.read().strip()
+        check("the installer displays the full license",
+              license_text in clean(displayed), clean(displayed))
+        serial.command("")
+        declined = clean(serial.output_to_prompt(timeout=30))
+        check("the default declines the license",
+              "License declined. Nothing changed." in declined, declined)
         serial.command("install(_):")
         said = []
         for question, answer in ANSWERS:
@@ -1824,7 +1837,7 @@ def sata(qemu, disk, work, port, log, check):
     if r.returncode != 0:
         check("qemu-img makes a qcow2 disk", False, r.stderr.decode("utf-8", "replace"))
         return
-    answers = [(b"Install onto [/dev/sda]: ", "")] + ANSWERS[1:]
+    answers = ANSWERS[:1] + [(b"Install onto [/dev/sda]: ", "")] + ANSWERS[2:]
     m = Machine(qemu, [(disk, "raw")], port, log, sata=[(target, "qcow2")])
     serial = m.serial
     try:

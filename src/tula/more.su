@@ -1,7 +1,7 @@
 # more.su - Tula refine pass 1: the CAD engine beyond 0.4, headless. A
 # drawing (tl_doc) holds entities in tula.su's vector form, layers, blocks,
 # views, variables and the DXF entities Tula does not draw; commands work
-# on it from the window's command line, from scripts and from tests.
+# on it from scripts and from tests.
 #
 # Entities (tula.su's, plus):
 #   ["ELLIPSE", cx, cy, mx, my, ratio, start, end]   (radians, like DXF)
@@ -6770,7 +6770,7 @@ tula_save(r): path [
 
 # --- the window: tula.su draws, loads, saves and clicks through these.
 # Hash keys: tula_doc (the drawing but its entities, which stay in
-# tula_entities) and tula_cmdbox (the command line, 0 when none).
+# tula_entities).
 
 tl_gui_doc(r): [
     set(r): tula_doc?
@@ -6925,22 +6925,6 @@ tl_gui_after_load(r): path entities [
     set(tula_doc): doc!
     set(r): entities
     tl_recent_add(_): path
-]
-
-# the command line's Enter
-tl_gui_command(r): [
-    set(r): 0
-    set(box): tula_cmdbox?
-    if(_): {box = 0} [ return(r): r ]
-    gettext(line): box
-    if(_): {line = ""} [ return(r): r ]
-    tl_gui_doc(doc):
-    tl_command(answer): doc line
-    tl_gui_store(_): doc
-    settext(_): box ""
-    tula_redraw(_):
-    concat(m): line ": " answer
-    tula_set_status(_): m
 ]
 
 # a click's point after object snaps and ortho: [x y]

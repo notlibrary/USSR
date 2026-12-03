@@ -48,6 +48,8 @@ def glyphs():
     out = []
     for code in range(256):
         ch = bytes([code]).decode("cp866") if 0x80 <= code < 0xb0 or 0xe0 <= code <= 0xf1 else cp437(code)
+        if code in (1, 2):
+            ch = "“”"[code - 1]
         if box(ch) is None and ord(ch) not in have:
             ch = "█"            # not in Pobeda: a block, as VGA's console shows it
         img = Image.new("L", (W * 4, H * 4), 0)
