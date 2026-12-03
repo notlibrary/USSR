@@ -1,0 +1,223 @@
+# Kazan's static HTML reader. A document contains display rows and a sparse
+# map from row numbers to link destinations.
+$once
+$include "../libs/strings.su"
+
+kazan_entities(r): text [
+    set(r): ""
+    set(pos): 0
+    set(entity): "&(#x[0-9a-f]{1,6}|#[0-9]{1,7}|amp|lt|gt|quot|apos|nbsp|ndash|mdash|hellip|copy);"
+    re_pos(m): entity text pos "i"
+    typeof(t): m
+    while(_): {t = "vector"} [
+        at(start): m 0
+        at(end): m 1
+        at(first): m 2
+        at(last): m 3
+        slice(prefix): text pos {start - pos}
+        slice(name): text first {last - first}
+        str_lower(name): name
+        str_starts(hex): name "#x"
+        str_starts(numeric): name "#"
+        if(_): numeric [
+            set(skip): 1
+            set(radix): 10
+            if(_): hex [
+                set(skip): 2
+                set(radix): 16
+            ]
+            slice(digits): name skip {last - first - skip}
+            str_to_int(cp): digits radix
+            if(_): {cp = 0 || cp > 1114111 || (cp >= 55296 && cp <= 57343)} [
+                set(cp): 65533
+            ]
+            str_utf8_char(value): cp
+        ]
+        else(_): [
+            str_split(names): "amp lt gt quot apos nbsp ndash mdash hellip copy" " "
+            str_split(values): "&|<|>|\"|'| |–|—|…|©" "|"
+            set(i): 0
+            at(candidate): names i
+            while(_): {candidate != name} [
+                set(i): {i + 1}
+                at(candidate): names i
+            ]
+            at(value): values i
+        ]
+        concat(r): r prefix value
+        set(pos): end
+        re_pos(m): entity text pos "i"
+        typeof(t): m
+    ]
+    len(n): text
+    slice(tail): text pos {n - pos}
+    concat(r): r tail
+]
+
+kazan_rows(r): doc text href [
+    str_trim(text): text
+    if(_): {text = ""} [ return(r): 0 ]
+    str_wrap(lines): text 76
+    btget(rows): doc "rows"
+    btget(links): doc "links"
+    len(n): lines
+    set(i): 0
+    while(_): {i < n} [
+        at(line): lines i
+        if(_): {href != ""} [
+            len(row): rows
+            str_from_int(key): row
+            btput(_): links key href
+            concat(line): "[link] " line
+        ]
+        push(_): rows line
+        set(i): {i + 1}
+    ]
+]
+
+kazan_attribute(r): tag name [
+    # Scan complete attributes so a quoted value cannot impersonate href.
+    set(pattern): "[^ \\t\\r\\n\\f=/>]+(?:[ \\t\\r\\n\\f]*=[ \\t\\r\\n\\f]*(?:\"[^\"]*\"|'[^']*'|[^ \\t\\r\\n\\f>]+))?"
+    re_find(head): "^</?[A-Za-z][A-Za-z0-9:-]*" tag
+    at(start): head 0
+    len(pos): start
+    set(r): ""
+    re_find(m): pattern tag pos
+    typeof(t): m
+    while(_): {t = "vector"} [
+        at(attr): m 0
+        re_find(p): "^([^ \\t\\r\\n\\f=]+)[ \\t\\r\\n\\f]*=[ \\t\\r\\n\\f]*(?:\"([^\"]*)\"|'([^']*)'|([^ \\t\\r\\n\\f>]+))$" attr
+        typeof(pt): p
+        if(_): {pt = "vector"} [
+            at(key): p 1
+            str_lower(key): key
+            if(_): {key = name} [
+                set(i): 2
+                while(_): {i <= 4} [
+                    at(value): p i
+                    typeof(vt): value
+                    if(_): {vt = "string"} [
+                        kazan_entities(r): value
+                        return(r): r
+                    ]
+                    set(i): {i + 1}
+                ]
+            ]
+        ]
+        re_pos(span): pattern tag pos
+        at(pos): span 1
+        re_find(m): pattern tag pos
+        typeof(t): m
+    ]
+]
+
+kazan_document(r): source html [
+    btree(r):
+    vec(rows): ""
+    btree(links):
+    btput(_): r "rows" rows
+    btput(_): r "links" links
+    btput(_): r "base" ""
+    btput(_): r "title" ""
+    len(size): source
+    set(limit): 524288
+    if(_): {size > limit} [
+        utf8_prev(limit): source limit
+        slice(source): source 0 limit
+    ]
+    if(_): {html = false} [
+        str_split(lines): source "\n"
+        len(n): lines
+        set(i): 0
+        while(_): {i < n} [
+            at(line): lines i
+            kazan_rows(_): r line ""
+            set(i): {i + 1}
+        ]
+    ]
+    else(_): [
+        kazan_html(_): r source
+    ]
+    if(_): {size > limit} [
+        push(_): rows "[Page preview truncated]"
+    ]
+]
+
+kazan_html(r): doc source [
+    # Match quoted tag attributes as units and consume raw-text elements
+    # through their closing tag. A literal '<' still makes progress.
+    set(pattern): "<!--[\\s\\S]*?(?:-->|$)|<![^>]*>|</?[A-Za-z][A-Za-z0-9:-]*(?:\"[^\"]*\"|'[^']*'|[^'\"<>])*>|[^<]+|<"
+    set(pos): 0
+    set(text): ""
+    set(href): ""
+    re_find(m): pattern source pos
+    typeof(t): m
+    while(_): {t = "vector"} [
+        at(token): m 0
+        len(n): token
+        set(pos): {pos + n}
+        re_find(tag): "^<(/?)([A-Za-z][A-Za-z0-9:-]*)" token
+        typeof(tt): tag
+        if(_): {tt = "vector"} [
+            at(close): tag 1
+            at(name): tag 2
+            str_lower(name): name
+            re_test(raw): "^(script|style|title|noscript|template)$" name
+            re_test(block): "^(address|article|aside|blockquote|br|div|dl|dt|dd|footer|header|hr|h[1-6]|li|main|nav|ol|p|pre|section|table|td|th|tr|ul)$" name
+            if(_): {raw && close = ""} [
+                concat(endtag): "</" name "[ \\t\\r\\n]*>"
+                re_pos(end): endtag source pos "i"
+                typeof(et): end
+                if(_): {et != "vector"} [
+                    len(pos): source
+                ]
+                else(_): [
+                    if(_): {name = "title"} [
+                        at(stop): end 0
+                        slice(title): source pos {stop - pos}
+                        kazan_entities(title): title
+                        re_replace(title): "[\\s]+" title " "
+                        str_trim(title): title
+                        btput(_): doc "title" title
+                    ]
+                    at(pos): end 1
+                ]
+            ]
+            elif(_): {name = "base" && close = ""} [
+                btget(base): doc "base"
+                if(_): {base = ""} [
+                    kazan_attribute(base): token "href"
+                    btput(_): doc "base" base
+                ]
+            ]
+            elif(_): {block || name = "a"} [
+                kazan_rows(_): doc text href
+                set(text): ""
+                if(_): {name = "a"} [
+                    set(href): ""
+                    if(_): {close = ""} [
+                        kazan_attribute(href): token "href"
+                    ]
+                ]
+                elif(_): {name = "li" && close = ""} [
+                    set(text): "- "
+                ]
+            ]
+            elif(_): {name = "img" && close = ""} [
+                kazan_attribute(alt): token "alt"
+                if(_): {alt != ""} [ concat(text): text " [" alt "] " ]
+            ]
+        ]
+        else(_): [
+            str_starts(hidden): token "<!"
+            if(_): {hidden = false} [
+                kazan_entities(plain): token
+                re_replace(plain): "[\\s]+" plain " "
+                concat(text): text plain
+            ]
+        ]
+        re_find(m): pattern source pos
+        typeof(t): m
+    ]
+    kazan_rows(_): doc text href
+]

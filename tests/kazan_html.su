@@ -1,0 +1,26 @@
+$include "../src/kazan/html.su"
+
+init(r): argc argv [
+    kazan_document(doc): "<!doctype html><title>Kazan &amp; USSR</title><base href='/docs/'><!-- hidden --><script>if (a < b) {}</script><h1>Hello &#x2603;</h1><p>A|B <a title=\"fake href='bad' >\" href='../next?a=1&amp;b=2'>Next</a> <img alt='map'></p>" true
+    btget(title): doc "title"
+    btget(base): doc "base"
+    btget(rows): doc "rows"
+    btget(links): doc "links"
+    str_join(text): rows "|"
+    btget(href): links "2"
+    if(_): {title != "Kazan & USSR" || base != "/docs/" || text != "Hello ☃|A|B|[link] Next|[map]" || href != "../next?a=1&b=2"} [
+        print(_): title
+        print(_): base
+        print(_): text
+        print(_): href
+        fail(_): "Kazan HTML rendering or link mapping failed"
+    ]
+    kazan_document(doc): "Text <b>stays literal</b>\nSecond line" false
+    btget(rows): doc "rows"
+    str_join(text): rows "|"
+    if(_): {text != "Text <b>stays literal</b>|Second line"} [
+        fail(_): "Kazan plain-text rendering failed"
+    ]
+    print(_): "Kazan HTML tests passed."
+    set(r): 0
+]

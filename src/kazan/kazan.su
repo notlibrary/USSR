@@ -1,0 +1,331 @@
+# Kazan browser for USSR. Ryazan fetches documents and Petersburg displays
+# the rows produced by Kazan's HTML reader.
+$include "../ryazan/http.su"
+$include "../petersburg/petersburg.su"
+$include "html.su"
+
+$define KAZAN_KEY_ENTER 257
+$define KAZAN_KEY_KP_ENTER 335
+
+kazan_url(r): address [
+    str_trim(address): address
+    re_replace(address): "#[\\s\\S]*$" address ""
+    re_find(parts): "^(https?://(?:\\[[0-9a-f:.]+\\]|[^\\s\\x00-\\x1f\\x7f:/?#@\\\\]+)(?::[0-9]{1,5})?)(/[^\\s\\x00-\\x1f\\x7f?\\\\]*)?(\\?[^\\s\\x00-\\x1f\\x7f\\\\]*)?$" address 0 "i"
+    set(r): ""
+    typeof(t): parts
+    if(_): {t != "vector"} [ return(r): r ]
+    ryazan_url_parse(parsed): address
+    btget(port): parsed "port"
+    if(_): {port <= 0 || port > 65535} [ return(r): r ]
+    at(origin): parts 1
+    at(path): parts 2
+    at(query): parts 3
+    typeof(pt): path
+    typeof(qt): query
+    if(_): {pt != "string" || path = ""} [ set(path): "/" ]
+    if(_): {qt != "string"} [ set(query): "" ]
+    kazan_path(path): path
+    concat(r): origin path query
+]
+
+kazan_path(r): path [
+    re_test(dots): "/\\.{1,2}(/|$)" path
+    set(r): path
+    if(_): {dots = false} [ return(r): r ]
+    str_split(parts): path "/"
+    len(n): parts
+    vec(kept): ""
+    set(i): 1
+    while(_): {i < n} [
+        at(part): parts i
+        if(_): {part = ".."} [
+            len(k): kept
+            if(_): {k > 0} [ pop(_): kept ]
+        ]
+        elif(_): {part != "."} [
+            push(_): kept part
+        ]
+        if(_): {i = n - 1 && (part = "." || part = "..")} [
+            push(_): kept ""
+        ]
+        set(i): {i + 1}
+    ]
+    str_join(path): kept "/"
+    concat(r): "/" path
+]
+
+kazan_resolve(r): base reference [
+    str_trim(reference): reference
+    re_test(scheme): "^[a-z][a-z0-9+.-]*:" reference "i"
+    str_starts(fragment): reference "#"
+    if(_): {reference = "" || fragment} [
+        set(r): base
+    ]
+    elif(_): scheme [
+        kazan_url(r): reference
+    ]
+    else(_): [
+        ryazan_url_resolve(absolute): base reference
+        kazan_url(r): absolute
+    ]
+]
+
+kazan_fetch(r): url [
+    btree(r):
+    btree(opts):
+    btput(_): opts "max_redirects" 0
+    btput(_): opts "timeout" 15
+    btput(_): opts "connect_timeout" 5000
+    btput(_): opts "user_agent" "Kazan/0.1"
+    set(headers): "Accept: text/html, application/xhtml+xml, text/plain\nAccept-Encoding: identity"
+    set(hops): 0
+    while(_): {hops <= 5} [
+        ryazan_fetch(response): "GET" url headers "" opts
+        typeof(rt): response
+        if(_): {rt != "btree"} [
+            ryazan_fetch_error(message):
+            btput(_): r "error" message
+            return(r): r
+        ]
+        btget(url): response "url"
+        btget(status): response "status"
+        ryazan_resp_header(location): response "location"
+        set(redirect): {status = 301 || status = 302 || status = 303 || status = 307 || status = 308}
+        if(_): {redirect = false || location = ""} [
+            kazan_response(r): response
+            return(r): r
+        ]
+        kazan_resolve(url): url location
+        if(_): {url = ""} [
+            btput(_): r "error" "The redirect target is an invalid or unsupported URL."
+            return(r): r
+        ]
+        set(hops): {hops + 1}
+    ]
+    btput(_): r "error" "Too many redirects."
+]
+
+kazan_response(r): response [
+    btree(r):
+    btget(url): response "url"
+    btget(status): response "status"
+    btget(complete): response "complete" true
+    if(_): {complete = false} [
+        btput(_): r "error" "The server closed the connection or the response timed out."
+        return(r): r
+    ]
+    str_from_int(code): status
+    concat(message): "HTTP " code
+    btput(_): r "status" message
+    btput(_): r "url" url
+    ryazan_resp_header(encoding): response "content-encoding"
+    str_lower(encoding): encoding
+    ryazan_resp_header(mime): response "content-type"
+    str_lower(mime): mime
+    re_test(html): "^(text/html|application/xhtml\\+xml)(;|$)" mime
+    re_test(plain): "^text/plain(;|$)" mime
+    btget(body): response "body"
+    typeof(t): body
+    if(_): {encoding != "" && encoding != "identity"} [
+        set(body): "This server returned a compressed document."
+        set(html): false
+    ]
+    elif(_): {t != "string" || (mime != "" && html = false && plain = false)} [
+        concat(body): "Unsupported document type: " mime
+        set(html): false
+    ]
+    elif(_): {mime = ""} [
+        re_test(html): "^[\\s]*(<!doctype[\\s]+html|<html|<head|<body)" body "i"
+    ]
+    kazan_document(doc): body html
+    btput(_): r "document" doc
+]
+
+kazan_navigate(r): url mode [
+    set(loading): kazan_loading?
+    if(_): loading [ return(r): 0 ]
+    set(address): kazan_address?
+    set(view_widget): kazan_view?
+    set(status_widget): kazan_status?
+    set(title_widget): kazan_title?
+    set(current): kazan_current?
+    set(history): kazan_history?
+    kazan_url(url): url
+    if(_): {url = ""} [
+        settext(_): status_widget "Enter a complete HTTP or HTTPS URL."
+        return(r): 0
+    ]
+    set(kazan_loading): true!
+    settext(_): address url
+    settext(_): status_widget "Loading…"
+    kazan_fetch(page): url
+    btget(error): page "error" ""
+    if(_): {error != ""} [
+        settext(_): status_widget error
+    ]
+    else(_): [
+        btget(url): page "url"
+        if(_): {mode = "back"} [
+            pop(_): history
+        ]
+        elif(_): {mode = "go" && current != "" && current != url} [
+            push(_): history current
+        ]
+        set(kazan_current): url!
+        btget(doc): page "document"
+        set(kazan_doc): doc!
+        btget(title): doc "title"
+        btget(rows): doc "rows"
+        btget(status): page "status"
+        if(_): {title = ""} [ set(title): url ]
+        vec(escaped): ""
+        len(count): rows
+        set(i): 0
+        while(_): {i < count} [
+            at(line): rows i
+            str_replace(line): line "\\" "\\\\"
+            str_replace(line): line "|" "\\|"
+            push(_): escaped line
+            set(i): {i + 1}
+        ]
+        str_join(view): escaped "|"
+        settext(_): address url
+        settext(_): title_widget title
+        settext(_): view_widget view
+        settext(_): status_widget status
+    ]
+    set(kazan_loading): false!
+]
+
+kazan_go(r): widget [
+    set(address): kazan_address?
+    gettext(url): address
+    kazan_navigate(r): url "go"
+]
+
+kazan_new_address(r): widget [
+    set(address): kazan_address?
+    set(loading): kazan_loading?
+    if(_): {loading = false} [
+        settext(_): address ""
+        setfocus(_): address
+    ]
+]
+
+kazan_key(r): window key [
+    set(address): kazan_address?
+    set(view_widget): kazan_view?
+    if(_): {key = KAZAN_KEY_ENTER || key = KAZAN_KEY_KP_ENTER} [
+        getfocus(focus): window
+        if(_): {focus = address} [ kazan_go(_): focus ]
+        elif(_): {focus = view_widget} [ kazan_open(_): focus ]
+    ]
+]
+
+kazan_back(r): widget [
+    set(history): kazan_history?
+    len(n): history
+    if(_): {n > 0} [
+        at(url): history {n - 1}
+        kazan_navigate(r): url "back"
+    ]
+]
+
+kazan_reload(r): widget [
+    set(current): kazan_current?
+    if(_): {current != ""} [
+        kazan_navigate(r): current "reload"
+    ]
+]
+
+kazan_follow(r): row [
+    set(doc): kazan_doc?
+    set(current): kazan_current?
+    set(status_widget): kazan_status?
+    set(loading): kazan_loading?
+    if(_): {loading || current = ""} [ return(r): 0 ]
+    str_from_int(key): row
+    btget(links): doc "links"
+    btget(href): links key ""
+    if(_): {href = ""} [ return(r): 0 ]
+    btget(base): doc "base"
+    kazan_resolve(base): current base
+    if(_): {base = ""} [ set(base): current ]
+    kazan_resolve(url): base href
+    if(_): {url = ""} [
+        settext(_): status_widget "This link uses an invalid or unsupported URL."
+    ]
+    elif(_): {url != current} [
+        kazan_navigate(r): url "go"
+    ]
+]
+
+kazan_open(r): widget [
+    set(view_widget): kazan_view?
+    getindex(row): view_widget
+    kazan_follow(r): row
+]
+
+kazan_double(r): widget row [
+    kazan_follow(r): row
+]
+
+kazan_dump(r): address [
+    kazan_url(url): address
+    if(_): {url = ""} [ fail(_): "Enter a complete HTTP or HTTPS URL." ]
+    kazan_fetch(page): url
+    btget(error): page "error" ""
+    if(_): {error != ""} [ fail(_): error ]
+    btget(url): page "url"
+    btget(status): page "status"
+    btget(doc): page "document"
+    btget(title): doc "title"
+    btget(rows): doc "rows"
+    str_join(text): rows "\n"
+    concat(summary): status " " url
+    print(_): summary
+    print(_): title
+    print(_): text
+]
+
+init(r): argc argv [
+    set(url): "https://tpmme.me/board"
+    if(_): {argc > 0} [
+        at(url): argv 0
+        if(_): {url = "--dump" && argc = 2} [
+            at(address): argv 1
+            kazan_dump(r): address
+            return(r): 0
+        ]
+    ]
+    set(kazan_current): ""!
+    vec(history): ""
+    set(kazan_history): history!
+    set(kazan_loading): false!
+    createwindow(window): "Kazan" 900 650
+    textbox(address): window url
+    set(kazan_address): address!
+    toolbar(bar): window
+    button(back): bar "Back"
+    button(reload): bar "Reload"
+    button(go): bar "Go"
+    button(new_address): bar "New address"
+    button(open): bar "Open selected link"
+    label(title_widget): window "Kazan"
+    set(kazan_title): title_widget!
+    listbox(view_widget): window ""
+    set(kazan_view): view_widget!
+    pack(_): view_widget true
+    label(status_widget): window ""
+    set(kazan_status): status_widget!
+    on(_): window "keyup" "kazan_key"
+    on(_): new_address "click" "kazan_new_address"
+    on(_): go "click" "kazan_go"
+    on(_): back "click" "kazan_back"
+    on(_): reload "click" "kazan_reload"
+    on(_): open "click" "kazan_open"
+    on(_): view_widget "double" "kazan_double"
+    show(_): window
+    async(_): "kazan_navigate" url "go"
+    run(r):
+]
