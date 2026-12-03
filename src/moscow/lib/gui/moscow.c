@@ -300,6 +300,11 @@ long gui_call(const char *name, const char *kinds, long a0, long a1, long a2,
     }
     ussr_value_free(&gui_result);
     gui_result.type = USSR_NULL;
+    if (strcmp(name, "petersburg_keyboard_layout") == 0 && n == 0)
+    {
+        gui_result = ussr_integer(glfw.russian_layout);
+        return 1;
+    }
     status = ussr_petersburg_dispatch(NULL, name, values, n, &gui_result);
     if (status > 0 && strncmp(name, "petersburg_create_", 18) == 0 &&
         gui_result.type == USSR_INTEGER)

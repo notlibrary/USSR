@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Writes src/moscow/arch/amd64/fbfont.inc: the console's 8x16 bitmap font
 for a framebuffer (UEFI has no VGA text mode, so no VGA font), the 256
-characters of code page 437 - what the kernel's console writes, as VGA
+characters of code page 437 with Cyrillic slots from CP866 - as VGA
 text mode shows it - drawn from Pobeda (fonts/pobeda.ttf), the project's
 own monospace font. A row is a byte, its top bit the leftmost pixel.
 
@@ -47,7 +47,7 @@ def glyphs():
     have = set(TTFont(TTF).getBestCmap())
     out = []
     for code in range(256):
-        ch = cp437(code)
+        ch = bytes([code]).decode("cp866") if 0x80 <= code < 0xb0 or 0xe0 <= code <= 0xf1 else cp437(code)
         if box(ch) is None and ord(ch) not in have:
             ch = "█"            # not in Pobeda: a block, as VGA's console shows it
         img = Image.new("L", (W * 4, H * 4), 0)
@@ -125,7 +125,7 @@ BOX = {
 
 def main():
     font = glyphs()
-    lines = ["; fbfont.inc - the console's 8x16 font on a framebuffer: code page 437,",
+    lines = ["; fbfont.inc - the console's 8x16 font on a framebuffer: CP437 with Cyrillic,",
              "; drawn from Pobeda by src/moscow/tools/fbfont.py (generated: edit that).",
              "fbfont:"]
     for code, rows in enumerate(font):

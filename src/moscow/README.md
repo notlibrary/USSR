@@ -28,6 +28,16 @@ arguments run directly on the NASM VM. Expressions, control flow and command
 lists use `/bin/ussr -c` to compile the submission before the NASM VM executes
 it. Declare interactive functions in their own submission to reuse them later.
 
+At the local text console, press **Ctrl+Alt+F1** through **Ctrl+Alt+F5**
+to switch terminals after login. F1 is the boot shell. The other four
+start Rush on first use, under the same login. Each keeps its screen,
+command line, and shell history while you use another terminal.
+
+Press **Alt+Shift** to switch the text console between English and
+Russian. Cyrillic input and display use the firmware framebuffer
+(UEFI GOP or BIOS VBE). Plain VGA text mode supports terminal switching
+with the English layout.
+
 A single command can launch a program by name at the prompt:
 
     Mbl():

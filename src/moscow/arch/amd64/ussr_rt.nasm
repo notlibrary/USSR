@@ -334,7 +334,7 @@ xhci_trace:
         PUTC 10
         jmp fbcon_sync
 
-; -> eax: USB scan code with extension and modifier bits, or zero.
+; -> eax: USB scan code with the extended-key bit, including releases, or zero.
 xhci_poll:
         push rcx
         push rsi
@@ -344,7 +344,7 @@ xhci_poll:
         push r10
         push r11
         xor edi, edi
-        xor edx, edx
+        mov edx, 2
         call xhci_call
         pop r11
         pop r10
@@ -1026,7 +1026,7 @@ con_putc:
         pop rdi
         pop rax
 .vga:
-        call vga_putc
+        call vt_putc
         pop rax
         ret
 .capture:
@@ -1159,12 +1159,53 @@ vga_putc:
         je .cr
         cmp al, 8
         je .back
-        ; UTF-8: a character takes one cell, as terminal programs count
-        ; them; the VGA font has only ASCII of it, the rest is a block
+        ; The framebuffer font stores Cyrillic in CP866 glyph slots.
         cmp al, 0x80
-        jb .wrap
+        jae .non_ascii
+        mov byte [fb_utf8_lead], 0
+        jmp .wrap
+.non_ascii:
+        cmp qword [fb_on], 0
+        je .other_utf8
+        cmp al, 0xd0
+        je .utf8_lead
+        cmp al, 0xd1
+        je .utf8_lead
+        mov cl, [fb_utf8_lead]
+        mov byte [fb_utf8_lead], 0
+        cmp al, 0x80
+        jb .other_utf8
+        cmp al, 0xbf
+        ja .other_utf8
+        cmp cl, 0xd0
+        je .cyrillic_d0
+        cmp cl, 0xd1
+        jne .done
+        cmp al, 0x8f
+        jbe .lower_cyrillic
+        cmp al, 0x91
+        jne .other_utf8
+        mov al, 0xf1
+        jmp .wrap
+.lower_cyrillic:
+        add al, 0x60
+        jmp .wrap
+.cyrillic_d0:
+        cmp al, 0x90
+        jae .upper_cyrillic
+        cmp al, 0x81
+        jne .other_utf8
+        mov al, 0xf0
+        jmp .wrap
+.upper_cyrillic:
+        sub al, 0x10
+        jmp .wrap
+.utf8_lead:
+        mov [fb_utf8_lead], al
+        jmp .done
+.other_utf8:
         cmp al, 0xc0
-        jb .done                        ; a continuation byte
+        jb .done
         mov al, 0xfe
 .wrap:
         cmp qword [vga_col], 80
@@ -1534,8 +1575,11 @@ ansi_sgr:
         ret
 
 vga_cursor:
+        cmp byte [vt_offscreen], 0
+        jne .hidden
         cmp qword [gui_on], 0
         je .on
+.hidden:
         ret
 .on:
         push rax
@@ -1606,19 +1650,36 @@ vga_clear:
 ; come as the ANSI sequences a terminal sends for them; Ctrl with a
 ; letter or one of @[\]^_ gives its control code in either mode.
 con_poll:
+        push rax
+        call vt_current
+        cmp eax, [vt_active]
+        pop rax
+        jne .inactive
         call kq_pop
         cmp eax, -1
         jne .out
         call con_fill
+        push rax
+        call vt_current
+        cmp eax, [vt_active]
+        pop rax
+        jne .inactive
         call kq_pop
         cmp eax, -1
         jne .out
         cmp qword [con_hook_read], 0
         je .out
+.hook:
         push rdi
         mov rax, [con_hook_read]
         call c_hook
         pop rdi
+        ret
+.inactive:
+        cmp qword [con_hook_read], 0
+        jne .hook
+        mov eax, -1
+        ret
 .out:
         ret
 
@@ -1680,11 +1741,10 @@ con_fill:
         call xhci_poll
         test eax, eax
         jz .ps2
-        mov r8d, eax                   ; bit 9: Shift, bit 10: Ctrl
-        test eax, 0x100
-        jnz .extended
+        mov ecx, eax
+        and ecx, 0x100
         movzx eax, al
-        jmp .scan
+        jmp .event
 .ps2:
         in al, 0x64
         cmp al, 0xff                   ; no 8042 controller
@@ -1699,22 +1759,42 @@ con_fill:
         je .prefix
         mov rcx, [kbd_e0]
         mov qword [kbd_e0], 0
-        cmp al, 0x1d                    ; Ctrl, left or (after 0xe0) right
-        je .ctrl_down
-        cmp al, 0x9d
-        je .ctrl_up
+.event:
+        mov r8d, eax
+        and eax, 0x7f
+        cmp al, 0x38
+        je .modifier
+        cmp al, 0x1d
+        je .modifier
+        test rcx, rcx
+        jnz .regular
+        cmp al, 0x2a
+        je .modifier
+        cmp al, 0x36
+        je .modifier
+.regular:
+        test r8b, 0x80
+        jnz .done
+        mov edx, [kbd_modifiers]
+        and edx, 60
+        test edx, 12
+        jz .ordinary
+        test edx, 48
+        jz .ordinary
+        cmp al, 0x3b
+        jb .ordinary
+        cmp al, 0x3f
+        ja .ordinary
+        push rdi
+        movzx edi, al
+        sub edi, 0x3b
+        call vt_select
+        pop rdi
+        jmp .done
+.ordinary:
+        mov byte [kbd_layout_chord], 0
         test rcx, rcx
         jnz .extended
-        cmp al, 0x2a
-        je .shift_down
-        cmp al, 0x36
-        je .shift_down
-        cmp al, 0xaa
-        je .shift_up
-        cmp al, 0xb6
-        je .shift_up
-        test al, 0x80                   ; key releases
-        jnz .done
         mov r8d, [kbd_shift]
         shl r8d, 9
         cmp qword [kbd_ctrl], 0
@@ -1723,6 +1803,33 @@ con_fill:
 .scan:
         cmp al, KEYMAP_SIZE
         jae .done
+        cmp byte [kbd_russian], 0
+        je .english
+        cmp qword [fb_on], 0
+        je .english
+        test r8d, 0x400
+        jnz .english
+        movzx ecx, word [keymap_ru + rax * 2]
+        test ecx, ecx
+        jz .english
+        test r8d, 0x200
+        jz .utf8
+        cmp ecx, 0x451
+        jne .upper
+        mov ecx, 0x401
+        jmp .utf8
+.upper:
+        sub ecx, 0x20
+.utf8:
+        mov eax, ecx
+        shr eax, 6
+        or al, 0xc0
+        call kq_push
+        mov eax, ecx
+        and al, 0x3f
+        or al, 0x80
+        jmp .push
+.english:
         test r8d, 0x200
         jnz .shifted
         movzx eax, byte [keymap + rax]
@@ -1745,7 +1852,7 @@ con_fill:
         call kq_push
         jmp .done
 .extended:
-        cmp qword [term_raw], 0
+        call vt_raw_mode
         je .done                        ; reading lines: no sequences
         test al, 0x80
         jnz .done
@@ -1769,17 +1876,62 @@ con_fill:
 .prefix:
         mov qword [kbd_e0], 1
         jmp .done
-.ctrl_down:
-        mov qword [kbd_ctrl], 1
+.modifier:
+        ; A separate bit for each side, so releasing one held modifier
+        ; does not release the other. Complete Alt+Shift on key release.
+        mov esi, [kbd_modifiers]
+        mov edx, 1
+        cmp al, 0x2a
+        je .apply_modifier
+        shl edx, 1
+        cmp al, 0x36
+        je .apply_modifier
+        shl edx, 1
+        cmp al, 0x1d
+        je .side
+        shl edx, 2
+.side:
+        test ecx, ecx
+        jz .apply_modifier
+        shl edx, 1
+.apply_modifier:
+        test r8b, 0x80
+        jnz .release_modifier
+        test esi, edx
+        jnz .done
+        or esi, edx
+        jmp .update_modifiers
+.release_modifier:
+        not edx
+        and esi, edx
+.update_modifiers:
+        mov [kbd_modifiers], esi
+        xor eax, eax
+        test esi, 3
+        setnz al
+        mov [kbd_shift], rax
+        xor eax, eax
+        test esi, 12
+        setnz al
+        mov [kbd_ctrl], rax
+        test esi, 12
+        jnz .cancel_chord
+        test esi, 3
+        jz .end_chord
+        test esi, 48
+        jz .end_chord
+        test r8b, 0x80
+        jnz .done
+        mov byte [kbd_layout_chord], 1
         jmp .done
-.ctrl_up:
-        mov qword [kbd_ctrl], 0
-        jmp .done
-.shift_down:
-        mov qword [kbd_shift], 1
-        jmp .done
-.shift_up:
-        mov qword [kbd_shift], 0
+.end_chord:
+        cmp byte [kbd_layout_chord], 0
+        je .done
+        cmp qword [fb_on], 0
+        je .cancel_chord
+        xor byte [kbd_russian], 1
+.cancel_chord:
+        mov byte [kbd_layout_chord], 0
         jmp .done
 .drop:
         in al, 0x60
@@ -1794,6 +1946,7 @@ con_fill:
 ; is typed; Backspace erases. CR, LF and CR LF all end a line.
 read_line:
         push rbx
+        sub rsp, LINE_MAX + 8
         xor ebx, ebx
         mov qword [read_line_eof], 0
         call con_not_mine
@@ -1831,7 +1984,7 @@ read_line:
         jb .wait
         cmp ebx, LINE_MAX
         jae .wait
-        mov [line_buf + rbx], al
+        mov [rsp + rbx], al
         inc ebx
         mov edi, eax
         call con_putc
@@ -1839,7 +1992,14 @@ read_line:
 .back:
         test ebx, ebx
         jz .wait
+.back_byte:
         dec ebx
+        jz .erase
+        mov al, [rsp + rbx]
+        and al, 0xc0
+        cmp al, 0x80
+        je .back_byte
+.erase:
         call con_backspace
         jmp .wait
 .ctrl_d:
@@ -1857,9 +2017,10 @@ read_line:
         mov edi, 10
         call con_putc
 .empty:
-        mov esi, line_buf
+        mov rsi, rsp
         mov ecx, ebx
         call new_string
+        add rsp, LINE_MAX + 8
         pop rbx
         ret
 
@@ -7351,15 +7512,18 @@ bi_terminal_key_ready:
         xor eax, eax
         jmp .ready_out
 .console:
-        mov rax, [kq_head]
-        cmp rax, [kq_tail]
-        jne .ready
-        call con_fill
-        mov rax, [kq_head]
-        cmp rax, [kq_tail]
-.ready:
-        setne al
+        call vt_current
+        cmp eax, [vt_active]
+        jne .no_key
+        call input_ready
+        jc .no_key
+        call vt_current
+        cmp eax, [vt_active]
+        sete al
         movzx eax, al
+        jmp .ready_out
+.no_key:
+        xor eax, eax
 .ready_out:
         pop rdx
         mov qword [rdx], T_BOOL
@@ -7820,6 +7984,7 @@ bi_pwd:
 %include "accounts.inc"
 %include "mm.inc"
 %include "task.inc"
+%include "vt.inc"
 %include "gc.inc"
 %include "native.inc"
 %include "regex.inc"
@@ -7949,6 +8114,7 @@ bi_table:
         dq n_k_cpu, bi_k_cpu
         dq n_k_acpi, bi_k_acpi
         dq n_k_modules, bi_k_modules
+        dq n_k_vt_enable, bi_k_vt_enable
         dq n_k_exec, bi_k_exec
         dq n_k_reboot, bi_k_reboot
         dq n_k_halt, bi_k_halt
@@ -8052,6 +8218,15 @@ f_one:          dq 1.0
 f_ten:          dq 10.0
 
 ; scan codes (set 1) 0x00 .. 0x39 to ASCII
+keymap_ru:
+        dw 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0
+        dw 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0
+        dw 0x439, 0x446, 0x443, 0x43a, 0x435, 0x43d, 0x433, 0x448
+        dw 0x449, 0x437, 0x445, 0x44a, 0x0, 0x0, 0x444, 0x44b
+        dw 0x432, 0x430, 0x43f, 0x440, 0x43e, 0x43b, 0x434, 0x436
+        dw 0x44d, 0x451, 0x0, 0x0, 0x44f, 0x447, 0x441, 0x43c
+        dw 0x438, 0x442, 0x44c, 0x431, 0x44e, 0x0, 0x0, 0x0
+        dw 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0
 keymap:
         db 0, 27, "1234567890-=", 8, 9
         db "qwertyuiop[]", 10, 0
@@ -8137,6 +8312,7 @@ n_k_mem:        db "k_mem", 0
 n_k_cpu:        db "k_cpu", 0
 n_k_acpi:       db "k_acpi", 0
 n_k_modules:    db "k_modules", 0
+n_k_vt_enable:  db "k_vt_enable", 0
 n_k_exec:       db "k_exec", 0
 n_k_reboot:     db "k_reboot", 0
 n_k_halt:       db "k_halt", 0
@@ -8493,7 +8669,18 @@ ansi_state:     resq 1              ; 0, 1 after ESC, 2 in ESC [ ...
 ansi_np:        resq 1
 ansi_p:         resq ANSI_PARAMS
 ansi_rev:       resq 1
+fb_utf8_lead:   resq 1
+vga_state_end:
+VT_STATE_BYTES  equ vga_state_end - vga_row
+vt_active:      resd 1
+vt_enabled:     resb 1
+vt_offscreen:   resb 1
+                alignb 8
+vt_owner:       resq VT_COUNT
 xhci_input:     resq 1
+kbd_modifiers:  resd 1
+kbd_layout_chord: resb 1
+kbd_russian:    resb 1
 kbd_shift:      resq 1
 kbd_ctrl:       resq 1
 kbd_e0:         resq 1
@@ -8513,7 +8700,6 @@ ru_strict:      resq 1
 ru_missing_len: resq 1
 ru_missing:     resb RU_MISSING_MAX + 8
 chr_buf:        resq 1
-line_buf:       resb LINE_MAX + 8
 cpu_buf:        resb 128
                 alignb 16
 idt:            resb 256 * 16
@@ -8616,6 +8802,9 @@ boot_log_len:   resq 1
 boot_log_done:  resb 1
 boot_log_data:  resb BOOT_LOG_MAX
 rt_data_end:
+; Saved text consoles sit above the capture buffer, below the boot stack.
+vt_states equ CAPTURE_BUF + CAPTURE_MAX
+vt_cells equ vt_states + VT_STATE_BYTES * VT_COUNT
 %if rt_data_end > CAPTURE_BUF
 %error "the runtime's variables run into the capture buffer"
 %endif

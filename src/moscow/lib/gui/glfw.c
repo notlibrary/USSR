@@ -86,6 +86,7 @@ static struct
     unsigned char keys[GLFW_KEYS];
     int e0;
     int shift, ctrl, alt;
+    int russian_layout, layout_chord;
     unsigned char packet[4];
     int packet_n;
     int packet_size;
@@ -412,6 +413,7 @@ long gui_video_start(long width, long height)
     glfw.cursor_y = (int)height / 2;
     memset(glfw.keys, 0, sizeof glfw.keys);
     glfw.ctrl = glfw.alt = glfw.shift = glfw.e0 = 0;
+    glfw.layout_chord = 0;
     glfw.on = 1;
     glfw.dirty = 1;
     moscow_gui(1);
@@ -1172,6 +1174,32 @@ static int glfw_extended(int code)
     }
 }
 
+/* JCUKEN on the same physical scan codes for USB and PS/2. */
+static unsigned glfw_russian_char(int key)
+{
+    static const char keys[] = "QWERTYUIOP[]ASDFGHJKL;'ZXCVBNM,.`";
+    static const uint16_t letters[] = {
+        0x0439, 0x0446, 0x0443, 0x043a, 0x0435, 0x043d, 0x0433, 0x0448, 0x0449, 0x0437, 0x0445,
+        0x044a, 0x0444, 0x044b, 0x0432, 0x0430, 0x043f, 0x0440, 0x043e, 0x043b, 0x0434, 0x0436,
+        0x044d, 0x044f, 0x0447, 0x0441, 0x043c, 0x0438, 0x0442, 0x044c, 0x0431, 0x044e, 0x0451
+    };
+    static const uint16_t shifted_digits[] = {
+        ')', '!', '"', 0x2116, ';', '%', ':', '?', '*', '('
+    };
+    const char *p;
+    unsigned letter;
+    if (key >= '0' && key <= '9' && glfw.shift)
+        return shifted_digits[key - '0'];
+    if (key == '/')
+        return glfw.shift ? ',' : '.';
+    if (key == '\\')
+        return glfw.shift ? '/' : '\\';
+    if (key >= 128 || (p = strchr(keys, key)) == NULL)
+        return 0;
+    letter = letters[p - keys];
+    return !glfw.shift ? letter : letter == 0x0451 ? 0x0401 : letter - 0x20;
+}
+
 /* the character a key types, 0 for none */
 static unsigned glfw_char(int key)
 {
@@ -1180,6 +1208,12 @@ static unsigned glfw_char(int key)
     const char *p;
     if (glfw.ctrl || glfw.alt)
         return 0;
+    if (glfw.russian_layout)
+    {
+        unsigned russian = glfw_russian_char(key);
+        if (russian != 0)
+            return russian;
+    }
     if (key >= 'A' && key <= 'Z')
         return glfw.shift ? (unsigned)key : (unsigned)(key + 32);
     if (key == ' ')
@@ -1207,6 +1241,9 @@ static void glfw_key_event(int key, int down)
     GLFWwindow *w = glfw.focused;
     int action;
     unsigned ch;
+    int both = glfw.alt && glfw.shift;
+    int layout_modifier = key == GLFW_KEY_LEFT_ALT || key == GLFW_KEY_RIGHT_ALT ||
+                          key == GLFW_KEY_LEFT_SHIFT || key == GLFW_KEY_RIGHT_SHIFT;
 
     if (key <= 0 || key >= GLFW_KEYS)
         return;
@@ -1224,6 +1261,17 @@ static void glfw_key_event(int key, int down)
             glfw_switch_end(1);
             return;
         }
+    }
+    /* Complete Alt+Shift on release so Alt+Shift+Tab still switches windows. */
+    if (down && !layout_modifier)
+        glfw.layout_chord = 0;
+    else if (action == GLFW_PRESS && layout_modifier && !both &&
+             glfw.alt && glfw.shift && !glfw.ctrl && !glfw.switching)
+        glfw.layout_chord = 1;
+    else if (!down && glfw.layout_chord && (!glfw.alt || !glfw.shift))
+    {
+        glfw.layout_chord = 0;
+        glfw.russian_layout = !glfw.russian_layout;
     }
     /* Alt+Tab is the window system's: no program sees it */
     if (key == GLFW_KEY_TAB && glfw.alt)

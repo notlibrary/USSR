@@ -57,6 +57,7 @@ tv_areas:
 %endrep
                 dq vm_result, vm_result + 8, bi_retname
                 dq tg_line, tg_len, tg_pos, tg_newline, read_line_eof, last_cr
+tv_term_raw:    dq term_raw
 tv_scratch:     dq c_scratch_top
                 dq con_hook_write, con_hook_read, con_hook_size, con_hook_ctx
                 dq kcaller_pool
@@ -74,12 +75,14 @@ TVI_TYPES       equ (tv_types - task_var_list) / 8
 TVI_CLIBS       equ (tv_clibs - task_var_list) / 8
 TVI_CFREE       equ (tv_cfree - task_var_list) / 8
 TVI_DEPTH       equ (tv_depth - task_var_list) / 8
+TVI_TERM_RAW    equ (tv_term_raw - task_var_list) / 8
 TVI_AREAS       equ (tv_areas - task_var_list) / 8
 TVI_SCRATCH     equ (tv_scratch - task_var_list) / 8
 
 struc TASK
 .id:            resq 1
 .state:         resq 1
+.vt:            resq 1
 .rsp:           resq 1
 .cr3:           resq 1
 .stack:         resq 1                  ; kernel heap, 0 for task 0
@@ -480,6 +483,8 @@ task_can_run:
         pop rcx
         ret
 .fg:
+        cmp dword [vt_active], 0
+        jne .no
         mov rcx, [rax + TASK.wait_id]
         cmp rcx, [fg_id]
         jne .yes                        ; stopped: the console is back
@@ -509,6 +514,9 @@ task_can_run:
 .input:
         call input_ready
         jc .no
+        mov ecx, [vt_active]
+        cmp [rax + TASK.vt], rcx
+        jne .no
 .yes:
         pop rcx
         clc
@@ -736,9 +744,18 @@ con_not_mine:
         cmp qword [con_hook_read], 0
         jne .mine
         push rax
+        push rcx
         mov rax, [cur_task]
+        mov rcx, [rax + TASK.vt]
         mov rax, [rax + TASK.id]
+        test rcx, rcx
+        jz .primary
+        cmp rax, [vt_owner + rcx * 8]
+        jmp .checked
+.primary:
         cmp rax, [fg_id]
+.checked:
+        pop rcx
         pop rax
         je .mine
         stc
@@ -793,6 +810,8 @@ fg_keys:
         call con_fill
         dec ecx
         jnz .fill
+        cmp dword [vt_active], 0
+        jne .none
         mov rcx, [kq_head]
 .scan:
         cmp rcx, [kq_tail]
@@ -934,6 +953,8 @@ task_spawn:
         mov rax, [next_id]
         inc qword [next_id]
         mov [rbx + TASK.id], rax
+        call vt_current
+        mov [rbx + TASK.vt], rax
         mov rax, [ticks]
         mov [rbx + TASK.started], rax
         ; its name, cut to the field
@@ -1408,6 +1429,12 @@ bi_k_fg:
         mov rax, -1
         cmp qword [tasks_on], 0
         je .out
+        call vt_current
+        test rax, rax
+        jz .primary
+        mov rax, -1
+        jmp .out
+.primary:
         push rbx
         mov rbx, [rdi + 8]
         test rbx, rbx
@@ -1418,6 +1445,8 @@ bi_k_fg:
         jz .none
         cmp rax, [cur_task]
         je .none
+        cmp qword [rax + TASK.vt], 0
+        jne .none
         mov [fg_id], rbx
         mov qword [fg_kill], 0
 .again:
