@@ -18,8 +18,14 @@ WSLg, which provides a display for Linux apps under WSL 2.
     make -f ussr-ubuntu.mk -j"$(nproc)" PETERSBURG_BUNDLE=1 RYAZAN_REQUIRE_TLS=1 ussr
     ./ussr src/kazan/kazan.su https://www.w3.org/
 
-Build the runtime from the same checkout to get Petersburg's clipboard
-command.
+Build the runtime from the same checkout for clipboard, multiline, and
+masked-password support. On native Windows, run
+[build-kazan.cmd](build-kazan.cmd) from the x64 Native Tools Command Prompt
+for VS 2022. The script builds from the checkout root, copies GLFW's DLL,
+and launches Kazan. Set GLFW_DIR before running it if GLFW is installed
+at a different path.
+With an older runtime, Kazan opens the form with a single-line message
+field and omits the password field.
 
 ## Browsing
 
