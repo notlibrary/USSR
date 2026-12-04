@@ -1,0 +1,161 @@
+# The small IMAP subset needed to browse mail. Never opens a cleartext session
+# or marks a message read. Bound the server response and fetched message size.
+$once
+$include "../ryazan/http.su"
+
+tt_imap_quote(r): input [
+    str_replace(r): input "\\" "\\\\"
+    str_replace(r): r "\"" "\\\""
+    concat(r): "\"" r "\""
+]
+
+tt_imap_take(r): c length deadline [
+    set(r): null
+    btget(buffer): c "buf"
+    set(found): {0 - 1}
+    while(_): {found < 0} [
+        len(n): buffer
+        if(_): {length >= 0 && n >= length} [ set(found): length ]
+        elif(_): {length < 0} [ str_find(found): buffer "\r\n" 0 ]
+        if(_): {found < 0} [
+            time(now):
+            if(_): {n > 131072 || now >= deadline} [ return(r): r ]
+            _rzh_recv(more): c 8192 deadline
+            if(_): {more = null || more = ""} [ return(r): r ]
+            concat(buffer): buffer more
+        ]
+    ]
+    slice(r): buffer 0 found
+    set(next): found
+    if(_): {length < 0} [ set(next): {next + 2} ]
+    len(n): buffer
+    slice(rest): buffer next {n - next}
+    btput(_): c "buf" rest
+]
+
+tt_imap_cmd(r): c command [
+    set(r): null
+    concat(line): "T1 " command "\r\n"
+    _rzh_send(sent): c line
+    if(_): {sent != 0} [ return(r): r ]
+    time(now):
+    set(deadline): {now + 15}
+    vec(lines): ""
+    set(literal): ""
+    set(count): 0
+    while(_): {count < 2048} [
+        tt_imap_take(line): c {0 - 1} deadline
+        if(_): {line = null} [ return(r): r ]
+        re_test(ok): "^T1 OK([ \\t]|$)" line "i"
+        if(_): ok [
+            btree(r):
+            btput(_): r "lines" lines
+            btput(_): r "literal" literal
+            return(r): r
+        ]
+        re_test(bad): "^(T1 |\\* BYE)" line "i"
+        if(_): bad [ return(r): r ]
+        push(_): lines line
+        re_find(m): "\\{([0-9]+)\\}$" line
+        if(_): {m != null} [
+            at(number): m 1
+            str_to_int(size): number 10
+            if(_): {size = null || size > 65536} [ return(r): r ]
+            tt_imap_take(literal): c size deadline
+            if(_): {literal = null} [ return(r): r ]
+        ]
+        set(count): {count + 1}
+    ]
+]
+
+tt_imap_open(r): account [
+    set(r): null
+    btget(host): account "imap"
+    btget(port): account "imap_port"
+    btget(user): account "login"
+    btget(password): account "password"
+    ryazan_connect_timeout(socket): host port 5000
+    if(_): {socket < 1} [ return(r): r ]
+    btree(c):
+    btput(_): c "sock" socket
+    btput(_): c "tls" true
+    btput(_): c "binary" false
+    btput(_): c "buf" ""
+    time(now):
+    tt_imap_take(hello): c {0 - 1} {now + 15}
+    set(login): null
+    if(_): {hello != null} [
+        re_test(ok): "^\\* OK([ \\t]|$)" hello "i"
+        if(_): ok [
+            tt_imap_quote(u): user
+            tt_imap_quote(p): password
+            concat(command): "LOGIN " u " " p
+            tt_imap_cmd(login): c command
+        ]
+    ]
+    if(_): {login = null} [ ryazan_close(_): socket ]
+    else(_): [ set(r): c ]
+]
+
+tt_imap_folders(r): c [
+    vec(r): ""
+    push(_): r "INBOX"
+    tt_imap_cmd(reply): c "LIST \"\" \"*\""
+    if(_): {reply = null} [ return(r): r ]
+    btget(lines): reply "lines"
+    len(n): lines
+    set(i): 0
+    while(_): {i < n} [
+        at(line): lines i
+        re_find(m): "^\\* LIST \\(([^)]*)\\) (?:NIL|\"[^\"]*\") (?:\"([^\"]+)\"|([^ ]+))$" line 0 "i"
+        if(_): {m != null} [
+            at(flags): m 1
+            at(name): m 2
+            if(_): {name = null || name = ""} [ at(name): m 3 ]
+            str_lower(low): name
+            re_test(skip): "\\\\noselect" flags "i"
+            re_test(valid): "^[^\\x00-\\x1f\\x7f]+$" name
+            str_starts(lit): name "{"
+            if(_): {low != "inbox" && valid && skip = false && lit = false} [ push(_): r name ]
+        ]
+        set(i): {i + 1}
+    ]
+]
+
+tt_imap_messages(r): c folder [
+    set(r): null
+    tt_imap_quote(name): folder
+    concat(command): "EXAMINE " name
+    tt_imap_cmd(selected): c command
+    if(_): {selected = null} [ return(r): r ]
+    tt_imap_cmd(reply): c "UID SEARCH ALL"
+    if(_): {reply = null} [ return(r): r ]
+    btget(lines): reply "lines"
+    vec(ids): ""
+    len(n): lines
+    set(i): 0
+    while(_): {i < n} [
+        at(line): lines i
+        re_find(m): "^\\* SEARCH(?: (.*))?$" line 0 "i"
+        if(_): {m != null} [
+            at(raw): m 1
+            if(_): {raw != null} [ re_all(ids): "[0-9]+" raw ]
+        ]
+        set(i): {i + 1}
+    ]
+    vec(r): ""
+    len(n): ids
+    set(i): {n - 1}
+    while(_): {i >= 0 && i >= n - 25} [
+        at(uid): ids i
+        concat(command): "UID FETCH " uid " (BODY.PEEK[]<0.65536>)"
+        tt_imap_cmd(fetched): c command
+        if(_): {fetched = null} [ return(r): null ]
+        btget(raw): fetched "literal"
+        if(_): {raw != ""} [
+            tt_mail_parse(mail): raw
+            push(_): r mail
+        ]
+        set(i): {i - 1}
+    ]
+]

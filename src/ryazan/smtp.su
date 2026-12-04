@@ -4,7 +4,8 @@
 #   ryazan_smtp_send(r): opts from to subject body
 #       opts: btree with host, port (587), starttls (true), tls (false:
 #             implicit TLS, port 465), user and password (AUTH PLAIN, only
-#             after TLS), helo ("localhost"), ca_file
+#             after TLS), helo ("localhost"), ca_file, reply_id,
+#             timeout (seconds waiting for each reply; 0: no limit)
 #       to:   one address or a vector of addresses
 #       -> 0 when the server accepted the message, else -1 (see
 #          ryazan_smtp_error)
@@ -36,12 +37,18 @@ _rzm_fail(r): msg [
 _rzm_reply(r): c [
     set(r): null
     set(text): ""
+    btget(timeout): c "smtp_timeout" 0
+    set(deadline): 0
+    if(_): {timeout > 0} [
+        time(now):
+        set(deadline): {now + timeout}
+    ]
     set(go): true
     while(_): go [
         btget(buf): c "buf"
         str_find(eol): buf "\r\n" 0
         while(_): {eol < 0} [
-            _rzh_recv(more): c 4096 0
+            _rzh_recv(more): c 4096 deadline
             typeof(mt): more
             if(_): {mt = "null" || more = ""} [
                 return(r): r
@@ -167,6 +174,8 @@ ryazan_smtp_send(r): opts from to subject body [
         _rzm_fail(r): e
         return(r): r
     ]
+    _rzo(timeout): opts "timeout" 0
+    btput(_): c "smtp_timeout" timeout
     _rzm_step(st): c "" 220 220
     concat(ehlo): "EHLO " helo
     if(_): {st = 0} [
@@ -258,6 +267,11 @@ ryazan_smtp_send(r): opts from to subject body [
     ]
     if(_): {st = 0} [
         ryazan_smtp_message(msg): from to subject body
+        _rzo(reply): opts "reply_id" ""
+        re_test(valid): "^<[^<>\\s\\x00-\\x1f\\x7f]+>$" reply
+        if(_): valid [
+            concat(msg): "In-Reply-To: " reply "\r\nReferences: " reply "\r\n" msg
+        ]
         concat(msg): msg ".\r\n"
         _rzh_send(_): c msg
         _rzm_step(st): c "" 250 250

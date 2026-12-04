@@ -1,0 +1,1 @@
+'Package{name=`tatarstan`,version=`0.1.0-alpha`,description=`Plain-text IMAP and SMTP mail client for Petersburg`,entry=`tatarstan.su`,dependencies=[`library`,`ryazan`,`petersburg`],files=[`tatarstan.su`,`dialogs.su`,`imap.su`,`mail.su`,`README.md`],license=`UNSPECIFIED`,minimum_ussr=`0.5.1`,source=``}'

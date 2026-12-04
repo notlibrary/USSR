@@ -1,0 +1,219 @@
+$once
+$include "../libs/encoding.su"
+
+tt_mail_parts(r): raw [
+    str_replace(raw): raw "\r\n" "\n"
+    str_split_max(parts): raw "\n\n" 2
+    at(head): parts 0
+    set(body): ""
+    len(n): parts
+    if(_): {n = 2} [ at(body): parts 1 ]
+    re_replace(head): "\\n[ \\t]+" head " "
+    str_split(lines): head "\n"
+    btree(headers):
+    len(n): lines
+    set(i): 0
+    while(_): {i < n} [
+        at(line): lines i
+        str_split_max(kv): line ":" 2
+        len(k): kv
+        if(_): {k = 2} [
+            at(key): kv 0
+            at(value): kv 1
+            str_lower(key): key
+            str_trim(value): value
+            btput(_): headers key value
+        ]
+        set(i): {i + 1}
+    ]
+    vec(r): ""
+    push(_): r headers
+    push(_): r body
+]
+
+tt_qp(r): body [
+    str_replace(body): body "=\n" ""
+    vec(bytes): ""
+    set(i): 0
+    len(n): body
+    while(_): {i < n} [
+        byte(b): body i
+        set(i): {i + 1}
+        if(_): {b = 61 && i + 1 < n} [
+            slice(hex): body i 2
+            re_test(valid): "^[0-9a-f]{2}$" hex "i"
+            if(_): valid [
+                str_to_int(b): hex 16
+                set(i): {i + 2}
+            ]
+        ]
+        if(_): {b = 0} [ set(b): 63 ]
+        push(_): bytes b
+    ]
+    bytes_text(r): bytes
+]
+
+tt_body(r): parts depth [
+    set(r): null
+    if(_): {depth > 5} [ return(r): r ]
+    at(headers): parts 0
+    at(body): parts 1
+    btget(disposition): headers "content-disposition" ""
+    re_test(attachment): "^attachment" disposition "i"
+    if(_): attachment [ return(r): r ]
+    btget(content): headers "content-type" "text/plain"
+    re_test(plain): "^text/plain([ \\t;]|$)" content "i"
+    re_test(multi): "^multipart/" content "i"
+    if(_): plain [
+        btget(encoding): headers "content-transfer-encoding" ""
+        str_lower(encoding): encoding
+        set(r): body
+        if(_): {encoding = "base64"} [ base64_decode_text(r): body ]
+        elif(_): {encoding = "quoted-printable"} [ tt_qp(r): body ]
+    ]
+    elif(_): multi [
+        re_find(m): "(?:^|;)\\s*boundary\\s*=\\s*(?:\"([^\"]+)\"|([^;\\s]+))" content 0 "i"
+        if(_): {m = null} [ return(r): r ]
+        at(boundary): m 1
+        if(_): {boundary = null || boundary = ""} [ at(boundary): m 2 ]
+        concat(mark): "\n--" boundary
+        concat(body): "\n" body
+        str_split(children): body mark
+        len(n): children
+        set(i): 1
+        while(_): {i < n && r = null} [
+            at(child): children i
+            str_starts(part): child "\n"
+            if(_): part [
+                len(k): child
+                slice(child): child 1 {k - 1}
+                tt_mail_parts(child): child
+                tt_body(r): child {depth + 1}
+            ]
+            set(i): {i + 1}
+        ]
+    ]
+]
+
+tt_header_text(r): header [
+    set(r): ""
+    set(pos): 0
+    set(pattern): "=\\?(?:utf-8|us-ascii)\\?([bq])\\?([^?]+)\\?="
+    re_pos(span): pattern header pos "i"
+    set(previous): false
+    while(_): {span != null} [
+        at(start): span 0
+        at(end): span 1
+        at(mode_at): span 2
+        at(a): span 4
+        at(b): span 5
+        slice(prefix): header pos {start - pos}
+        re_test(space): "^[ \\t]*$" prefix
+        if(_): {previous && space} [ set(prefix): "" ]
+        slice(mode): header mode_at 1
+        str_lower(mode): mode
+        slice(data): header a {b - a}
+        if(_): {mode = "b"} [ base64_decode_text(data): data ]
+        else(_): [
+            str_replace(data): data "_" " "
+            tt_qp(data): data
+        ]
+        if(_): {data = null} [ slice(data): header start {end - start} ]
+        concat(r): r prefix data
+        set(pos): end
+        set(previous): true
+        re_pos(span): pattern header pos "i"
+    ]
+    len(n): header
+    slice(tail): header pos {n - pos}
+    concat(r): r tail
+]
+
+tt_mail_parse(r): raw [
+    tt_mail_parts(parts): raw
+    at(r): parts 0
+    btget(subject): r "subject" ""
+    btget(sender): r "from" ""
+    tt_header_text(subject): subject
+    tt_header_text(sender): sender
+    btput(_): r "subject" subject
+    btput(_): r "from" sender
+    tt_body(body): parts 0
+    if(_): {body = null} [ set(body): "[No plain-text part]" ]
+    btput(_): r "body" body
+]
+
+tt_thread_key(r): mail [
+    btget(subject): mail "subject" ""
+    str_lower(subject): subject
+    re_replace(subject): "^(?:(?:re|fw|fwd):\\s*)+" subject ""
+    str_trim(r): subject
+    if(_): {r = ""} [ btget(r): mail "message-id" "" ]
+]
+
+tt_thread_order(r): messages [
+    vec(r): ""
+    btree(groups):
+    vec(keys): ""
+    len(n): messages
+    btree(ids):
+    set(i): 0
+    while(_): {i < n} [
+        at(mail): messages i
+        btget(id): mail "message-id" ""
+        if(_): {id != ""} [ btput(_): ids id mail ]
+        set(i): {i + 1}
+    ]
+    set(i): 0
+    while(_): {i < n} [
+        at(mail): messages i
+        tt_mail_group(key): mail ids n
+        if(_): {key = ""} [ str_from_int(key): i ]
+        btget(group): groups key null
+        if(_): {group = null} [
+            vec(group): ""
+            btput(_): groups key group
+            push(_): keys key
+        ]
+        push(_): group mail
+        set(i): {i + 1}
+    ]
+    len(n): keys
+    set(i): 0
+    while(_): {i < n} [
+        at(key): keys i
+        btget(group): groups key
+        len(k): group
+        set(j): {k - 1}
+        while(_): {j >= 0} [
+            at(mail): group j
+            btput(_): mail "thread-child" {j < k - 1}
+            push(_): r mail
+            set(j): {j - 1}
+        ]
+        set(i): {i + 1}
+    ]
+]
+
+tt_mail_group(r): mail ids limit [
+    set(root): mail
+    set(i): 0
+    while(_): {i < limit} [
+        btget(refs): root "references" ""
+        if(_): {refs = ""} [ btget(refs): root "in-reply-to" "" ]
+        re_find(m): "<[^<>]+>" refs
+        if(_): {m = null} [
+            tt_thread_key(r): root
+            return(r): r
+        ]
+        at(id): m 0
+        btget(parent): ids id null
+        if(_): {parent = null} [
+            concat(r): "id " id
+            return(r): r
+        ]
+        set(root): parent
+        set(i): {i + 1}
+    ]
+    tt_thread_key(r): mail
+]

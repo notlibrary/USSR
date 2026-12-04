@@ -1,0 +1,5 @@
+Tatarstan mail tests passed.
+
+--- stderr ---
+
+--- exit 0 ---

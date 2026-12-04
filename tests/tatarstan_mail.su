@@ -1,0 +1,30 @@
+$include "../src/tatarstan/mail.su"
+
+init(r): argc argv [
+    tt_mail_parse(root): "From: Alice <alice@example.test>\r\nMessage-ID: <root@example.test>\r\nSubject: =?UTF-8?Q?Hello_=E2=98=83?=\r\nContent-Type: multipart/alternative; boundary=\"part\"\r\n\r\n--part\r\nContent-Type: text/html\r\n\r\n<b>HTML</b>\r\n--part\r\nContent-Type: text/plain\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nA=20B\r\n--part--\r\n"
+    btget(subject): root "subject"
+    btget(body): root "body"
+    if(_): {subject != "Hello ☃" || body != "A B"} [
+        fail(_): "Tatarstan could not decode the plain MIME part"
+    ]
+    tt_mail_parse(reply): "Subject: A different subject\nReferences: <root@example.test>\nContent-Transfer-Encoding: base64\n\nTGF0ZXN0IHJlcGx5Lg=="
+    tt_mail_parse(other): "Subject: Other\n\nAnother thread."
+    btget(body): reply "body"
+    if(_): {body != "Latest reply."} [ fail(_): "Tatarstan base64 decoding failed" ]
+    vec(messages): ""
+    push(_): messages reply
+    push(_): messages other
+    push(_): messages root
+    tt_thread_order(ordered): messages
+    at(first): ordered 0
+    at(second): ordered 1
+    at(third): ordered 2
+    btget(title): first "subject"
+    btget(child): second "thread-child"
+    btget(last): third "subject"
+    if(_): {title != "Hello ☃" || child = false || last != "Other"} [
+        fail(_): "Tatarstan thread ordering failed"
+    ]
+    print(_): "Tatarstan mail tests passed."
+    set(r): 0
+]
