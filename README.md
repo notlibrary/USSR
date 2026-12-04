@@ -78,6 +78,7 @@ Newer subprojects (each has a `box.uno` in `src/<name>/`; all of them have code 
 - novgorod.su - anonymous HTTPS image forum for programmers with lightweight markup (working: `src/novgorod`)
 - ryazan.su - secure socket library: TLS and HTTPS on Schannel or OpenSSL (working: `src/ryazan`; ukraine.su serves HTTPS and `prompt(_):` reaches AI providers through it)
 - kazan.su - static HTTP and HTTPS browser with Ryazan, a USSR HTML reader and Petersburg ([Kazan](src/kazan/README.md))
+- tatarstan.su - three-pane plain-text IMAP and SMTP mail client ([Tatarstan](src/tatarstan/README.md))
 - siberia.su - GUI spreadsheet: formulas, flat ODF (.fods) and CSV (working: `src/siberia`)
 - novosibirsk.su - GUI document editor with system fonts, split from Siberia: flat ODF text (.fodt) and .txt (working: `src/novosibirsk`)
 - Mbltishi.su - the desktop's terminal: the USSR shell in a Petersburg window on Moscow, started from Kremlin (working: `src/Mbltishi`)

@@ -1,0 +1,434 @@
+$include "../petersburg/petersburg.su"
+$include "../petersburg/scrollbar.su"
+$include "../ryazan/smtp.su"
+$include "mail.su"
+$include "imap.su"
+$include "dialogs.su"
+
+$define TT_ROW 24
+$define TT_GAP 8
+$define TT_LABEL 30
+
+tt_state(r): [
+    set(r): tt_app?
+]
+
+tt_empty(r): state [
+    vec(empty): ""
+    btput(_): state "messages" empty
+    btput(_): state "reader" empty
+    btput(_): state "selected" {0 - 1}
+    btput(_): state "message_top" 0
+    btput(_): state "body_top" 0
+]
+
+tt_message(r): state [
+    btget(i): state "selected"
+    btget(messages): state "messages"
+    set(r): null
+    if(_): {i >= 0} [ at(r): messages i ]
+]
+
+tt_status(r): state text [
+    btget(widget): state "status"
+    settext(r): widget text
+]
+
+# Render resize-dependent positions once and use them for both painting and hits.
+tt_layout(r): c [
+    getwidth(w): c
+    getheight(h): c
+    str_trunc(left): {w / 4}
+    if(_): {left > 240} [ set(left): 240 ]
+    str_trunc(split): {h * 2 / 5}
+    vec(r): ""
+    push(_): r w
+    push(_): r h
+    push(_): r left
+    push(_): r split
+]
+
+tt_lines(r): state width [
+    tt_message(mail): state
+    vec(r): ""
+    if(_): {mail = null} [
+        push(_): r "Select a message to read it."
+        return(r): r
+    ]
+    btget(subject): mail "subject" "(No subject)"
+    btget(sender): mail "from" ""
+    btget(date): mail "date" ""
+    btget(body): mail "body"
+    concat(header): "Subject: " subject "\nFrom: " sender "\nDate: " date "\n\n" body
+    str_replace(header): header "\r" ""
+    str_replace(header): header "\t" "    "
+    str_split(lines): header "\n"
+    str_trunc(cols): {(width - 28) / 9}
+    if(_): {cols < 1} [ set(cols): 1 ]
+    len(n): lines
+    set(i): 0
+    while(_): {i < n} [
+        at(line): lines i
+        if(_): {line = ""} [ push(_): r "" ]
+        else(_): [
+            len(size): line
+            set(start): 0
+            set(end): 0
+            set(characters): 0
+            while(_): {end < size} [
+                utf8_next(end): line end
+                set(characters): {characters + 1}
+                if(_): {characters = cols || end = size} [
+                    slice(piece): line start {end - start}
+                    push(_): r piece
+                    set(start): end
+                    set(characters): 0
+                ]
+            ]
+        ]
+        set(i): {i + 1}
+    ]
+]
+
+tt_paint(r): state c x y width text color [
+    btget(font): state "font"
+    str_trunc(cols): {width / 9}
+    if(_): {cols <= 0} [ return(r): 0 ]
+    utf8_index(end): text cols
+    slice(text): text 0 end
+    if(_): {font > 0} [ canvasfonttext(r): c x y text color font 14 ]
+    else(_): [ canvastext(r): c x {y + 5} text color ]
+]
+
+tt_vis(r): height [
+    str_trunc(r): {(height - TT_LABEL) / TT_ROW}
+    if(_): {r < 1} [ set(r): 1 ]
+]
+
+tt_pane(r): state c rows selection top_key geometry [
+    at(x): geometry 0
+    at(y): geometry 1
+    at(w): geometry 2
+    at(h): geometry 3
+    at(heading): geometry 4
+    tt_vis(visible): h
+    len(total): rows
+    btget(top): state top_key 0
+    set(max): {total - visible}
+    if(_): {top > max} [ set(top): max ]
+    if(_): {top < 0} [ set(top): 0 ]
+    btput(_): state top_key top
+    canvasfill(_): c x y w h 16777215
+    canvasfill(_): c x y w TT_LABEL 15002603
+    tt_paint(_): state c {x + 10} {y + 5} {w - 22} heading 2239038
+    set(i): top
+    while(_): {i < total && i < top + visible} [
+        set(line_y): {y + TT_LABEL + (i - top) * TT_ROW}
+        if(_): {i = selection} [
+            canvasfill(_): c x line_y {w - PSB_THICK} TT_ROW 13426687
+        ]
+        at(text): rows i
+        tt_paint(_): state c {x + 10} {line_y + 3} {w - 26} text 2499893
+        set(i): {i + 1}
+    ]
+    if(_): {total > visible} [
+        psb_draw(_): c {x + w - PSB_THICK} {y + TT_LABEL} {h - TT_LABEL} true top visible total
+    ]
+]
+
+tt_pane_geometry(r): layout pane [
+    at(w): layout 0
+    at(h): layout 1
+    at(left): layout 2
+    at(split): layout 3
+    set(x): {left + TT_GAP}
+    set(width): {w - x}
+    set(y): 0
+    set(height): split
+    set(title): "Messages by thread"
+    if(_): {pane = "side"} [
+        set(x): 0
+        set(width): left
+        set(height): h
+        set(title): "Accounts & folders"
+    ]
+    elif(_): {pane = "body"} [
+        set(y): {split + TT_GAP}
+        set(height): {h - y}
+        set(title): "Message"
+    ]
+    vec(r): ""
+    push(_): r x
+    push(_): r y
+    push(_): r width
+    push(_): r height
+    push(_): r title
+]
+
+tt_draw(r): [
+    tt_state(state):
+    btget(c): state "canvas"
+    tt_layout(layout): c
+    at(w): layout 0
+    at(h): layout 1
+    if(_): {w < 240 || h < 160} [ return(r): 0 ]
+    btget(old): state "width" 0
+    if(_): {old != w} [
+        tt_pane_geometry(box): layout "body"
+        at(width): box 2
+        tt_lines(reader): state width
+        btput(_): state "reader" reader
+    ]
+    btput(_): state "width" w
+    btput(_): state "height" h
+    canvasclear(_): c 12699349
+    btget(side): state "side_rows"
+    btget(active): state "side_selected" {0 - 1}
+    tt_pane_geometry(box): layout "side"
+    tt_pane(_): state c side active "side_top" box
+    btget(messages): state "messages"
+    vec(subjects): ""
+    len(n): messages
+    set(i): 0
+    while(_): {i < n} [
+        at(mail): messages i
+        btget(subject): mail "subject" "(No subject)"
+        if(_): {subject = ""} [ set(subject): "(No subject)" ]
+        btget(child): mail "thread-child" false
+        if(_): child [ concat(subject): "    " subject ]
+        push(_): subjects subject
+        set(i): {i + 1}
+    ]
+    btget(selected): state "selected"
+    tt_pane_geometry(box): layout "messages"
+    tt_pane(_): state c subjects selected "message_top" box
+    btget(reader): state "reader"
+    tt_pane_geometry(box): layout "body"
+    tt_pane(r): state c reader {0 - 1} "body_top" box
+]
+
+tt_watch(r): c [
+    alive(open): c
+    while(_): open [
+        sleep(_): 130
+        alive(open): c
+        if(_): open [
+            tt_state(state):
+            getwidth(w): c
+            getheight(h): c
+            btget(oldw): state "width" 0
+            btget(oldh): state "height" 0
+            if(_): {oldw != w || oldh != h} [ tt_draw(_): ]
+        ]
+    ]
+]
+
+tt_sidebar(r): state [
+    btget(accounts): state "accounts"
+    btget(active): state "account"
+    btget(folder): state "folder"
+    vec(rows): ""
+    vec(targets): ""
+    set(selection): {0 - 1}
+    len(n): accounts
+    set(i): 0
+    while(_): {i < n} [
+        at(account): accounts i
+        btget(email): account "email"
+        len(index): targets
+        push(_): targets i
+        push(_): rows email
+        if(_): {i = active} [
+            set(selection): index
+            btget(folders): account "folders"
+            len(m): folders
+            set(j): 0
+            while(_): {j < m} [
+                at(name): folders j
+                len(index): targets
+                push(_): targets name
+                concat(line): "    " name
+                push(_): rows line
+                if(_): {folder = name} [ set(selection): index ]
+                set(j): {j + 1}
+            ]
+        ]
+        set(i): {i + 1}
+    ]
+    if(_): {n = 0} [ push(_): rows "Use Add account to start." ]
+    btput(_): state "side_rows" rows
+    btput(_): state "side_targets" targets
+    btput(_): state "side_selected" selection
+]
+
+tt_account(r): state [
+    btget(i): state "account"
+    btget(accounts): state "accounts"
+    set(r): null
+    if(_): {i >= 0} [ at(r): accounts i ]
+]
+
+tt_load_folder(r): refresh_folders [
+    tt_state(state):
+    btget(busy): state "busy"
+    if(_): busy [ return(r): 0 ]
+    tt_account(account): state
+    if(_): {account = null} [ return(r): 0 ]
+    btget(password): account "password" ""
+    if(_): {password = ""} [
+        tt_edit(r): 0
+        return(r): r
+    ]
+    btget(folder): state "folder"
+    btput(_): state "busy" true
+    concat(status): "Loading " folder "…"
+    tt_status(_): state status
+    tt_imap_open(c): account
+    set(messages): null
+    if(_): {c != null} [
+        if(_): refresh_folders [
+            tt_imap_folders(folders): c
+            btput(_): account "folders" folders
+        ]
+        tt_imap_messages(messages): c folder
+        _rzh_close(_): c
+    ]
+    if(_): {messages = null} [
+        tt_status(_): state "Could not load mail. Check the account and server settings."
+    ]
+    else(_): [
+        tt_empty(_): state
+        tt_thread_order(messages): messages
+        btput(_): state "messages" messages
+        len(n): messages
+        if(_): {n > 0} [ btput(_): state "selected" 0 ]
+        btput(_): state "width" 0
+        str_from_int(n): n
+        concat(status): folder " · " n " messages"
+        tt_status(_): state status
+    ]
+    btput(_): state "busy" false
+    tt_sidebar(_): state
+    tt_draw(r):
+]
+
+tt_refresh(r): widget [
+    tt_load_folder(r): true
+]
+
+tt_point(r): c x y [
+    tt_state(state):
+    btget(busy): state "busy"
+    if(_): busy [ return(r): 0 ]
+    tt_layout(layout): c
+    at(left): layout 2
+    at(split): layout 3
+    set(pane): "messages"
+    set(top_key): "message_top"
+    set(rows_key): "messages"
+    if(_): {x < left} [
+        set(pane): "side"
+        set(top_key): "side_top"
+        set(rows_key): "side_targets"
+    ]
+    elif(_): {y >= split + TT_GAP} [
+        set(pane): "body"
+        set(top_key): "body_top"
+        set(rows_key): "reader"
+    ]
+    tt_pane_geometry(box): layout pane
+    at(px): box 0
+    at(py): box 1
+    at(w): box 2
+    at(h): box 3
+    if(_): {x < px || y < py + TT_LABEL || y >= py + h} [ return(r): 0 ]
+    btget(rows): state rows_key
+    len(n): rows
+    btget(top): state top_key 0
+    tt_vis(visible): h
+    if(_): {x >= px + w - PSB_THICK && n > visible} [
+        psb_hit(hit): {px + w - PSB_THICK} {py + TT_LABEL} {h - TT_LABEL} true top visible n x y
+        if(_): {hit != null && hit != 0} [ btput(_): state top_key {top + hit * visible} ]
+        tt_draw(r):
+        return(r): r
+    ]
+    str_trunc(row): {(y - py - TT_LABEL) / TT_ROW}
+    set(row): {top + row}
+    if(_): {row >= n} [ return(r): 0 ]
+    if(_): {pane = "messages"} [
+        btput(_): state "selected" row
+        btput(_): state "body_top" 0
+        btput(_): state "width" 0
+        tt_draw(r):
+    ]
+    elif(_): {pane = "side"} [
+        at(target): rows row
+        typeof(kind): target
+        if(_): {kind = "integer"} [
+            btput(_): state "account" target
+            btput(_): state "folder" "INBOX"
+        ]
+        else(_): [ btput(_): state "folder" target ]
+        tt_empty(_): state
+        btput(_): state "width" 0
+        tt_sidebar(_): state
+        tt_draw(_):
+        tt_load_folder(r): {kind = "integer"}
+    ]
+]
+
+tt_wheel(r): c x y dir [
+    tt_state(state):
+    tt_layout(layout): c
+    at(left): layout 2
+    at(split): layout 3
+    set(key): "message_top"
+    if(_): {x < left} [ set(key): "side_top" ]
+    elif(_): {y >= split + TT_GAP} [ set(key): "body_top" ]
+    btget(top): state key 0
+    btput(_): state key {top - dir * 3}
+    tt_draw(r):
+]
+
+init(r): argc argv [
+    createwindow(window): "Tatarstan Mail" 1080 730
+    toolbar(bar): window
+    setmovable(_): bar false
+    button(add): bar "Add account"
+    button(edit): bar "Account settings"
+    button(refresh): bar "Refresh"
+    button(compose): bar "New message"
+    button(reply): bar "Reply"
+    canvas(c): window
+    pack(_): c true
+    label(status): window "Add an IMAP and SMTP account to get started."
+    btree(state):
+    btput(_): state "canvas" c
+    btput(_): state "status" status
+    set(font): 0
+    getenv(windows): "WINDIR"
+    if(_): {windows != null} [
+        concat(path): windows "/Fonts/consola.ttf"
+        loadfont(font): path
+    ]
+    else(_): [ loadfont(font): "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf" ]
+    btput(_): state "font" font
+    tt_accounts_load(accounts):
+    btput(_): state "accounts" accounts
+    btput(_): state "account" {0 - 1}
+    btput(_): state "folder" "INBOX"
+    btput(_): state "busy" false
+    tt_empty(_): state
+    tt_sidebar(_): state
+    set(tt_app): state!
+    on(_): add "click" "tt_add"
+    on(_): edit "click" "tt_edit"
+    on(_): refresh "click" "tt_refresh"
+    on(_): compose "click" "tt_compose"
+    on(_): reply "click" "tt_reply"
+    on(_): c "pointer" "tt_point"
+    on(_): c "wheel" "tt_wheel"
+    show(_): window
+    async(_): "tt_watch" c
+    run(r):
+]

@@ -470,6 +470,9 @@ static unsigned char petersburg_glyph(char character, int row)
         case '*': pattern[0] = 17; pattern[1] = 10; pattern[2] = 31;
                   pattern[3] = 10; pattern[4] = 17; break;
         case '+': pattern[2] = 4; pattern[3] = 14; pattern[4] = 4; break;
+        case '@': pattern[0] = 14; pattern[1] = 17; pattern[2] = 23;
+                  pattern[3] = 21; pattern[4] = 23; pattern[5] = 16;
+                  pattern[6] = 14; break;
         case '/': pattern[0] = 1; pattern[1] = 2; pattern[2] = 2;
                   pattern[3] = 4; pattern[4] = 8; pattern[5] = 8;
                   pattern[6] = 16; break;

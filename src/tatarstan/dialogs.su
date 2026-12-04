@@ -1,0 +1,383 @@
+$once
+
+# Only account routing fields go to disk. The password is kept in session memory.
+tt_settings_path(r): [
+    getenv(home): "USERPROFILE"
+    if(_): {home = null || home = ""} [ getenv(home): "HOME" ]
+    set(r): ""
+    if(_): {home != null && home != ""} [ concat(r): home "/.tatarstan-accounts.json" ]
+]
+
+tt_accounts_load(r): [
+    vec(r): ""
+    tt_settings_path(path):
+    if(_): {path = ""} [ return(r): r ]
+    file_exists(exists): path
+    if(_): {exists = false || exists = 0} [ return(r): r ]
+    open_file(file): path "r"
+    if(_): {file < 0} [ return(r): r ]
+    read_file(raw): file
+    close_file(_): file
+    if(_): {raw = null} [ return(r): r ]
+    json_parse(accounts): raw
+    typeof(t): accounts
+    if(_): {t != "vector"} [ return(r): r ]
+    len(n): accounts
+    set(i): 0
+    while(_): {i < n} [
+        at(account): accounts i
+        typeof(t): account
+        if(_): {t = "btree"} [
+            btget(email): account "email" ""
+            tt_addr(ok): email
+            if(_): ok [
+                vec(folders): ""
+                push(_): folders "INBOX"
+                btput(_): account "folders" folders
+                push(_): r account
+            ]
+        ]
+        set(i): {i + 1}
+    ]
+]
+
+tt_accounts_save(r): state [
+    set(r): false
+    tt_settings_path(path):
+    if(_): {path = ""} [ return(r): r ]
+    btget(accounts): state "accounts"
+    vec(saved): ""
+    str_split(keys): "email login imap imap_port smtp smtp_port" " "
+    len(n): accounts
+    set(i): 0
+    while(_): {i < n} [
+        at(account): accounts i
+        btree(item):
+        len(k): keys
+        set(j): 0
+        while(_): {j < k} [
+            at(key): keys j
+            btget(value): account key
+            btput(_): item key value
+            set(j): {j + 1}
+        ]
+        push(_): saved item
+        set(i): {i + 1}
+    ]
+    json_stringify(data): saved
+    open_file(file): path "w"
+    if(_): {file < 0} [ return(r): r ]
+    write_file(written): file data
+    close_file(_): file
+    len(n): data
+    set(r): {written = n}
+]
+
+tt_addr(r): email [
+    re_test(r): "^[^\\s\\x00-\\x1f\\x7f<>,;\"()@]+@[A-Za-z0-9.-]+$" email
+]
+
+tt_server(r): input default_port [
+    set(r): null
+    str_trim(input): input
+    re_find(m): "^([A-Za-z0-9.-]+)(?::([0-9]{1,5}))?$" input
+    if(_): {m = null} [ return(r): r ]
+    at(host): m 1
+    at(raw): m 2
+    set(port): default_port
+    if(_): {raw != null && raw != ""} [ str_to_int(port): raw 10 ]
+    if(_): {port < 1 || port > 65535} [ return(r): r ]
+    vec(r): ""
+    push(_): r host
+    push(_): r port
+]
+
+tt_field(r): window title value [
+    label(_): window title
+    textbox(r): window value
+]
+
+tt_dialog_close(r): button [
+    set(window): tt_dialog_window?
+    close(r): window
+]
+
+tt_dialog_state(r): window fields status [
+    set(tt_dialog_window): window!
+    set(tt_dialog_fields): fields!
+    set(tt_dialog_status): status!
+    show(r): window
+]
+
+tt_add(r): button [
+    tt_account_dialog(r): null {0 - 1}
+]
+
+tt_edit(r): button [
+    tt_state(state):
+    tt_account(account): state
+    btget(i): state "account"
+    tt_account_dialog(r): account i
+]
+
+tt_endpoint_text(r): account key [
+    btget(r): account key
+    concat(port_key): key "_port"
+    btget(port): account port_key
+    str_from_int(port): port
+    concat(r): r ":" port
+]
+
+tt_account_dialog(r): account index [
+    tt_state(state):
+    btget(busy): state "busy"
+    if(_): busy [ return(r): 0 ]
+    set(email): ""
+    set(login): ""
+    set(imap): ""
+    set(smtp): ""
+    set(password): ""
+    set(title): "Add mail account"
+    if(_): {account != null} [
+        btget(email): account "email"
+        btget(login): account "login"
+        tt_endpoint_text(imap): account "imap"
+        tt_endpoint_text(smtp): account "smtp"
+        btget(password): account "password" ""
+        set(title): "Mail account settings"
+    ]
+    createwindow(window): title 580 520
+    setmodal(_): window true
+    toolbar(bar): window
+    button(save): bar "Save account"
+    button(cancel): bar "Cancel"
+    on(_): save "click" "tt_save_account"
+    on(_): cancel "click" "tt_dialog_close"
+    vec(fields): ""
+    tt_field(field): window "Email address" email
+    push(_): fields field
+    tt_field(field): window "Login (defaults to email)" login
+    push(_): fields field
+    tt_field(field): window "IMAP host[:port] (TLS, default 993)" imap
+    push(_): fields field
+    tt_field(field): window "SMTP host[:port] (default 465, STARTTLS on 587)" smtp
+    push(_): fields field
+    tt_field(field): window "Password or app password (this session only)" ""
+    try(failed): "textboxmode" field "password"
+    if(_): {failed != 0} [
+        close(_): window
+        tt_status(r): state "Build USSR with Petersburg password field support to add an account."
+        return(r): r
+    ]
+    settext(_): field password
+    push(_): fields field
+    label(status): window ""
+    set(tt_account_index): index!
+    tt_dialog_state(r): window fields status
+]
+
+tt_dialog_value(r): fields i [
+    at(widget): fields i
+    gettext(r): widget
+]
+
+tt_save_account(r): widget [
+    tt_state(state):
+    set(fields): tt_dialog_fields?
+    set(status): tt_dialog_status?
+    tt_dialog_value(email): fields 0
+    tt_dialog_value(login): fields 1
+    tt_dialog_value(imap): fields 2
+    tt_dialog_value(smtp): fields 3
+    tt_dialog_value(password): fields 4
+    str_trim(email): email
+    str_trim(login): login
+    if(_): {login = ""} [ set(login): email ]
+    tt_addr(valid): email
+    tt_server(imap): imap 993
+    tt_server(smtp): smtp 465
+    re_test(control): "[\\x00-\\x1f\\x7f]" login
+    re_test(secret_control): "[\\x00-\\x1f\\x7f]" password
+    if(_): {valid = false || imap = null || smtp = null || password = "" || control || secret_control} [
+        settext(r): status "Enter a valid address, both servers, and a password."
+        return(r): r
+    ]
+    btree(account):
+    btput(_): account "email" email
+    btput(_): account "login" login
+    btput(_): account "password" password
+    at(host): imap 0
+    at(port): imap 1
+    btput(_): account "imap" host
+    btput(_): account "imap_port" port
+    at(host): smtp 0
+    at(port): smtp 1
+    btput(_): account "smtp" host
+    btput(_): account "smtp_port" port
+    vec(folders): ""
+    push(_): folders "INBOX"
+    btput(_): account "folders" folders
+    btget(accounts): state "accounts"
+    set(index): tt_account_index?
+    if(_): {index < 0} [
+        len(index): accounts
+        push(_): accounts account
+    ]
+    else(_): [
+        # Account identity and vector order are kept when editing a row.
+        at(existing): accounts index
+        btkeys(keys): account
+        len(n): keys
+        set(i): 0
+        while(_): {i < n} [
+            at(key): keys i
+            btget(value): account key
+            btput(_): existing key value
+            set(i): {i + 1}
+        ]
+    ]
+    tt_accounts_save(saved): state
+    tt_dialog_close(_): widget
+    btput(_): state "account" index
+    btput(_): state "folder" "INBOX"
+    tt_empty(_): state
+    btput(_): state "width" 0
+    tt_sidebar(_): state
+    tt_draw(_):
+    tt_load_folder(r): true
+    if(_): {saved = false} [
+        tt_status(_): state "Account available for this session. Settings could not be saved."
+    ]
+]
+
+tt_compose(r): widget [
+    tt_compose_window(r): false
+]
+
+tt_reply(r): widget [
+    tt_compose_window(r): true
+]
+
+tt_compose_window(r): reply [
+    tt_state(state):
+    btget(sending): state "sending" false
+    if(_): sending [ return(r): 0 ]
+    tt_account(account): state
+    if(_): {account = null} [
+        tt_status(r): state "Select a mail account first."
+        return(r): r
+    ]
+    btget(password): account "password" ""
+    if(_): {password = ""} [
+        tt_status(r): state "Open Account settings and enter the password first."
+        return(r): r
+    ]
+    set(to): ""
+    set(subject): ""
+    set(body): ""
+    set(reply_id): ""
+    set(title): "New message"
+    if(_): reply [
+        tt_message(mail): state
+        if(_): {mail = null} [
+            tt_status(r): state "Select a message to reply to."
+            return(r): r
+        ]
+        btget(to): mail "reply-to" ""
+        if(_): {to = ""} [ btget(to): mail "from" "" ]
+        re_find(address): "<([^<>]+)>" to
+        if(_): {address != null} [ at(to): address 1 ]
+        btget(subject): mail "subject" ""
+        re_test(prefix): "^re:" subject "i"
+        if(_): {prefix = false} [ concat(subject): "Re: " subject ]
+        btget(reply_id): mail "message-id" ""
+        set(title): "Reply"
+    ]
+    createwindow(window): title 740 530
+    setmodal(_): window true
+    toolbar(bar): window
+    button(send): bar "Send"
+    button(cancel): bar "Cancel"
+    on(_): send "click" "tt_send"
+    on(_): cancel "click" "tt_cancel_compose"
+    vec(fields): ""
+    btget(email): account "email"
+    concat(sender): "From: " email
+    label(_): window sender
+    tt_field(field): window "To" to
+    push(_): fields field
+    tt_field(field): window "Subject" subject
+    push(_): fields field
+    tt_field(field): window "Message" body
+    try(failed): "textboxmode" field "multiline"
+    if(_): {failed != 0} [
+        close(_): window
+        tt_status(r): state "Build USSR with Petersburg multiline fields to compose mail."
+        return(r): r
+    ]
+    pack(_): field true
+    push(_): fields field
+    label(status): window ""
+    set(tt_sender): account!
+    set(tt_reply_id): reply_id!
+    set(tt_sending): false!
+    tt_dialog_state(r): window fields status
+]
+
+tt_cancel_compose(r): widget [
+    set(sending): tt_sending?
+    if(_): {sending = false} [ tt_dialog_close(r): widget ]
+]
+
+tt_send(r): widget [
+    set(sending): tt_sending?
+    if(_): sending [ return(r): 0 ]
+    tt_state(state):
+    set(fields): tt_dialog_fields?
+    set(status): tt_dialog_status?
+    set(window): tt_dialog_window?
+    set(account): tt_sender?
+    tt_dialog_value(to): fields 0
+    tt_dialog_value(subject): fields 1
+    tt_dialog_value(body): fields 2
+    str_trim(to): to
+    tt_addr(valid): to
+    re_test(newline): "[\\x00-\\x1f\\x7f]" subject
+    if(_): {valid = false || newline} [
+        settext(r): status "Enter one valid recipient and a single-line subject."
+        return(r): r
+    ]
+    btget(from): account "email"
+    btget(host): account "smtp"
+    btget(port): account "smtp_port"
+    btget(login): account "login"
+    btget(password): account "password"
+    set(reply_id): tt_reply_id?
+    btree(opts):
+    btput(_): opts "host" host
+    btput(_): opts "port" port
+    btput(_): opts "tls" {port != 587}
+    btput(_): opts "starttls" {port = 587}
+    btput(_): opts "user" login
+    btput(_): opts "password" password
+    btput(_): opts "reply_id" reply_id
+    btput(_): opts "timeout" 25
+    set(tt_sending): true!
+    btput(_): state "sending" true
+    settext(_): status "Sending…"
+    ryazan_smtp_send(result): opts from to subject body
+    set(tt_sending): false!
+    btput(_): state "sending" false
+    alive(open): window
+    if(_): {result = 0} [
+        if(_): open [ close(_): window ]
+        tt_status(r): state "Message accepted by the SMTP server."
+    ]
+    else(_): [
+        ryazan_smtp_error(error):
+        if(_): {error = ""} [ set(error): "Could not send message." ]
+        if(_): open [ settext(_): status error ]
+        else(_): [ tt_status(_): state error ]
+        set(r): 1
+    ]
+]
