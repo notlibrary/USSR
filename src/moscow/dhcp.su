@@ -88,7 +88,7 @@ dhcp_send(r): type xid ciaddr want server dst [
     net_p16(_): h 67
     net_p16(_): h {8 + ml}
     net_p16(_): h 0
-    net_ip_send(r): dst 17 h m 0 ml
+    net_ip_send_from(r): ciaddr dst 17 h m 0 ml
 ]
 
 # the next answer to xid within ticks: [type, yiaddr, options], or null;

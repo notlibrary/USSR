@@ -312,6 +312,10 @@ net_arp_send(r): op ip mac [
 # byte vector: the protocol's own header) and count bytes of tail (a
 # string or a byte vector) from from. The bytes sent, or -1.
 net_ip_send(r): dst proto head tail from count [
+    net_ip_send_from(r): net_ip dst proto head tail from count
+]
+
+net_ip_send_from(r): src dst proto head tail from count [
     set(r): -1
     net_mac_for(mac): dst
     typeof(tm): mac
@@ -321,7 +325,7 @@ net_ip_send(r): dst proto head tail from count [
     set(id): net_ipid
     set(net_ipid): {(net_ipid + 1) & 65535}
     set(s): {17664 + total + id + 16384 + (64 << 8) + proto}
-    net_ipsum(si): net_ip
+    net_ipsum(si): src
     net_ipsum(di): dst
     net_fold(s): {s + si + di}
     vec(h): ""
@@ -336,7 +340,7 @@ net_ip_send(r): dst proto head tail from count [
     push(_): h 64
     push(_): h proto
     net_p16(_): h {s ^ 65535}
-    net_p32(_): h net_ip
+    net_p32(_): h src
     net_p32(_): h dst
     net_push_all(_): h head
     net_send(r): h tail from count
@@ -399,7 +403,17 @@ net_ip_in(r): f n [
     # pieces of a fragmented packet: not put together
     if(_): {(frag & 16383) != 0} [ return(r): r ]
     set(mine): {dst = net_ip || dst = 4294967295 || net_ip = 0}
-    if(_): {mine = false} [ return(r): r ]
+    if(_): {mine = false} [
+        # During acquisition an OFFER or ACK can be unicast to the
+        # offered address, even when a temporary fallback is active.
+        if(_): {net_dhcp_on && proto = 17 && total >= ihl + 8} [
+            net_r32(ports): f {14 + ihl}
+            if(_): {ports = 0x00430044} [
+                net_udp_in(r): f {14 + ihl} {total - ihl} src
+            ]
+        ]
+        return(r): r
+    ]
     if(_): {src != 0} [
         net_mac_at(sha): f 6
         btput(_): net_arp src sha
