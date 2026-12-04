@@ -1,5 +1,5 @@
 # net.su - Moscow's network stack, in USSR: Ethernet, ARP, IPv4, ICMP
-# (echo), UDP (DHCP) and TCP, over the runtime's Ethernet drivers (net_info,
+# (echo), UDP (DHCP and DNS) and TCP, over the runtime's Ethernet drivers (net_info,
 # net_recv, net_send and net_sum, arch/amd64/net.inc). moscow.su includes
 # it and gives programs the hosted ussr's socket commands through it,
 # so Ukraine and Novgorod serve from Moscow as they serve from Linux.
@@ -503,7 +503,7 @@ sys_ping(r): a [
     print(_): m
 ]
 
-# --- UDP: only DHCP's answers (dhcp.su, the client)
+# --- UDP: DHCP and socket replies
 
 net_udp_in(r): f off plen src [
     set(r): 0
@@ -570,6 +570,11 @@ net_udp_close(r): lport [
 # a datagram from lport: the bytes sent, -1 when Murmansk denies it or
 # there is no way there yet
 net_udp_send(r): lport ip port data [
+    text_bytes(bytes): data
+    net_udp_send_bytes(r): lport ip port bytes
+]
+
+net_udp_send_bytes(r): lport ip port m [
     set(r): -1
     bthas(has): net_udp lport
     if(_): {has = false} [ return(r): r ]
@@ -578,7 +583,6 @@ net_udp_send(r): lport ip port data [
     btget(u): net_udp lport
     btget(peers): u "peers"
     btput(_): peers ip true
-    text_bytes(m): data
     len(ml): m
     vec(h): ""
     net_p16(_): h lport
@@ -1244,10 +1248,9 @@ sys_socket_connect(r): a [
     net_sock(s): h
     typeof(t): s
     if(_): {t != "btree" || net_how = "none"} [ return(r): r ]
-    if(_): {host = "localhost"} [ set(host): "127.0.0.1" ]
-    net_ip_parse(ip): host
+    net_resolve(ip): host
     if(_): {ip < 0} [
-        concat(m): host ": only addresses a.b.c.d (no DNS yet)"
+        concat(m): host ": could not resolve an IPv4 address"
         bl_err(_): m
         return(r): r
     ]

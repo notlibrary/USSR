@@ -25,6 +25,7 @@
 # lists them.
 $include "../belarus/belarus.su"
 $include "net.su"
+$include "dns.su"
 $include "dhcp.su"
 $include "../murmansk/murmansk.su"
 $include "tls.su"

@@ -421,7 +421,7 @@ comes in and what waits to be acknowledged are byte vectors, so any
 bytes travel; `socket_recv` gives them as text (a USSR string holds no
 byte 0), `socket_recv_bytes` as they are. There is one address;
 `socket_bind` listens on it whatever host is given, and
-`socket_connect` takes addresses (no DNS yet). Ukraine serves each
+`socket_connect` takes IPv4 addresses and resolves hostnames using the DNS server from DHCP. Ukraine serves each
 client in a task of its own: `wait_readable` on a listening socket
 comes back after a moment even without a client, and russia.su lets its
 other tasks run there, as ussr's scheduler does. Murmansk
