@@ -3538,6 +3538,7 @@ int ussr_petersburg_dispatch(
         strcmp(name, "petersburg_canvas_count") != 0 &&
         strcmp(name, "petersburg_canvas_keep") != 0 &&
         strcmp(name, "petersburg_mouse_held") != 0 &&
+        strcmp(name, "petersburg_set_clipboard") != 0 &&
         strcmp(name, "petersburg_canvas_pen") != 0 &&
         strcmp(name, "petersburg_take_events") != 0 &&
         strcmp(name, "petersburg_on") != 0)
@@ -4166,6 +4167,26 @@ int ussr_petersburg_dispatch(
         }
         widget->pen_width = width;
         *out = ussr_integer(0);
+        return 1;
+    }
+    if (strcmp(name, "petersburg_set_clipboard") == 0)
+    {
+        if (!petersburg_arity(name, value_count, 2) ||
+            !petersburg_expect_integer(values, 0, &id) ||
+            !petersburg_expect_string(values, 1, &text) ||
+            (widget = petersburg_find(id)) == NULL ||
+            widget->type != PETERSBURG_WINDOW)
+        {
+            fprintf(stderr, "USSR: %s expects a window and text\n", name);
+            return -1;
+        }
+#ifdef MOSCOW_GUI_SHIM_H
+        *out = ussr_integer(1);
+#else
+        glfwGetError(NULL);
+        glfwSetClipboardString(widget->native_window, text);
+        *out = ussr_integer(glfwGetError(NULL) == GLFW_NO_ERROR ? 0 : 1);
+#endif
         return 1;
     }
     if (strcmp(name, "petersburg_mouse_held") == 0)

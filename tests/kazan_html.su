@@ -21,6 +21,26 @@ init(r): argc argv [
     if(_): {text != "Text <b>stays literal</b>|Second line"} [
         fail(_): "Kazan plain-text rendering failed"
     ]
+    kazan_document(doc): "<form name='Search' action='/find' method='POST'><input name='q' value='A &amp; B'><input type='checkbox' name='flag' checked><input type='checkbox' name='off'><input type='hidden' name='token' value='42'><input name='skip' disabled><button name='submit' value='yes' formaction='/other'><b>Search now</b></button></form>" true
+    btget(forms): doc "form_rows"
+    btget(form): forms "0"
+    btget(action): form "action"
+    btget(method): form "method"
+    btget(controls): form "controls"
+    len(count): controls
+    at(text): controls 0
+    at(check): controls 1
+    at(off): controls 2
+    at(button): controls 4
+    btget(value): text "value"
+    btget(checked): check "checked"
+    btget(unchecked): off "checked"
+    btget(default): check "value"
+    btget(caption): button "caption"
+    btget(override): button "action"
+    if(_): {count != 5 || action != "/find" || method != "post" || value != "A & B" || checked != true || unchecked != false || default != "on" || caption != "Search now" || override != "/other"} [
+        fail(_): "Kazan form parsing failed"
+    ]
     print(_): "Kazan HTML tests passed."
     set(r): 0
 ]

@@ -1,28 +1,47 @@
 # Kazan
 
-Kazan is USSR's static web browser. Ryazan handles HTTP/1.1 and TLS,
-Kazan reads HTML, and Petersburg displays the result in a native window.
+Kazan is USSR's static web browser. Ryazan handles HTTP and TLS. Kazan
+lays out HTML on a Petersburg canvas and uses Petersburg widgets for
+form controls.
 
-From the repository root, with a USSR build that includes Petersburg and
-Ryazan TLS:
+## Build on Ubuntu under WSL 2
 
-    ussr src/kazan/kazan.su https://example.org/
-    ussr src/kazan/kazan.su https://www.w3.org/
+On Windows, install Ubuntu 24.04 from PowerShell if needed:
 
-Without an argument, Kazan opens the TPM forum. Use **New address** to
-clear the address field, then type an HTTP or HTTPS URL and press Enter
-or click **Go**. Use the arrow keys to move through the document.
-Double-click a link row or select it and press Enter to follow it.
-**Back** returns to the previous page and **Reload** fetches the current
-document again.
+    wsl --install -d Ubuntu-24.04
 
-Kazan supports static UTF-8 HTML, XHTML and plain text. It lays out
-headings, paragraphs, lists, link labels and image alt text as wrapped
-rows. CSS layout, JavaScript, inline images, forms and fragment
-scrolling are outside this version's scope. Document previews stop
-after 512 KiB of source.
+Open Ubuntu and run the following from the USSR checkout. The GUI needs
+WSLg, which provides a display for Linux apps under WSL 2.
 
-To exercise the same request and parser without a window:
+    sudo apt update
+    sudo apt install build-essential flex bison pkg-config libglfw3-dev libgl1-mesa-dev libssl-dev fonts-dejavu-core
+    make -f ussr-ubuntu.mk -j"$(nproc)" PETERSBURG_BUNDLE=1 RYAZAN_REQUIRE_TLS=1 ussr
+    ./ussr src/kazan/kazan.su https://www.w3.org/
 
-    ussr src/kazan/kazan.su --dump https://example.org/
-    ussr tests/kazan_html.su
+Build the runtime from the same checkout to get Petersburg's clipboard
+command.
+
+## Browsing
+
+Without a URL, Kazan opens the TPM forum. Use **New address** to clear
+the address field, then type an HTTP or HTTPS URL and press Enter or
+click **Go**. Use the mouse wheel, scrollbar tracks, or scrollbar
+thumbs to move through the document. Drag across text to select it,
+then press Ctrl+C or use **Copy selection**. Double-click a link to
+follow it. **Back** and **Reload** use the toolbar.
+
+Double-click a **[Form]** row to open its native form editor. Kazan
+supports text fields, checkboxes, hidden values, and submit and reset
+buttons. It submits GET and URL-encoded POST forms. Password fields,
+file uploads, select menus, multiline fields, and JavaScript-driven
+controls require a different browser.
+
+Kazan displays static UTF-8 HTML, XHTML, and plain text. HTML wraps to
+the canvas width and long plain-text lines can scroll horizontally.
+CSS, inline images, and fragment scrolling are outside this version's
+scope. Document previews stop after 512 KiB of source.
+
+To check fetch and HTML parsing from the terminal:
+
+    ./ussr src/kazan/kazan.su --dump https://example.org/
+    ./ussr tests/kazan_html.su

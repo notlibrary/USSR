@@ -1,0 +1,172 @@
+$once
+
+kazan_open_form(r): form [
+    set(loading): kazan_loading?
+    if(_): loading [ return(r): 0 ]
+    set(status): kazan_status?
+    btget(unsupported): form "unsupported" false
+    if(_): unsupported [
+        settext(_): status "This form contains an unsupported input type."
+        return(r): 0
+    ]
+    btget(controls): form "controls"
+    len(n): controls
+    set(i): 0
+    set(height): 100
+    while(_): {i < n} [
+        at(control): controls i
+        btget(kind): control "kind"
+        if(_): {kind = "checkbox"} [ set(height): {height + 36} ]
+        elif(_): {kind != "hidden" && kind != "submit" && kind != "reset" && kind != "button"} [
+            set(height): {height + 64}
+        ]
+        set(i): {i + 1}
+    ]
+    if(_): {height > 650 || n > 24} [
+        settext(_): status "This form is too large for the form editor."
+        return(r): 0
+    ]
+    btget(title): form "title"
+    createwindow(window): title 560 height
+    setmodal(_): window true
+    toolbar(bar): window
+    setmovable(_): bar false
+    btree(widgets):
+    set(i): 0
+    set(submits): 0
+    while(_): {i < n} [
+        at(control): controls i
+        btget(kind): control "kind"
+        btget(caption): control "caption"
+        btget(value): control "value"
+        set(widget): 0
+        if(_): {kind = "checkbox"} [
+            checkbox(widget): window caption
+            btget(checked): control "checked"
+            setchecked(_): widget checked
+        ]
+        elif(_): {kind = "submit" || kind = "reset" || kind = "button"} [
+            button(widget): bar caption
+            if(_): {kind = "submit"} [
+                on(_): widget "click" "kazan_submit"
+                set(submits): {submits + 1}
+            ]
+            elif(_): {kind = "reset"} [
+                on(_): widget "click" "kazan_reset_form"
+            ]
+        ]
+        elif(_): {kind != "hidden"} [
+            label(_): window caption
+            textbox(widget): window value
+        ]
+        str_from_int(key): i
+        btput(_): widgets key widget
+        set(i): {i + 1}
+    ]
+    if(_): {submits = 0} [
+        button(submit): bar "Submit"
+        on(_): submit "click" "kazan_submit"
+    ]
+    button(cancel): bar "Cancel"
+    on(_): cancel "click" "kazan_cancel_form"
+    set(kazan_active_form): form!
+    set(kazan_form_widgets): widgets!
+    set(kazan_form_window): window!
+    show(r): window
+]
+
+kazan_cancel_form(r): widget [
+    set(window): kazan_form_window?
+    close(r): window
+]
+
+kazan_reset_form(r): widget [
+    set(form): kazan_active_form?
+    set(widgets): kazan_form_widgets?
+    btget(controls): form "controls"
+    len(n): controls
+    set(i): 0
+    while(_): {i < n} [
+        at(control): controls i
+        btget(kind): control "kind"
+        str_from_int(key): i
+        btget(handle): widgets key
+        if(_): {kind = "checkbox"} [
+            btget(checked): control "checked"
+            setchecked(_): handle checked
+        ]
+        elif(_): {handle > 0 && kind != "submit" && kind != "reset" && kind != "button"} [
+            btget(value): control "value"
+            settext(_): handle value
+        ]
+        set(i): {i + 1}
+    ]
+]
+
+kazan_submit(r): widget [
+    set(form): kazan_active_form?
+    set(widgets): kazan_form_widgets?
+    set(window): kazan_form_window?
+    set(status): kazan_status?
+    btget(controls): form "controls"
+    btget(action): form "action"
+    btget(method): form "method"
+    btget(encoding): form "encoding"
+    vec(pairs): ""
+    len(n): controls
+    set(i): 0
+    while(_): {i < n} [
+        at(control): controls i
+        btget(kind): control "kind"
+        btget(name): control "name"
+        btget(value): control "value"
+        str_from_int(key): i
+        btget(handle): widgets key
+        set(include): {name != ""}
+        if(_): {kind = "submit"} [
+            set(include): {include && handle = widget}
+            if(_): {handle = widget} [
+                btget(override): control "action"
+                if(_): {override != ""} [ set(action): override ]
+                btget(override): control "method"
+                if(_): {override != ""} [ str_lower(method): override ]
+            ]
+        ]
+        elif(_): {kind = "reset" || kind = "button"} [
+            set(include): false
+        ]
+        elif(_): {kind = "checkbox"} [
+            getchecked(checked): handle
+            set(include): {include && checked}
+        ]
+        elif(_): {kind != "hidden"} [
+            gettext(value): handle
+        ]
+        if(_): include [
+            vec(pair): ""
+            push(_): pair name
+            push(_): pair value
+            push(_): pairs pair
+        ]
+        set(i): {i + 1}
+    ]
+    close(_): window
+    if(_): {method = ""} [ set(method): "get" ]
+    if(_): {method != "get" && (method != "post" || (encoding != "" && encoding != "application/x-www-form-urlencoded"))} [
+        settext(_): status "This form uses an unsupported submission method or encoding."
+        return(r): 0
+    ]
+    set(current): kazan_current?
+    set(doc): kazan_doc?
+    kazan_document_base(base): doc current
+    set(url): current
+    if(_): {action != ""} [ kazan_resolve(url): base action ]
+    ryazan_form(data): pairs
+    if(_): {method = "get" && url != ""} [
+        re_replace(url): "\\?[\\s\\S]*$" url ""
+        if(_): {data != ""} [ concat(url): url "?" data ]
+        set(data): ""
+    ]
+    str_upper(method): method
+    kazan_navigate_request(r): url "go" method data
+]

@@ -154,6 +154,11 @@ run(result): [
     petersburg_run(result):
 ]
 
+# Copies UTF-8 text to the desktop clipboard; 1 if unavailable.
+setclipboard(result): window text [
+    petersburg_set_clipboard(result): window text
+]
+
 messagebox(result): title text [
     petersburg_message_box(result): title text
 ]
