@@ -3,9 +3,18 @@
 $include "../ryazan/http.su"
 $include "../petersburg/petersburg.su"
 $include "html.su"
+$include "view.su"
+$include "forms.su"
 
 $define KAZAN_KEY_ENTER 257
 $define KAZAN_KEY_KP_ENTER 335
+$define KAZAN_KEY_LEFT_CTRL 341
+$define KAZAN_KEY_RIGHT_CTRL 345
+$define KAZAN_KEY_COPY 67
+$define KAZAN_KEY_DOWN 264
+$define KAZAN_KEY_UP 265
+$define KAZAN_KEY_PAGE_UP 266
+$define KAZAN_KEY_PAGE_DOWN 267
 
 kazan_url(r): address [
     str_trim(address): address
@@ -71,6 +80,10 @@ kazan_resolve(r): base reference [
 ]
 
 kazan_fetch(r): url [
+    kazan_request(r): url "GET" ""
+]
+
+kazan_request(r): url method body [
     btree(r):
     btree(opts):
     btput(_): opts "max_redirects" 0
@@ -78,9 +91,15 @@ kazan_fetch(r): url [
     btput(_): opts "connect_timeout" 5000
     btput(_): opts "user_agent" "Kazan/0.1"
     set(headers): "Accept: text/html, application/xhtml+xml, text/plain\nAccept-Encoding: identity"
+    set(jar): kazan_cookies?
+    if(_): {jar != null} [ btput(_): opts "cookies" jar ]
     set(hops): 0
     while(_): {hops <= 5} [
-        ryazan_fetch(response): "GET" url headers "" opts
+        set(request_headers): headers
+        if(_): {method = "POST"} [
+            concat(request_headers): headers "\nContent-Type: application/x-www-form-urlencoded"
+        ]
+        ryazan_fetch(response): method url request_headers body opts
         typeof(rt): response
         if(_): {rt != "btree"} [
             ryazan_fetch_error(message):
@@ -94,6 +113,10 @@ kazan_fetch(r): url [
         if(_): {redirect = false || location = ""} [
             kazan_response(r): response
             return(r): r
+        ]
+        if(_): {status = 303 || ((status = 301 || status = 302) && method = "POST")} [
+            set(method): "GET"
+            set(body): ""
         ]
         kazan_resolve(url): url location
         if(_): {url = ""} [
@@ -142,10 +165,13 @@ kazan_response(r): response [
 ]
 
 kazan_navigate(r): url mode [
+    kazan_navigate_request(r): url mode "GET" ""
+]
+
+kazan_navigate_request(r): url mode method body [
     set(loading): kazan_loading?
     if(_): loading [ return(r): 0 ]
     set(address): kazan_address?
-    set(view_widget): kazan_view?
     set(status_widget): kazan_status?
     set(title_widget): kazan_title?
     set(current): kazan_current?
@@ -158,7 +184,7 @@ kazan_navigate(r): url mode [
     set(kazan_loading): true!
     settext(_): address url
     settext(_): status_widget "Loading…"
-    kazan_fetch(page): url
+    kazan_request(page): url method body
     btget(error): page "error" ""
     if(_): {error != ""} [
         settext(_): status_widget error
@@ -175,23 +201,11 @@ kazan_navigate(r): url mode [
         btget(doc): page "document"
         set(kazan_doc): doc!
         btget(title): doc "title"
-        btget(rows): doc "rows"
         btget(status): page "status"
         if(_): {title = ""} [ set(title): url ]
-        vec(escaped): ""
-        len(count): rows
-        set(i): 0
-        while(_): {i < count} [
-            at(line): rows i
-            str_replace(line): line "\\" "\\\\"
-            str_replace(line): line "|" "\\|"
-            push(_): escaped line
-            set(i): {i + 1}
-        ]
-        str_join(view): escaped "|"
         settext(_): address url
         settext(_): title_widget title
-        settext(_): view_widget view
+        kazan_view_reset(_): doc
         settext(_): status_widget status
     ]
     set(kazan_loading): false!
@@ -214,12 +228,33 @@ kazan_new_address(r): widget [
 
 kazan_key(r): window key [
     set(address): kazan_address?
-    set(view_widget): kazan_view?
-    if(_): {key = KAZAN_KEY_ENTER || key = KAZAN_KEY_KP_ENTER} [
-        getfocus(focus): window
-        if(_): {focus = address} [ kazan_go(_): focus ]
-        elif(_): {focus = view_widget} [ kazan_open(_): focus ]
+    getfocus(focus): window
+    if(_): {key = KAZAN_KEY_LEFT_CTRL || key = KAZAN_KEY_RIGHT_CTRL} [ set(kazan_ctrl): true! ]
+    set(ctrl): kazan_ctrl?
+    if(_): {ctrl && key = KAZAN_KEY_COPY && focus != address} [
+        kazan_copy(_): window
     ]
+    elif(_): {(key = KAZAN_KEY_ENTER || key = KAZAN_KEY_KP_ENTER) && focus = address} [
+        kazan_go(_): address
+    ]
+    elif(_): {focus != address} [
+        set(state): kazan_layout?
+        if(_): {state != null} [
+            btget(visible): state "visible" 1
+            if(_): {key = KAZAN_KEY_DOWN} [ kazan_scroll(_): state "top" 1 ]
+            elif(_): {key = KAZAN_KEY_UP} [ kazan_scroll(_): state "top" {0 - 1} ]
+            elif(_): {key = KAZAN_KEY_PAGE_DOWN} [ kazan_scroll(_): state "top" visible ]
+            elif(_): {key = KAZAN_KEY_PAGE_UP} [ kazan_scroll(_): state "top" {0 - visible} ]
+        ]
+    ]
+]
+
+kazan_keyup(r): window key [
+    if(_): {key = KAZAN_KEY_LEFT_CTRL || key = KAZAN_KEY_RIGHT_CTRL} [ set(kazan_ctrl): false! ]
+]
+
+kazan_blur(r): window focused [
+    if(_): {focused = 0} [ set(kazan_ctrl): false! ]
 ]
 
 kazan_back(r): widget [
@@ -238,36 +273,24 @@ kazan_reload(r): widget [
     ]
 ]
 
-kazan_follow(r): row [
+kazan_document_base(r): doc current [
+    btget(base): doc "base"
+    kazan_resolve(r): current base
+    if(_): {r = ""} [ set(r): current ]
+]
+
+kazan_follow(r): href [
     set(doc): kazan_doc?
     set(current): kazan_current?
-    set(status_widget): kazan_status?
-    set(loading): kazan_loading?
-    if(_): {loading || current = ""} [ return(r): 0 ]
-    str_from_int(key): row
-    btget(links): doc "links"
-    btget(href): links key ""
-    if(_): {href = ""} [ return(r): 0 ]
-    btget(base): doc "base"
-    kazan_resolve(base): current base
-    if(_): {base = ""} [ set(base): current ]
+    set(status): kazan_status?
+    kazan_document_base(base): doc current
     kazan_resolve(url): base href
     if(_): {url = ""} [
-        settext(_): status_widget "This link uses an invalid or unsupported URL."
+        settext(_): status "This link uses an invalid or unsupported URL."
     ]
     elif(_): {url != current} [
         kazan_navigate(r): url "go"
     ]
-]
-
-kazan_open(r): widget [
-    set(view_widget): kazan_view?
-    getindex(row): view_widget
-    kazan_follow(r): row
-]
-
-kazan_double(r): widget row [
-    kazan_follow(r): row
 ]
 
 kazan_dump(r): address [
@@ -289,6 +312,8 @@ kazan_dump(r): address [
 ]
 
 init(r): argc argv [
+    ryazan_cookies_new(jar):
+    set(kazan_cookies): jar!
     set(url): "https://tpmme.me/board"
     if(_): {argc > 0} [
         at(url): argv 0
@@ -302,7 +327,15 @@ init(r): argc argv [
     vec(history): ""
     set(kazan_history): history!
     set(kazan_loading): false!
+    set(kazan_ctrl): false!
+    set(kazan_layout): null!
     createwindow(window): "Kazan" 900 650
+    set(kazan_window): window!
+    kazan_load_font(font):
+    set(kazan_font): font!
+    set(cell): 7
+    if(_): {font > 0} [ fontwidth(cell): font 15 "M" ]
+    set(kazan_cell): cell!
     textbox(address): window url
     set(kazan_address): address!
     toolbar(bar): window
@@ -310,22 +343,28 @@ init(r): argc argv [
     button(reload): bar "Reload"
     button(go): bar "Go"
     button(new_address): bar "New address"
-    button(open): bar "Open selected link"
+    button(copy): bar "Copy selection"
     label(title_widget): window "Kazan"
     set(kazan_title): title_widget!
-    listbox(view_widget): window ""
+    canvas(view_widget): window
     set(kazan_view): view_widget!
     pack(_): view_widget true
     label(status_widget): window ""
     set(kazan_status): status_widget!
-    on(_): window "keyup" "kazan_key"
+    on(_): window "key" "kazan_key"
+    on(_): window "keyup" "kazan_keyup"
+    on(_): window "focus" "kazan_blur"
     on(_): new_address "click" "kazan_new_address"
     on(_): go "click" "kazan_go"
     on(_): back "click" "kazan_back"
     on(_): reload "click" "kazan_reload"
-    on(_): open "click" "kazan_open"
-    on(_): view_widget "double" "kazan_double"
+    on(_): copy "click" "kazan_copy"
+    on(_): view_widget "pointer" "kazan_press"
+    on(_): view_widget "motion" "kazan_motion"
+    on(_): view_widget "wheel" "kazan_wheel"
+    on(_): view_widget "double" "kazan_open_at"
     show(_): window
+    async(_): "kazan_resize_watch" view_widget
     async(_): "kazan_navigate" url "go"
     run(r):
 ]

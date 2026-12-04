@@ -57,35 +57,35 @@ kazan_entities(r): text [
 kazan_rows(r): doc text href [
     str_trim(text): text
     if(_): {text = ""} [ return(r): 0 ]
-    str_wrap(lines): text 76
     btget(rows): doc "rows"
-    btget(links): doc "links"
-    len(n): lines
-    set(i): 0
-    while(_): {i < n} [
-        at(line): lines i
-        if(_): {href != ""} [
-            len(row): rows
-            str_from_int(key): row
-            btput(_): links key href
-            concat(line): "[link] " line
-        ]
-        push(_): rows line
-        set(i): {i + 1}
+    if(_): {href != ""} [
+        btget(links): doc "links"
+        len(row): rows
+        str_from_int(key): row
+        btput(_): links key href
+        concat(text): "[link] " text
     ]
+    push(_): rows text
 ]
 
 kazan_attribute(r): tag name [
+    kazan_attr_value(r): tag name
+    if(_): {r = null} [ set(r): "" ]
+]
+
+kazan_attr_value(r): tag name [
     # Scan complete attributes so a quoted value cannot impersonate href.
     set(pattern): "[^ \\t\\r\\n\\f=/>]+(?:[ \\t\\r\\n\\f]*=[ \\t\\r\\n\\f]*(?:\"[^\"]*\"|'[^']*'|[^ \\t\\r\\n\\f>]+))?"
     re_find(head): "^</?[A-Za-z][A-Za-z0-9:-]*" tag
     at(start): head 0
     len(pos): start
-    set(r): ""
+    set(r): null
     re_find(m): pattern tag pos
     typeof(t): m
     while(_): {t = "vector"} [
         at(attr): m 0
+        str_lower(flag): attr
+        if(_): {flag = name} [ return(r): "" ]
         re_find(p): "^([^ \\t\\r\\n\\f=]+)[ \\t\\r\\n\\f]*=[ \\t\\r\\n\\f]*(?:\"([^\"]*)\"|'([^']*)'|([^ \\t\\r\\n\\f>]+))$" attr
         typeof(pt): p
         if(_): {pt = "vector"} [
@@ -117,6 +117,9 @@ kazan_document(r): source html [
     btree(links):
     btput(_): r "rows" rows
     btput(_): r "links" links
+    btree(forms):
+    btput(_): r "form_rows" forms
+    btput(_): r "plain" {html = false}
     btput(_): r "base" ""
     btput(_): r "title" ""
     len(size): source
@@ -131,7 +134,9 @@ kazan_document(r): source html [
         set(i): 0
         while(_): {i < n} [
             at(line): lines i
-            kazan_rows(_): r line ""
+            str_replace(line): line "\r" ""
+            str_replace(line): line "\t" "    "
+            push(_): rows line
             set(i): {i + 1}
         ]
     ]
@@ -150,6 +155,7 @@ kazan_html(r): doc source [
     set(pos): 0
     set(text): ""
     set(href): ""
+    set(form): null
     re_find(m): pattern source pos
     typeof(t): m
     while(_): {t = "vector"} [
@@ -190,6 +196,30 @@ kazan_html(r): doc source [
                     btput(_): doc "base" base
                 ]
             ]
+            elif(_): {name = "form"} [
+                kazan_rows(_): doc text href
+                set(text): ""
+                if(_): {close = "" && form = null} [ kazan_new_form(form): doc token ]
+                elif(_): {close != ""} [ set(form): null ]
+            ]
+            elif(_): {form != null && close = "" && (name = "input" || name = "button")} [
+                set(caption): ""
+                if(_): {name = "button"} [
+                    re_pos(end): "</button[\\s]*>" source pos "i"
+                    if(_): {end != null} [
+                        at(stop): end 0
+                        slice(caption): source pos {stop - pos}
+                        re_replace(caption): "<[^>]*>" caption ""
+                        kazan_entities(caption): caption
+                        str_trim(caption): caption
+                        at(pos): end 1
+                    ]
+                ]
+                kazan_form_control(_): form token name caption
+            ]
+            elif(_): {form != null && close = "" && (name = "select" || name = "textarea")} [
+                btput(_): form "unsupported" true
+            ]
             elif(_): {block || name = "a"} [
                 kazan_rows(_): doc text href
                 set(text): ""
@@ -220,4 +250,74 @@ kazan_html(r): doc source [
         typeof(t): m
     ]
     kazan_rows(_): doc text href
+]
+
+kazan_new_form(r): doc tag [
+    btree(r):
+    kazan_attribute(action): tag "action"
+    kazan_attribute(method): tag "method"
+    kazan_attribute(encoding): tag "enctype"
+    kazan_attribute(title): tag "aria-label"
+    if(_): {title = ""} [ kazan_attribute(title): tag "name" ]
+    if(_): {title = ""} [ set(title): "Web form" ]
+    vec(controls): ""
+    str_lower(method): method
+    str_lower(encoding): encoding
+    btput(_): r "action" action
+    btput(_): r "method" method
+    btput(_): r "encoding" encoding
+    btput(_): r "title" title
+    btput(_): r "controls" controls
+    btget(rows): doc "rows"
+    btget(forms): doc "form_rows"
+    len(row): rows
+    str_from_int(key): row
+    btput(_): forms key r
+    concat(line): "[Form] " title
+    push(_): rows line
+]
+
+kazan_form_control(r): form tag element caption [
+    kazan_attr_value(disabled): tag "disabled"
+    if(_): {disabled != null} [ return(r): 0 ]
+    kazan_attribute(kind): tag "type"
+    str_lower(kind): kind
+    if(_): {kind = ""} [
+        set(kind): "text"
+        if(_): {element = "button"} [ set(kind): "submit" ]
+    ]
+    re_test(supported): "^(text|search|email|url|tel|number|checkbox|hidden|submit|reset|button)$" kind
+    if(_): {supported = false} [
+        btput(_): form "unsupported" true
+        return(r): 0
+    ]
+    kazan_attribute(name): tag "name"
+    kazan_attr_value(value): tag "value"
+    if(_): {value = null} [
+        set(value): ""
+        if(_): {kind = "checkbox"} [ set(value): "on" ]
+    ]
+    if(_): {caption = ""} [ kazan_attribute(caption): tag "aria-label" ]
+    if(_): {caption = ""} [ kazan_attribute(caption): tag "placeholder" ]
+    if(_): {caption = "" && (kind = "submit" || kind = "reset" || kind = "button")} [
+        set(caption): value
+        if(_): {caption = "" && kind = "submit"} [ set(caption): "Submit" ]
+        if(_): {caption = "" && kind = "reset"} [ set(caption): "Reset" ]
+        if(_): {caption = ""} [ set(caption): "Button" ]
+    ]
+    if(_): {caption = ""} [ set(caption): name ]
+    if(_): {caption = ""} [ set(caption): "Field" ]
+    kazan_attr_value(checked): tag "checked"
+    btree(control):
+    btput(_): control "kind" kind
+    btput(_): control "name" name
+    btput(_): control "value" value
+    btput(_): control "caption" caption
+    btput(_): control "checked" {checked != null}
+    kazan_attribute(action): tag "formaction"
+    kazan_attribute(method): tag "formmethod"
+    btput(_): control "action" action
+    btput(_): control "method" method
+    btget(controls): form "controls"
+    push(_): controls control
 ]

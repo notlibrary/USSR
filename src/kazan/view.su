@@ -1,0 +1,391 @@
+$once
+$include "../petersburg/scrollbar.su"
+
+$define KAZAN_MARGIN 16
+$define KAZAN_LINE 23
+
+kazan_clamp(r): value low high [
+    set(r): value
+    if(_): {r < low} [ set(r): low ]
+    if(_): {r > high} [ set(r): high ]
+]
+
+kazan_view_reset(r): doc [
+    btree(state):
+    vec(visual): ""
+    btput(_): state "visual" visual
+    btput(_): state "doc" doc
+    btput(_): state "width" 0
+    btput(_): state "height" 0
+    btput(_): state "top" 0
+    btput(_): state "left" 0
+    btput(_): state "anchor" null
+    btput(_): state "end" null
+    btput(_): state "drag" ""
+    set(kazan_layout): state!
+    kazan_draw(r):
+]
+
+kazan_reflow(r): state columns [
+    btget(doc): state "doc"
+    btget(blocks): doc "rows"
+    btget(links): doc "links"
+    btget(forms): doc "form_rows"
+    btget(plain): doc "plain"
+    vec(visual): ""
+    len(n): blocks
+    set(i): 0
+    set(widest): columns
+    while(_): {i < n} [
+        at(text): blocks i
+        str_from_int(key): i
+        btget(link): links key ""
+        btget(form): forms key null
+        if(_): plain [
+            vec(lines): ""
+            push(_): lines text
+        ]
+        else(_): [
+            str_wrap(lines): text columns
+        ]
+        len(m): lines
+        set(j): 0
+        while(_): {j < m} [
+            at(line): lines j
+            utf8_count(chars): line
+            if(_): {chars > widest} [ set(widest): chars ]
+            vec(row): ""
+            push(_): row line
+            push(_): row link
+            push(_): row form
+            push(_): row chars
+            push(_): visual row
+            set(j): {j + 1}
+        ]
+        set(i): {i + 1}
+    ]
+    btput(_): state "visual" visual
+    btput(_): state "widest" widest
+    btput(_): state "columns" columns
+    btput(_): state "anchor" null
+    btput(_): state "end" null
+]
+
+kazan_selection(r): state [
+    set(r): null
+    btget(a): state "anchor"
+    btget(b): state "end"
+    if(_): {a = null || b = null} [ return(r): r ]
+    at(ar): a 0
+    at(ac): a 1
+    at(br): b 0
+    at(bc): b 1
+    if(_): {ar = br && ac = bc} [ return(r): r ]
+    vec(r): ""
+    if(_): {ar < br || (ar = br && ac < bc)} [
+        push(_): r a
+        push(_): r b
+    ]
+    else(_): [
+        push(_): r b
+        push(_): r a
+    ]
+]
+
+kazan_draw(r): [
+    set(r): 0
+    set(c): kazan_view?
+    set(state): kazan_layout?
+    if(_): {state = null} [ return(r): r ]
+    getwidth(w): c
+    getheight(h): c
+    if(_): {w < 64 || h < 64} [ return(r): r ]
+    btput(_): state "width" w
+    btput(_): state "height" h
+    set(cell): kazan_cell?
+    set(bx): {w - PSB_THICK}
+    set(by): {h - PSB_THICK}
+    str_trunc(cols): {(bx - 2 * KAZAN_MARGIN) / cell}
+    set(wrap): cols
+    if(_): {wrap < 28} [ set(wrap): 28 ]
+    btget(old): state "columns" 0
+    if(_): {wrap != old} [ kazan_reflow(_): state wrap ]
+    btget(rows): state "visual"
+    len(total): rows
+    str_trunc(visible): {(by - 2 * KAZAN_MARGIN) / KAZAN_LINE}
+    kazan_clamp(visible): visible 1 100000
+    btget(widest): state "widest"
+    btget(top): state "top"
+    btget(left): state "left"
+    set(max_top): {total - visible}
+    set(max_left): {widest - cols}
+    if(_): {max_top < 0} [ set(max_top): 0 ]
+    if(_): {max_left < 0} [ set(max_left): 0 ]
+    kazan_clamp(top): top 0 max_top
+    kazan_clamp(left): left 0 max_left
+    btput(_): state "top" top
+    btput(_): state "left" left
+    btput(_): state "visible" visible
+    btput(_): state "cols" cols
+    canvasclear(_): c 16448250
+    kazan_selection(sel): state
+    set(first_row): {0 - 1}
+    set(last_row): {0 - 1}
+    if(_): {sel != null} [
+        at(first): sel 0
+        at(last): sel 1
+        at(first_row): first 0
+        at(last_row): last 0
+        at(first_col): first 1
+        at(last_col): last 1
+    ]
+    set(i): top
+    while(_): {i < total && i < top + visible} [
+        at(row): rows i
+        at(line): row 0
+        at(link): row 1
+        at(form): row 2
+        set(y): {KAZAN_MARGIN + (i - top) * KAZAN_LINE}
+        at(n): row 3
+        kazan_clamp(from): left 0 n
+        kazan_clamp(to): {left + cols} from n
+        if(_): {form != null} [
+            canvasfill(_): c KAZAN_MARGIN y {cols * cell} {KAZAN_LINE - 2} 15199735
+        ]
+        if(_): {i >= first_row && i <= last_row} [
+            set(a): from
+            set(b): to
+            if(_): {i = first_row} [ kazan_clamp(a): first_col from to ]
+            if(_): {i = last_row} [ kazan_clamp(b): last_col a to ]
+            if(_): {b > a} [
+                canvasfill(_): c {KAZAN_MARGIN + (a - left) * cell} y {(b - a) * cell} KAZAN_LINE 12047615
+            ]
+        ]
+        if(_): {to > from} [
+            utf8_index(start): line from
+            utf8_index(end): line to
+            slice(piece): line start {end - start}
+            set(color): 2503226
+            if(_): {link != "" || form != null} [ set(color): 1529513 ]
+            kazan_paint_text(_): c KAZAN_MARGIN y piece color
+        ]
+        set(i): {i + 1}
+    ]
+    psb_draw(_): c bx 0 by true top visible total
+    psb_draw(_): c 0 by bx false left cols widest
+]
+
+kazan_paint_text(r): c x y text color [
+    set(font): kazan_font?
+    if(_): {font > 0} [
+        canvasfonttext(r): c x {y + 2} text color font 15
+    ]
+    else(_): [
+        canvastext(r): c x {y + 7} text color
+    ]
+]
+
+kazan_resize_watch(r): c [
+    alive(open): c
+    while(_): open [
+        sleep(_): 80
+        alive(open): c
+        if(_): open [
+            set(state): kazan_layout?
+            if(_): {state != null} [
+                getwidth(w): c
+                getheight(h): c
+                btget(oldw): state "width"
+                btget(oldh): state "height"
+                if(_): {w != oldw || h != oldh} [ kazan_draw(_): ]
+            ]
+        ]
+    ]
+]
+
+kazan_position(r): state x y [
+    btget(rows): state "visual"
+    len(n): rows
+    set(r): null
+    if(_): {n = 0} [ return(r): r ]
+    btget(top): state "top"
+    btget(left): state "left"
+    btget(visible): state "visible" 1
+    str_trunc(i): {(y - KAZAN_MARGIN) / KAZAN_LINE}
+    kazan_clamp(i): i 0 {visible - 1}
+    kazan_clamp(i): {top + i} 0 {n - 1}
+    at(row): rows i
+    at(chars): row 3
+    set(cell): kazan_cell?
+    str_trunc(j): {(x - KAZAN_MARGIN + cell / 2) / cell}
+    kazan_clamp(j): {left + j} 0 chars
+    vec(r): ""
+    push(_): r i
+    push(_): r j
+]
+
+kazan_scroll(r): state axis delta [
+    btget(first): state axis
+    btput(_): state axis {first + delta}
+    kazan_draw(r):
+]
+
+kazan_wheel(r): c x y direction [
+    set(state): kazan_layout?
+    if(_): {state != null} [ kazan_scroll(r): state "top" {0 - 3 * direction} ]
+]
+
+kazan_press(r): c x y [
+    set(state): kazan_layout?
+    if(_): {state = null} [ return(r): 0 ]
+    btget(w): state "width"
+    btget(h): state "height"
+    btget(top): state "top"
+    btget(left): state "left"
+    btget(visible): state "visible" 1
+    btget(cols): state "cols" 1
+    btget(widest): state "widest" 1
+    btget(rows): state "visual"
+    len(total): rows
+    set(bx): {w - PSB_THICK}
+    set(by): {h - PSB_THICK}
+    psb_hit(hit): bx 0 by true top visible total x y
+    if(_): {hit != null} [
+        kazan_bar_press(r): state "top" by top visible total y hit
+        return(r): r
+    ]
+    psb_hit(hit): 0 by bx false left cols widest x y
+    if(_): {hit != null} [
+        kazan_bar_press(r): state "left" bx left cols widest x hit
+        return(r): r
+    ]
+    kazan_position(pos): state x y
+    btput(_): state "anchor" pos
+    btput(_): state "end" pos
+    btput(_): state "drag" "text"
+    kazan_draw(r):
+]
+
+kazan_bar_press(r): state axis length first visible total pointer hit [
+    if(_): {hit = 0} [
+        psb_thumb(thumb): length first visible total
+        at(start): thumb 0
+        btput(_): state "drag" axis
+        btput(_): state "offset" {pointer - start}
+    ]
+    else(_): [
+        btput(_): state "drag" ""
+        kazan_scroll(_): state axis {hit * visible}
+    ]
+]
+
+kazan_motion(r): c x y [
+    mouseheld(held): c
+    if(_): {held != 1 || x < 0 || y < 0} [ return(r): 0 ]
+    set(state): kazan_layout?
+    if(_): {state = null} [ return(r): 0 ]
+    btget(drag): state "drag"
+    btget(offset): state "offset" 0
+    if(_): {drag = "text"} [
+        kazan_position(pos): state x y
+        btput(_): state "end" pos
+    ]
+    elif(_): {drag = "top"} [
+        btget(h): state "height"
+        btget(vis): state "visible"
+        btget(rows): state "visual"
+        len(total): rows
+        psb_first_at(first): {h - PSB_THICK} vis total {y - offset}
+        str_trunc(first): first
+        btput(_): state "top" first
+    ]
+    elif(_): {drag = "left"} [
+        btget(w): state "width"
+        btget(cols): state "cols"
+        btget(total): state "widest"
+        psb_first_at(first): {w - PSB_THICK} cols total {x - offset}
+        str_trunc(first): first
+        btput(_): state "left" first
+    ]
+    kazan_draw(r):
+]
+
+kazan_selected_text(r): state [
+    set(r): ""
+    kazan_selection(sel): state
+    if(_): {sel = null} [ return(r): r ]
+    at(first): sel 0
+    at(last): sel 1
+    at(i): first 0
+    at(a): first 1
+    at(j): last 0
+    at(b): last 1
+    btget(rows): state "visual"
+    vec(parts): ""
+    while(_): {i <= j} [
+        at(row): rows i
+        at(line): row 0
+        utf8_index(start): line a
+        len(end): line
+        if(_): {i = j} [ utf8_index(end): line b ]
+        slice(piece): line start {end - start}
+        push(_): parts piece
+        set(a): 0
+        set(i): {i + 1}
+    ]
+    str_join(r): parts "\n"
+]
+
+kazan_copy(r): widget [
+    set(state): kazan_layout?
+    if(_): {state = null} [ return(r): 0 ]
+    kazan_selected_text(text): state
+    if(_): {text = ""} [ return(r): 0 ]
+    set(window): kazan_window?
+    setclipboard(r): window text
+    set(status): kazan_status?
+    if(_): {r = 0} [ settext(_): status "Selection copied." ]
+    else(_): [ settext(_): status "System clipboard unavailable." ]
+]
+
+kazan_open_at(r): c x y [
+    set(state): kazan_layout?
+    if(_): {state = null} [ return(r): 0 ]
+    btget(w): state "width"
+    btget(h): state "height"
+    if(_): {x < KAZAN_MARGIN || y < KAZAN_MARGIN || x >= w - PSB_THICK || y >= h - PSB_THICK - KAZAN_MARGIN} [
+        return(r): 0
+    ]
+    btget(top): state "top"
+    btget(rows): state "visual"
+    len(total): rows
+    str_trunc(i): {(y - KAZAN_MARGIN) / KAZAN_LINE}
+    set(i): {i + top}
+    if(_): {i >= total} [ return(r): 0 ]
+    at(row): rows i
+    at(link): row 1
+    at(form): row 2
+    if(_): {form != null} [ kazan_open_form(r): form ]
+    elif(_): {link != ""} [ kazan_follow(r): link ]
+]
+
+kazan_load_font(r): [
+    vec(paths): ""
+    push(_): paths "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"
+    push(_): paths "/usr/share/fonts/truetype/liberation2/LiberationMono-Regular.ttf"
+    push(_): paths "/System/Library/Fonts/Menlo.ttc"
+    getenv(windows): "WINDIR"
+    if(_): {windows != null} [
+        concat(path): windows "/Fonts/consola.ttf"
+        push(_): paths path
+    ]
+    set(r): 0
+    len(n): paths
+    set(i): 0
+    while(_): {i < n && r = 0} [
+        at(path): paths i
+        file_exists(exists): path
+        if(_): exists [ loadfont(r): path ]
+        set(i): {i + 1}
+    ]
+]
