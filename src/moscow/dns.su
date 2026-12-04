@@ -1,0 +1,193 @@
+# IPv4 DNS over Moscow's UDP stack, using the server from DHCP.
+# Address strings never go through DNS. Names and answers are bounded by
+# the DNS packet, and replies must match the server, ID and question.
+
+dns_query(r): host id [
+    set(r): null
+    len(n): host
+    if(_): {n = 0 || n > 253} [ return(r): r ]
+    str_split(labels): host "."
+    vec(packet): ""
+    net_p16(_): packet id
+    net_p16(_): packet 256
+    net_p16(_): packet 1
+    net_zeros(_): packet 6
+    len(count): labels
+    set(i): 0
+    while(_): {i < count} [
+        at(label): labels i
+        len(size): label
+        if(_): {size = 0 || size > 63} [ return(r): r ]
+        push(_): packet size
+        set(j): 0
+        while(_): {j < size} [
+            byte(ch): label j
+            if(_): {ch != 45 && (ch < 48 || ch > 57) && (ch < 97 || ch > 122)} [
+                return(r): r
+            ]
+            push(_): packet ch
+            set(j): {j + 1}
+        ]
+        set(i): {i + 1}
+    ]
+    push(_): packet 0
+    net_p16(_): packet 1
+    net_p16(_): packet 1
+    set(r): packet
+]
+
+# A wire name becomes [lowercase name, first byte after the wire name].
+# Compression pointers must point backwards. Limit jumps and output
+# length independently, since a pointer can lead to another pointer.
+dns_name(r): packet off [
+    set(r): null
+    len(n): packet
+    set(next): -1
+    set(jumps): 0
+    set(name): ""
+    while(_): {off >= 12 && off < n} [
+        at(size): packet off
+        if(_): {size = 0} [
+            if(_): {next < 0} [ set(next): {off + 1} ]
+            str_lower(name): name
+            vec(r): ""
+            push(_): r name
+            push(_): r next
+            return(r): r
+        ]
+        if(_): {size >= 192} [
+            if(_): {off + 1 >= n || jumps >= 16} [ return(r): r ]
+            at(low): packet {off + 1}
+            set(target): {((size & 63) << 8) | low}
+            if(_): {target >= off} [ return(r): r ]
+            if(_): {next < 0} [ set(next): {off + 2} ]
+            set(off): target
+            set(jumps): {jumps + 1}
+        ]
+        else(_): [
+            if(_): {size > 63 || off + 1 + size > n} [ return(r): r ]
+            if(_): {name != ""} [ concat(name): name "." ]
+            len(used): name
+            if(_): {used + size > 253} [ return(r): r ]
+            set(off): {off + 1}
+            set(end): {off + size}
+            while(_): {off < end} [
+                at(b): packet off
+                if(_): {b <= 32 || b >= 127 || b = 46} [ return(r): r ]
+                chr(ch): b
+                concat(name): name ch
+                set(off): {off + 1}
+            ]
+        ]
+    ]
+]
+
+dns_answer(r): packet id host [
+    set(r): -1
+    len(n): packet
+    if(_): {n < 12} [ return(r): r ]
+    net_r16(rid): packet 0
+    net_r16(flags): packet 2
+    net_r16(qd): packet 4
+    net_r16(an): packet 6
+    if(_): {rid != id || (flags & 0xfa0f) != 0x8000 || qd != 1} [ return(r): r ]
+    dns_name(question): packet 12
+    if(_): {question = null} [ return(r): r ]
+    at(name): question 0
+    at(off): question 1
+    if(_): {name != host || off + 4 > n} [ return(r): r ]
+    net_r32(qtype): packet off
+    if(_): {qtype != 65537} [ return(r): r ]
+    set(off): {off + 4}
+    btree(addresses):
+    btree(aliases):
+    set(i): 0
+    while(_): {i < an} [
+        dns_name(owner): packet off
+        if(_): {owner = null} [ return(r): r ]
+        at(name): owner 0
+        at(off): owner 1
+        if(_): {off + 10 > n} [ return(r): r ]
+        net_r16(kind): packet off
+        net_r16(class): packet {off + 2}
+        net_r16(size): packet {off + 8}
+        set(data): {off + 10}
+        set(off): {data + size}
+        if(_): {off > n} [ return(r): r ]
+        if(_): {class = 1 && kind = 1 && size = 4} [
+            bthas(saved): addresses name
+            if(_): {saved = false} [
+                net_r32(ip): packet data
+                btput(_): addresses name ip
+            ]
+        ]
+        elif(_): {class = 1 && kind = 5} [
+            dns_name(alias): packet data
+            if(_): {alias = null} [ return(r): r ]
+            at(end): alias 1
+            if(_): {end != off} [ return(r): r ]
+            at(target): alias 0
+            btput(_): aliases name target
+        ]
+        set(i): {i + 1}
+    ]
+    set(name): host
+    set(i): 0
+    while(_): {i < 16 && name != ""} [
+        btget(ip): addresses name -1
+        if(_): {ip >= 0} [ return(r): ip ]
+        btget(name): aliases name ""
+        set(i): {i + 1}
+    ]
+]
+
+net_resolve(r): host [
+    net_ip_parse(r): host
+    if(_): {r >= 0} [ return(r): r ]
+    str_lower(host): host
+    str_ends(dot): host "."
+    if(_): dot [
+        len(n): host
+        slice(host): host 0 {n - 1}
+    ]
+    if(_): {host = "localhost"} [
+        net_ip_parse(r): "127.0.0.1"
+        return(r): r
+    ]
+    set(server): net_dns
+    if(_): {server = 0} [ return(r): r ]
+    random64(bits):
+    set(id): {bits & 65535}
+    dns_query(query): host id
+    if(_): {query = null} [ return(r): r ]
+    net_udp_open(port): 0
+    if(_): {port < 0} [ return(r): r ]
+    btget(channel): net_udp port
+    btget(queue): channel "q"
+    set(attempt): 0
+    set(next): 0
+    while(_): {attempt < 2 && r < 0} [
+        net_udp_send_bytes(sent): port server 53 query
+        if(_): {sent < 0} [ break(_): "" ]
+        net_now(now):
+        set(until): {now + 150}
+        while(_): {now < until && r < 0} [
+            net_poll(_):
+            len(count): queue
+            while(_): {next < count && r < 0} [
+                at(msg): queue next
+                set(next): {next + 1}
+                at(src): msg 0
+                at(sport): msg 1
+                if(_): {src = server && sport = 53} [
+                    at(packet): msg 2
+                    dns_answer(r): packet id host
+                ]
+            ]
+            if(_): {r < 0} [ sleep(_): 10 ]
+            net_now(now):
+        ]
+        set(attempt): {attempt + 1}
+    ]
+    net_udp_close(_): port
+]
