@@ -28,13 +28,16 @@ the address field, then type an HTTP or HTTPS URL and press Enter or
 click **Go**. Use the mouse wheel, scrollbar tracks, or scrollbar
 thumbs to move through the document. Drag across text to select it,
 then press Ctrl+C or use **Copy selection**. Double-click a link to
-follow it. **Back** and **Reload** use the toolbar.
+follow it. Links use their page text with an underline. Headings use
+six sizes. **Back** and **Reload** use the toolbar.
 
 Double-click a **[Form]** row to open its native form editor. Kazan
-supports text fields, checkboxes, hidden values, and submit and reset
-buttons. It submits GET and URL-encoded POST forms. Password fields,
-file uploads, select menus, multiline fields, and JavaScript-driven
-controls require a different browser.
+supports text fields, multiline text areas, masked passwords, checkboxes,
+hidden values, and submit and reset buttons. Press Enter in a text area
+to start a new line. Kazan submits GET, URL-encoded POST, and multipart
+POST with text fields. You can compose forum posts without attachments.
+Required file inputs, select menus, and JavaScript-driven controls are
+outside this version's scope.
 
 Kazan displays static UTF-8 HTML, XHTML, and plain text. HTML wraps to
 the canvas width and long plain-text lines can scroll horizontally.

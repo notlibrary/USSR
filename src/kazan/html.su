@@ -54,16 +54,19 @@ kazan_entities(r): text [
     concat(r): r tail
 ]
 
-kazan_rows(r): doc text href [
+kazan_rows(r): doc text href heading [
     str_trim(text): text
     if(_): {text = ""} [ return(r): 0 ]
     btget(rows): doc "rows"
+    len(row): rows
+    str_from_int(key): row
+    if(_): {heading > 0} [
+        btget(headings): doc "headings"
+        btput(_): headings key heading
+    ]
     if(_): {href != ""} [
         btget(links): doc "links"
-        len(row): rows
-        str_from_int(key): row
         btput(_): links key href
-        concat(text): "[link] " text
     ]
     push(_): rows text
 ]
@@ -117,6 +120,8 @@ kazan_document(r): source html [
     btree(links):
     btput(_): r "rows" rows
     btput(_): r "links" links
+    btree(headings):
+    btput(_): r "headings" headings
     btree(forms):
     btput(_): r "form_rows" forms
     btput(_): r "plain" {html = false}
@@ -155,6 +160,7 @@ kazan_html(r): doc source [
     set(pos): 0
     set(text): ""
     set(href): ""
+    set(heading): 0
     set(form): null
     re_find(m): pattern source pos
     typeof(t): m
@@ -197,7 +203,7 @@ kazan_html(r): doc source [
                 ]
             ]
             elif(_): {name = "form"} [
-                kazan_rows(_): doc text href
+                kazan_rows(_): doc text href heading
                 set(text): ""
                 if(_): {close = "" && form = null} [ kazan_new_form(form): doc token ]
                 elif(_): {close != ""} [ set(form): null ]
@@ -215,13 +221,26 @@ kazan_html(r): doc source [
                         at(pos): end 1
                     ]
                 ]
-                kazan_form_control(_): form token name caption
+                kazan_form_control(_): form token name caption ""
             ]
-            elif(_): {form != null && close = "" && (name = "select" || name = "textarea")} [
+            elif(_): {form != null && close = "" && name = "textarea"} [
+                re_pos(end): "</textarea[\\s]*>" source pos "i"
+                len(stop): source
+                if(_): {end != null} [ at(stop): end 0 ]
+                slice(value): source pos {stop - pos}
+                kazan_entities(value): value
+                re_replace(value): "\\r\\n?" value "\r"
+                str_replace(value): value "\r" "\n"
+                re_replace(value): "^\\n" value ""
+                set(pos): stop
+                if(_): {end != null} [ at(pos): end 1 ]
+                kazan_form_control(_): form token name "" value
+            ]
+            elif(_): {form != null && close = "" && name = "select"} [
                 btput(_): form "unsupported" true
             ]
             elif(_): {block || name = "a"} [
-                kazan_rows(_): doc text href
+                kazan_rows(_): doc text href heading
                 set(text): ""
                 if(_): {name = "a"} [
                     set(href): ""
@@ -229,7 +248,17 @@ kazan_html(r): doc source [
                         kazan_attribute(href): token "href"
                     ]
                 ]
-                elif(_): {name = "li" && close = ""} [
+                else(_): [
+                    re_test(is_heading): "^h[1-6]$" name
+                    if(_): is_heading [
+                        set(heading): 0
+                        if(_): {close = ""} [
+                            slice(level): name 1 1
+                            str_to_int(heading): level 10
+                        ]
+                    ]
+                ]
+                if(_): {name = "li" && close = ""} [
                     set(text): "- "
                 ]
             ]
@@ -249,7 +278,7 @@ kazan_html(r): doc source [
         re_find(m): pattern source pos
         typeof(t): m
     ]
-    kazan_rows(_): doc text href
+    kazan_rows(_): doc text href heading
 ]
 
 kazan_new_form(r): doc tag [
@@ -277,7 +306,7 @@ kazan_new_form(r): doc tag [
     push(_): rows line
 ]
 
-kazan_form_control(r): form tag element caption [
+kazan_form_control(r): form tag element caption initial [
     kazan_attr_value(disabled): tag "disabled"
     if(_): {disabled != null} [ return(r): 0 ]
     kazan_attribute(kind): tag "type"
@@ -286,7 +315,15 @@ kazan_form_control(r): form tag element caption [
         set(kind): "text"
         if(_): {element = "button"} [ set(kind): "submit" ]
     ]
-    re_test(supported): "^(text|search|email|url|tel|number|checkbox|hidden|submit|reset|button)$" kind
+    if(_): {element = "textarea"} [ set(kind): "textarea" ]
+    if(_): {kind = "file"} [
+        kazan_attr_value(required): tag "required"
+        if(_): {required != null} [ btput(_): form "unsupported" true ]
+        return(r): 0
+    ]
+    kazan_attribute(aria_hidden): tag "aria-hidden"
+    if(_): {aria_hidden = "true" && kind = "text"} [ set(kind): "hidden" ]
+    re_test(supported): "^(text|textarea|password|search|email|url|tel|number|checkbox|hidden|submit|reset|button)$" kind
     if(_): {supported = false} [
         btput(_): form "unsupported" true
         return(r): 0
@@ -297,6 +334,7 @@ kazan_form_control(r): form tag element caption [
         set(value): ""
         if(_): {kind = "checkbox"} [ set(value): "on" ]
     ]
+    if(_): {kind = "textarea"} [ set(value): initial ]
     if(_): {caption = ""} [ kazan_attribute(caption): tag "aria-label" ]
     if(_): {caption = ""} [ kazan_attribute(caption): tag "placeholder" ]
     if(_): {caption = "" && (kind = "submit" || kind = "reset" || kind = "button")} [
