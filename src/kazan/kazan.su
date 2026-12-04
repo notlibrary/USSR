@@ -329,6 +329,7 @@ init(r): argc argv [
     set(kazan_loading): false!
     set(kazan_ctrl): false!
     set(kazan_layout): null!
+    set(kazan_textbox_modes): true!
     createwindow(window): "Kazan" 900 650
     set(kazan_window): window!
     kazan_load_font(font):

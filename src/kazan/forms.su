@@ -35,6 +35,7 @@ kazan_open_form(r): form [
     btree(widgets):
     set(i): 0
     set(submits): 0
+    set(modes_available): kazan_textbox_modes?
     while(_): {i < n} [
         at(control): controls i
         btget(kind): control "kind"
@@ -57,10 +58,38 @@ kazan_open_form(r): form [
             ]
         ]
         elif(_): {kind != "hidden"} [
-            label(_): window caption
-            textbox(widget): window value
-            if(_): {kind = "textarea"} [ textboxmode(_): widget "multiline" ]
-            elif(_): {kind = "password"} [ textboxmode(_): widget "password" ]
+            label(field_label): window caption
+            if(_): {kind = "textarea"} [
+                textbox(widget): window value
+                if(_): modes_available [
+                    try(failed): "textboxmode" widget "multiline"
+                    set(modes_available): {failed = 0}
+                    set(kazan_textbox_modes): modes_available!
+                ]
+                if(_): {modes_available = false} [
+                    concat(caption): caption " (single line on this runtime)"
+                    settext(_): field_label caption
+                ]
+            ]
+            elif(_): {kind = "password"} [
+                if(_): modes_available [
+                    textbox(widget): window ""
+                    try(failed): "textboxmode" widget "password"
+                    set(modes_available): {failed = 0}
+                    set(kazan_textbox_modes): modes_available!
+                    if(_): modes_available [ settext(_): widget value ]
+                    else(_): [
+                        destroy(_): widget
+                        set(widget): 0
+                    ]
+                ]
+                if(_): {modes_available = false} [
+                    settext(_): field_label "Password entry needs a newer USSR runtime."
+                ]
+            ]
+            else(_): [
+                textbox(widget): window value
+            ]
         ]
         str_from_int(key): i
         btput(_): widgets key widget
@@ -141,6 +170,9 @@ kazan_submit(r): widget [
         elif(_): {kind = "checkbox"} [
             getchecked(checked): handle
             set(include): {include && checked}
+        ]
+        elif(_): {kind = "password" && handle = 0} [
+            set(include): false
         ]
         elif(_): {kind != "hidden"} [
             gettext(value): handle
