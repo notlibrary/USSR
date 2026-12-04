@@ -25,6 +25,7 @@
 $once
 $include "../petersburg/petersburg.su"
 $include "../petersburg/filedialog.su"
+$include "../petersburg/manual-events.su"
 $include "../petersburg/recent.su"
 $include "../petersburg/scrollbar.su"
 $include "../libs/strings.su"
@@ -2513,7 +2514,10 @@ sb_pick(r): kind [
     concat(title): "Open a " what
     if(_): {kind = "save"} [ concat(title): "Save the " what " as" ]
     set(start): sb_path?
-    filedialog(r): kind title start filters
+    getenv(os): "OS"
+    set(poll): ""
+    if(_): {os = "Moscow"} [ set(poll): "petersburg_poll_events" ]
+    pfd_open(r): kind title start filters poll
 ]
 
 sb_new(r): [
@@ -3822,8 +3826,13 @@ sb_app_tick(result): window [
     set(result): 0
     set(last): ""
     set(go): true
+    getenv(os): "OS"
     while(_): go [
-        sleep(_): 500
+        if(_): {os = "Moscow"} [
+            petersburg_poll_events(_):
+            sleep(_): 20
+        ]
+        else(_): [ sleep(_): 500 ]
         alive(go): window
         if(_): go [
             set(canvas): sb_canvas?
@@ -3882,12 +3891,12 @@ sb_app_main(result): mode title usage arg_count arg_values [
     on(_): window "char" "sb_app_char"
     on(_): window "focus" "sb_app_focus"
     show(_): window
-    async(_): "sb_app_tick" window
     run(_):
     sleep(_): 150
     uilock(_):
     sb_redraw(_):
     uiunlock(_):
+    sb_app_tick(_): window
 ]
 $endif
 

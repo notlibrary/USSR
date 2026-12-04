@@ -1,0 +1,7 @@
+# Mail envelope on a copper tile.
+tatarstan_icon(r): c x y u [
+    canvasfill(_): c {x + 4 * u} {y + 3 * u} {32 * u} {32 * u} 0xAF572F
+    canvasfill(_): c {x + 8 * u} {y + 10 * u} {24 * u} {18 * u} 0xFFF0D8
+    canvasline(_): c {x + 8 * u} {y + 11 * u} {x + 20 * u} {y + 21 * u} 0x813C28
+    canvasline(r): c {x + 20 * u} {y + 21 * u} {x + 31 * u} {y + 11 * u} 0x813C28
+]

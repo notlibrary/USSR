@@ -53,6 +53,11 @@
 # km_tick_count. km_dryrun records launches in km_launched instead of
 # starting programs (the tests).
 $once
+$include "../kazan/icon.su"
+$include "../tatarstan/icon.su"
+$include "../siberia/icon.su"
+$include "../novosibirsk/icon.su"
+$include "../sochi/icon.su"
 $include "../petersburg/petersburg.su"
 $include "../libs/strings.su"
 $include "more.su"
@@ -956,6 +961,21 @@ km_plan(r): action target params hidden [
     push(_): r hidden
 ]
 
+km_moscow_document(r): path ext exists directory [
+    set(r): null
+    km_moscow(moscow):
+    if(_): {moscow = false || exists = false || directory = 1} [ return(r): r ]
+    set(app): ""
+    if(_): {ext = "ods" || ext = "fods" || ext = "csv"} [ set(app): "/bin/siberia.ru" ]
+    elif(_): {ext = "fodt"} [ set(app): "/bin/novosibirsk.ru" ]
+    if(_): {app = ""} [ return(r): r ]
+    file_exists(installed): app
+    if(_): installed [
+        km_quote(arg): path
+        km_plan(r): "launch" app arg true
+    ]
+]
+
 # What opening the file or folder at path does (see kremlinplan).
 km_path_plan(r): path [
     is_dir(_kpp_isdir): path
@@ -967,6 +987,8 @@ km_path_plan(r): path [
         typeof(_kpp_ast): _kpp_as
         if(_): {_kpp_ast = "vector"} [ return(r): _kpp_as ]
     ]
+    km_moscow_document(_kpp_doc): path _kpp_e _kpp_exists _kpp_isdir
+    if(_): {_kpp_doc != null} [ return(r): _kpp_doc ]
     if(_): {_kpp_e = "kl"} [ set(km_last_kl): path! ]
     set(_kpp_ussr): km_ussr?
     set(_kpp_src): km_source?
@@ -1511,6 +1533,31 @@ km_write_launcher(r): dir file name command console [
     writefile(r): _kwl2_p _kwl2_t
 ]
 
+# Install missing shortcuts on both new and existing Moscow desktops.
+km_moscow_apps(r): root [
+    set(r): 0
+    km_moscow(moscow):
+    if(_): {moscow = false} [ return(r): r ]
+    km_join(apps): root "Apps"
+    make_dir(_): apps
+    str_split(commands): "kazan|tatarstan|siberia|novosibirsk|sochi" "|"
+    str_split(labels): "Web Browser|Mail Client|Spreadsheet|WordPad|Preferans" "|"
+    set(i): 0
+    while(_): {i < 5} [
+        at(command): commands i
+        at(label): labels i
+        concat(binary): "/bin/" command ".ru"
+        concat(file): label ".kl"
+        km_join(path): apps file
+        file_exists(installed): binary
+        file_exists(existing): path
+        if(_): {installed && existing = false} [
+            km_write_launcher(_): apps file label binary false
+        ]
+        set(i): {i + 1}
+    ]
+]
+
 # A new desktop: Welcome.txt, Apps with launchers for USSR's programs and
 # the home folder, and Documents; the first launchers are pinned.
 km_seed(r): root [
@@ -1633,6 +1680,7 @@ kremlinreset(r): root [
             set(km_ussr): _krs_ussr!
         ]
     ]
+    km_moscow_apps(_): _krs_root
     kremlinrefresh(_):
     set(r): 0
 ]
@@ -2636,6 +2684,16 @@ km_name_color(r): text [
     if(_): {_knc_k = 5} [ set(r): 0x0E7490 ]
 ]
 
+km_draw_app_icon(r): canvas name x y u [
+    set(r): true
+    if(_): {name = "Web Browser"} [ kazan_icon(_): canvas x y u ]
+    elif(_): {name = "Mail Client"} [ tatarstan_icon(_): canvas x y u ]
+    elif(_): {name = "Spreadsheet"} [ siberia_icon(_): canvas x y u ]
+    elif(_): {name = "WordPad"} [ novosibirsk_icon(_): canvas x y u ]
+    elif(_): {name = "Preferans"} [ sochi_icon(_): canvas x y u ]
+    else(_): [ set(r): false ]
+]
+
 # A 40 x 40 icon (times u) for kind at (x, y).
 km_draw_icon(r): canvas kind name x y u [
     set(r): 0
@@ -2646,6 +2704,8 @@ km_draw_icon(r): canvas kind name x y u [
     ]
     elif(_): {kind = "launcher"} [
         km_label(_kdi_l): name
+        km_draw_app_icon(_kdi_app): canvas _kdi_l x y u
+        if(_): _kdi_app [ return(r): r ]
         km_name_color(_kdi_c): _kdi_l
         canvasfill(_): canvas {x + 4 * u} {y + 3 * u} {32 * u} {32 * u} _kdi_c
         km_shade(_kdi_light): _kdi_c 40

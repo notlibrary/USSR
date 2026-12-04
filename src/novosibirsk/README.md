@@ -8,6 +8,11 @@ repository root with a GLFW-enabled build:
     ussr src/novosibirsk/novosibirsk.su              # empty document
     ussr src/novosibirsk/novosibirsk.su notes.fodt   # open or start one
 
+On a current Moscow ISO, open Novosibirsk from the Rush prompt in
+Mbltishi with `run(_): "novosibirsk"`. To open a document, use
+`run(_): "novosibirsk" "/home/notes.fodt"`. Moscow ships a compiled
+version that uses its Petersburg GUI.
+
 ## Files
 
 Documents are OpenDocument text in its flat, single-XML form (`.fodt`),

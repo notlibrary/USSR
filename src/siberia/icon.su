@@ -1,0 +1,10 @@
+# Spreadsheet page with a header and a cell grid.
+siberia_icon(r): c x y u [
+    canvasfill(_): c {x + 4 * u} {y + 3 * u} {32 * u} {32 * u} 0x26724E
+    canvasfill(_): c {x + 9 * u} {y + 7 * u} {22 * u} {24 * u} 0xE7F6E8
+    canvasfill(_): c {x + 9 * u} {y + 7 * u} {22 * u} {6 * u} 0x7AC896
+    canvasline(_): c {x + 16 * u} {y + 7 * u} {x + 16 * u} {y + 30 * u} 0x26724E
+    canvasline(_): c {x + 23 * u} {y + 7 * u} {x + 23 * u} {y + 30 * u} 0x26724E
+    canvasline(_): c {x + 9 * u} {y + 19 * u} {x + 30 * u} {y + 19 * u} 0x26724E
+    canvasline(r): c {x + 9 * u} {y + 25 * u} {x + 30 * u} {y + 25 * u} 0x26724E
+]

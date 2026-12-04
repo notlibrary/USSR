@@ -1,0 +1,9 @@
+# Web browser globe on a blue tile.
+kazan_icon(r): c x y u [
+    canvasfill(_): c {x + 4 * u} {y + 3 * u} {32 * u} {32 * u} 0x206EB6
+    canvascircle(_): c {x + 20 * u} {y + 19 * u} {12 * u} 0xF7FBFF
+    canvasline(_): c {x + 8 * u} {y + 19 * u} {x + 32 * u} {y + 19 * u} 0xF7FBFF
+    canvasline(_): c {x + 20 * u} {y + 7 * u} {x + 20 * u} {y + 31 * u} 0xF7FBFF
+    canvasline(_): c {x + 11 * u} {y + 13 * u} {x + 29 * u} {y + 13 * u} 0xAADFFA
+    canvasline(r): c {x + 11 * u} {y + 25 * u} {x + 29 * u} {y + 25 * u} 0xAADFFA
+]

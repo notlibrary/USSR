@@ -1,4 +1,5 @@
 $include "../petersburg/petersburg.su"
+$include "../petersburg/manual-events.su"
 $include "../petersburg/scrollbar.su"
 $include "../ryazan/smtp.su"
 $include "mail.su"
@@ -208,8 +209,10 @@ tt_draw(r): [
 ]
 
 tt_watch(r): c [
+    getenv(os): "OS"
     alive(open): c
     while(_): open [
+        if(_): {os = "Moscow"} [ petersburg_poll_events(_): ]
         sleep(_): 130
         alive(open): c
         if(_): open [
@@ -411,7 +414,15 @@ init(r): argc argv [
         concat(path): windows "/Fonts/consola.ttf"
         loadfont(font): path
     ]
-    else(_): [ loadfont(font): "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf" ]
+    else(_): [
+        getenv(home): "USSR_HOME"
+        if(_): {home != null && home != ""} [
+            concat(path): home "/fonts/pobeda.ttf"
+            file_exists(found): path
+            if(_): found [ loadfont(font): path ]
+        ]
+        if(_): {font = 0} [ loadfont(font): "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf" ]
+    ]
     btput(_): state "font" font
     tt_accounts_load(accounts):
     btput(_): state "accounts" accounts
@@ -429,6 +440,6 @@ init(r): argc argv [
     on(_): c "pointer" "tt_point"
     on(_): c "wheel" "tt_wheel"
     show(_): window
-    async(_): "tt_watch" c
     run(r):
+    tt_watch(_): c
 ]
