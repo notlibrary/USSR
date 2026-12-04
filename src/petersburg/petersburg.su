@@ -69,6 +69,10 @@ textbox(result): window initial_text [
     petersburg_create_textbox(result): window initial_text
 ]
 
+textboxmode(result): widget mode [
+    petersburg_textbox_mode(result): widget mode
+]
+
 checkbox(result): window text [
     petersburg_create_checkbox(result): window text
 ]

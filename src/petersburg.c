@@ -91,6 +91,8 @@ typedef struct petersburg_widget
     int width;
     int height;
     int preferred_height;
+    int multiline;
+    int masked;
     int laid_out;
     int expand;
     int grid_row;
@@ -1586,6 +1588,72 @@ static void petersburg_render_window(petersburg_widget_t *window)
             glColor3f(0.07f, 0.08f, 0.11f);
             petersburg_rect(widget->x + 1, widget->y + 1, widget->width - 2,
                             widget->height - 2);
+            if (widget->masked)
+            {
+                char mask[128];
+                size_t n = 0;
+                for (; *p != 0 && n < sizeof(mask) - 1; ++p)
+                    if ((*p & 0xC0) != 0x80)
+                        mask[n++] = '*';
+                mask[n] = 0;
+                petersburg_text(widget->x + inset, widget->y + 12, mask,
+                                0.95f, 0.96f, 0.98f, widget->width - inset * 2);
+                break;
+            }
+            if (widget->multiline)
+            {
+                const char *line = widget->text;
+                const char *end = line;
+                int rows = (widget->height - 14) / 18;
+                int columns = (widget->width - 2 * inset) / 9;
+                int count = 1;
+                int column = 0;
+                if (rows < 1 || columns < 1)
+                    break;
+                if (columns > 120)
+                    columns = 120;
+                /* Follow the last lines as the user types. Hard-wrap at
+                   UTF-8 character boundaries for display only. */
+                while (*end)
+                {
+                    if (*end == '\n' || (column == columns &&
+                                          ((unsigned char)*end & 0xC0) != 0x80))
+                    {
+                        ++count;
+                        column = 0;
+                    }
+                    if (*end != '\n' && ((unsigned char)*end & 0xC0) != 0x80)
+                        ++column;
+                    ++end;
+                }
+                for (int row = 0; *line; ++row)
+                {
+                    char piece[512];
+                    end = line;
+                    column = 0;
+                    while (*end && *end != '\n')
+                    {
+                        if (((unsigned char)*end & 0xC0) != 0x80 && column++ >= columns)
+                            break;
+                        ++end;
+                    }
+                    if (row >= count - rows)
+                    {
+                        size_t size = (size_t)(end - line);
+                        memcpy(piece, line, size);
+                        piece[size] = 0;
+                        int y = widget->y + 7 + (row - (count > rows ? count - rows : 0)) * 18;
+                        if (petersburg_font_count > 0)
+                            petersburg_font_text(widget->x + inset, y, piece, 0xF2F5FA,
+                                                 1, 14, widget->x + widget->width - inset);
+                        else
+                            petersburg_text(widget->x + inset, y + 4, piece, 0.95f,
+                                            0.96f, 0.98f, widget->width - 2 * inset);
+                    }
+                    line = *end == '\n' ? end + 1 : end;
+                }
+                break;
+            }
             while (*p != '\0' && *p < 0x80)
                 ++p;
             if (*p != '\0' && petersburg_font_count > 0)
@@ -2370,12 +2438,29 @@ static void petersburg_mouse_button(GLFWwindow *native, int button,
     petersburg_focus = NULL;
 }
 
+static void petersburg_textbox_append(const char *encoded, size_t length)
+{
+    size_t old_length;
+    char *text;
+    old_length = strlen(petersburg_focus->text);
+    if (old_length > SIZE_MAX - length - 1)
+        return;
+    text = realloc(petersburg_focus->text, old_length + length + 1);
+    if (text == NULL)
+    {
+        fprintf(stderr, "USSR: Petersburg could not grow text-box content\n");
+        petersburg_last_error = 1;
+        return;
+    }
+    memcpy(text + old_length, encoded, length + 1);
+    petersburg_focus->text = text;
+    petersburg_queue_event(petersburg_focus, 1);
+}
+
 static void petersburg_character(GLFWwindow *native, unsigned int codepoint)
 {
     char encoded[5] = {0, 0, 0, 0, 0};
     size_t length = 1;
-    size_t old_length;
-    char *text;
     petersburg_widget_t *window = petersburg_window_for(native);
     petersburg_dirty = 1;
     if (petersburg_input_blocked(native))
@@ -2406,19 +2491,7 @@ static void petersburg_character(GLFWwindow *native, unsigned int codepoint)
         }
         encoded[0] = (char)((0xFFu << (8 - length)) | codepoint);
     }
-    old_length = strlen(petersburg_focus->text);
-    if (old_length > SIZE_MAX - length - 1)
-        return;
-    text = realloc(petersburg_focus->text, old_length + length + 1);
-    if (text == NULL)
-    {
-        fprintf(stderr, "USSR: Petersburg could not grow text-box content\n");
-        petersburg_last_error = 1;
-        return;
-    }
-    memcpy(text + old_length, encoded, length + 1);
-    petersburg_focus->text = text;
-    petersburg_queue_event(petersburg_focus, 1);
+    petersburg_textbox_append(encoded, length);
 }
 
 static void petersburg_key(GLFWwindow *native, int key, int scancode,
@@ -2482,8 +2555,15 @@ static void petersburg_key(GLFWwindow *native, int key, int scancode,
         petersburg_queue_event(petersburg_focus, 1);
         return;
     }
-    if (petersburg_focus->type != PETERSBURG_TEXTBOX ||
-        key != GLFW_KEY_BACKSPACE)
+    if (petersburg_focus->type != PETERSBURG_TEXTBOX || window == NULL ||
+        petersburg_focus->parent_id != window->id)
+        return;
+    if (petersburg_focus->multiline && (key == GLFW_KEY_ENTER || key == GLFW_KEY_KP_ENTER))
+    {
+        petersburg_textbox_append("\n", 1);
+        return;
+    }
+    if (key != GLFW_KEY_BACKSPACE)
         return;
     length = strlen(petersburg_focus->text);
     if (length == 0)
@@ -3783,6 +3863,24 @@ int ussr_petersburg_dispatch(
         }
         if (!petersburg_reload_image(widget, text))
             return -1;
+        *out = ussr_integer(0);
+        return 1;
+    }
+    if (strcmp(name, "petersburg_textbox_mode") == 0)
+    {
+        if (!petersburg_arity(name, value_count, 2) ||
+            !petersburg_expect_integer(values, 0, &id) ||
+            !petersburg_expect_string(values, 1, &text) ||
+            (widget = petersburg_find(id)) == NULL ||
+            widget->type != PETERSBURG_TEXTBOX ||
+            (strcmp(text, "multiline") != 0 && strcmp(text, "password") != 0))
+        {
+            fprintf(stderr, "USSR: %s expects a textbox and a textbox mode\n", name);
+            return -1;
+        }
+        widget->multiline = strcmp(text, "multiline") == 0;
+        widget->masked = !widget->multiline;
+        widget->preferred_height = widget->multiline ? 132 : 34;
         *out = ussr_integer(0);
         return 1;
     }

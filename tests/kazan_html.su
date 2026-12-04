@@ -8,7 +8,7 @@ init(r): argc argv [
     btget(links): doc "links"
     str_join(text): rows "|"
     btget(href): links "2"
-    if(_): {title != "Kazan & USSR" || base != "/docs/" || text != "Hello ☃|A|B|[link] Next|[map]" || href != "../next?a=1&b=2"} [
+    if(_): {title != "Kazan & USSR" || base != "/docs/" || text != "Hello ☃|A|B|Next|[map]" || href != "../next?a=1&b=2"} [
         print(_): title
         print(_): base
         print(_): text
@@ -40,6 +40,34 @@ init(r): argc argv [
     btget(override): button "action"
     if(_): {count != 5 || action != "/find" || method != "post" || value != "A & B" || checked != true || unchecked != false || default != "on" || caption != "Search now" || override != "/other"} [
         fail(_): "Kazan form parsing failed"
+    ]
+    kazan_document(doc): "<h1>One</h1><h2>Two</h2><h3>Three</h3><h4>Four</h4><h5>Five</h5><h6>Six</h6><p>Body</p>" true
+    btget(headings): doc "headings"
+    set(i): 0
+    while(_): {i < 7} [
+        str_from_int(key): i
+        btget(level): headings key 0
+        set(expected): {i + 1}
+        if(_): {i = 6} [ set(expected): 0 ]
+        if(_): {level != expected} [ fail(_): "Kazan heading levels were not preserved" ]
+        set(i): {i + 1}
+    ]
+    kazan_document(doc): "<form method='post' enctype='multipart/form-data'><input name='subject'><textarea name='text'>\nA &amp; B\r\nSecond</textarea><input name='website' aria-hidden='true'><input type='password' name='password'><input type='file'><button>Post</button></form>" true
+    btget(forms): doc "form_rows"
+    btget(form): forms "0"
+    btget(unsupported): form "unsupported" false
+    btget(encoding): form "encoding"
+    btget(controls): form "controls"
+    len(count): controls
+    at(area): controls 1
+    at(trap): controls 2
+    at(secret): controls 3
+    btget(kind): area "kind"
+    btget(value): area "value"
+    btget(trap_kind): trap "kind"
+    btget(secret_kind): secret "kind"
+    if(_): {unsupported || encoding != "multipart/form-data" || count != 5 || kind != "textarea" || value != "A & B\nSecond" || trap_kind != "hidden" || secret_kind != "password"} [
+        fail(_): "Kazan forum form parsing failed"
     ]
     print(_): "Kazan HTML tests passed."
     set(r): 0

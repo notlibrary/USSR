@@ -2,7 +2,7 @@ $once
 $include "../petersburg/scrollbar.su"
 
 $define KAZAN_MARGIN 16
-$define KAZAN_LINE 23
+$define KAZAN_LINE 29
 
 kazan_clamp(r): value low high [
     set(r): value
@@ -30,6 +30,7 @@ kazan_reflow(r): state columns [
     btget(doc): state "doc"
     btget(blocks): doc "rows"
     btget(links): doc "links"
+    btget(headings): doc "headings"
     btget(forms): doc "form_rows"
     btget(plain): doc "plain"
     vec(visual): ""
@@ -41,12 +42,20 @@ kazan_reflow(r): state columns [
         str_from_int(key): i
         btget(link): links key ""
         btget(form): forms key null
+        btget(level): headings key 0
+        set(size): 15
+        if(_): {level > 0} [ set(size): {23 - level} ]
+        set(base_cell): kazan_cell?
+        set(font): kazan_font?
+        set(cell): base_cell
+        if(_): {font > 0} [ set(cell): {base_cell * size / 15} ]
+        str_trunc(wrap): {columns * base_cell / cell}
         if(_): plain [
             vec(lines): ""
             push(_): lines text
         ]
         else(_): [
-            str_wrap(lines): text columns
+            str_wrap(lines): text wrap
         ]
         len(m): lines
         set(j): 0
@@ -59,6 +68,8 @@ kazan_reflow(r): state columns [
             push(_): row link
             push(_): row form
             push(_): row chars
+            push(_): row size
+            push(_): row cell
             push(_): visual row
             set(j): {j + 1}
         ]
@@ -147,8 +158,11 @@ kazan_draw(r): [
         at(form): row 2
         set(y): {KAZAN_MARGIN + (i - top) * KAZAN_LINE}
         at(n): row 3
+        at(size): row 4
+        at(row_cell): row 5
+        str_trunc(row_cols): {cols * cell / row_cell}
         kazan_clamp(from): left 0 n
-        kazan_clamp(to): {left + cols} from n
+        kazan_clamp(to): {left + row_cols} from n
         if(_): {form != null} [
             canvasfill(_): c KAZAN_MARGIN y {cols * cell} {KAZAN_LINE - 2} 15199735
         ]
@@ -158,7 +172,7 @@ kazan_draw(r): [
             if(_): {i = first_row} [ kazan_clamp(a): first_col from to ]
             if(_): {i = last_row} [ kazan_clamp(b): last_col a to ]
             if(_): {b > a} [
-                canvasfill(_): c {KAZAN_MARGIN + (a - left) * cell} y {(b - a) * cell} KAZAN_LINE 12047615
+                canvasfill(_): c {KAZAN_MARGIN + (a - left) * row_cell} y {(b - a) * row_cell} KAZAN_LINE 12047615
             ]
         ]
         if(_): {to > from} [
@@ -167,7 +181,10 @@ kazan_draw(r): [
             slice(piece): line start {end - start}
             set(color): 2503226
             if(_): {link != "" || form != null} [ set(color): 1529513 ]
-            kazan_paint_text(_): c KAZAN_MARGIN y piece color
+            kazan_paint_text(_): c KAZAN_MARGIN y piece color size
+            if(_): {link != ""} [
+                canvasline(_): c KAZAN_MARGIN {y + size + 1} {KAZAN_MARGIN + (to - from) * row_cell} {y + size + 1} color
+            ]
         ]
         set(i): {i + 1}
     ]
@@ -175,10 +192,10 @@ kazan_draw(r): [
     psb_draw(_): c 0 by bx false left cols widest
 ]
 
-kazan_paint_text(r): c x y text color [
+kazan_paint_text(r): c x y text color size [
     set(font): kazan_font?
     if(_): {font > 0} [
-        canvasfonttext(r): c x {y + 2} text color font 15
+        canvasfonttext(r): c x {y + 2} text color font size
     ]
     else(_): [
         canvastext(r): c x {y + 7} text color
@@ -216,7 +233,7 @@ kazan_position(r): state x y [
     kazan_clamp(i): {top + i} 0 {n - 1}
     at(row): rows i
     at(chars): row 3
-    set(cell): kazan_cell?
+    at(cell): row 5
     str_trunc(j): {(x - KAZAN_MARGIN + cell / 2) / cell}
     kazan_clamp(j): {left + j} 0 chars
     vec(r): ""

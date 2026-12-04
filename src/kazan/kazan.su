@@ -80,10 +80,10 @@ kazan_resolve(r): base reference [
 ]
 
 kazan_fetch(r): url [
-    kazan_request(r): url "GET" ""
+    kazan_request(r): url "GET" "" ""
 ]
 
-kazan_request(r): url method body [
+kazan_request(r): url method body encoding [
     btree(r):
     btree(opts):
     btput(_): opts "max_redirects" 0
@@ -97,7 +97,7 @@ kazan_request(r): url method body [
     while(_): {hops <= 5} [
         set(request_headers): headers
         if(_): {method = "POST"} [
-            concat(request_headers): headers "\nContent-Type: application/x-www-form-urlencoded"
+            concat(request_headers): headers "\nContent-Type: " encoding
         ]
         ryazan_fetch(response): method url request_headers body opts
         typeof(rt): response
@@ -165,10 +165,10 @@ kazan_response(r): response [
 ]
 
 kazan_navigate(r): url mode [
-    kazan_navigate_request(r): url mode "GET" ""
+    kazan_navigate_request(r): url mode "GET" "" ""
 ]
 
-kazan_navigate_request(r): url mode method body [
+kazan_navigate_request(r): url mode method body encoding [
     set(loading): kazan_loading?
     if(_): loading [ return(r): 0 ]
     set(address): kazan_address?
@@ -184,7 +184,7 @@ kazan_navigate_request(r): url mode method body [
     set(kazan_loading): true!
     settext(_): address url
     settext(_): status_widget "Loading…"
-    kazan_request(page): url method body
+    kazan_request(page): url method body encoding
     btget(error): page "error" ""
     if(_): {error != ""} [
         settext(_): status_widget error

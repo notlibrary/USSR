@@ -16,7 +16,8 @@ kazan_open_form(r): form [
     while(_): {i < n} [
         at(control): controls i
         btget(kind): control "kind"
-        if(_): {kind = "checkbox"} [ set(height): {height + 36} ]
+        if(_): {kind = "textarea"} [ set(height): {height + 162} ]
+        elif(_): {kind = "checkbox"} [ set(height): {height + 36} ]
         elif(_): {kind != "hidden" && kind != "submit" && kind != "reset" && kind != "button"} [
             set(height): {height + 64}
         ]
@@ -58,6 +59,8 @@ kazan_open_form(r): form [
         elif(_): {kind != "hidden"} [
             label(_): window caption
             textbox(widget): window value
+            if(_): {kind = "textarea"} [ textboxmode(_): widget "multiline" ]
+            elif(_): {kind = "password"} [ textboxmode(_): widget "password" ]
         ]
         str_from_int(key): i
         btput(_): widgets key widget
@@ -141,6 +144,9 @@ kazan_submit(r): widget [
         ]
         elif(_): {kind != "hidden"} [
             gettext(value): handle
+            if(_): {kind = "textarea"} [
+                re_replace(value): "\\r\\n?|\\n" value "\r\n"
+            ]
         ]
         if(_): include [
             vec(pair): ""
@@ -152,7 +158,7 @@ kazan_submit(r): widget [
     ]
     close(_): window
     if(_): {method = ""} [ set(method): "get" ]
-    if(_): {method != "get" && (method != "post" || (encoding != "" && encoding != "application/x-www-form-urlencoded"))} [
+    if(_): {method != "get" && (method != "post" || (encoding != "" && encoding != "application/x-www-form-urlencoded" && encoding != "multipart/form-data"))} [
         settext(_): status "This form uses an unsupported submission method or encoding."
         return(r): 0
     ]
@@ -161,12 +167,43 @@ kazan_submit(r): widget [
     kazan_document_base(base): doc current
     set(url): current
     if(_): {action != ""} [ kazan_resolve(url): base action ]
-    ryazan_form(data): pairs
+    if(_): {method = "post" && encoding = "multipart/form-data"} [
+        kazan_multipart(payload): pairs
+        at(encoding): payload 0
+        at(data): payload 1
+    ]
+    else(_): [
+        set(encoding): "application/x-www-form-urlencoded"
+        ryazan_form(data): pairs
+    ]
     if(_): {method = "get" && url != ""} [
         re_replace(url): "\\?[\\s\\S]*$" url ""
         if(_): {data != ""} [ concat(url): url "?" data ]
         set(data): ""
     ]
     str_upper(method): method
-    kazan_navigate_request(r): url "go" method data
+    kazan_navigate_request(r): url "go" method data encoding
+]
+
+# The part names come from HTML, so quote header metacharacters before
+# passing them to Ryazan's multipart serializer.
+kazan_multipart(r): pairs [
+    vec(parts): ""
+    len(n): pairs
+    set(i): 0
+    while(_): {i < n} [
+        at(pair): pairs i
+        at(name): pair 0
+        at(value): pair 1
+        str_replace(name): name "\\" "%5C"
+        str_replace(name): name "\r" "%0D"
+        str_replace(name): name "\n" "%0A"
+        str_replace(name): name "\"" "%22"
+        vec(part): ""
+        push(_): part name
+        push(_): part value
+        push(_): parts part
+        set(i): {i + 1}
+    ]
+    ryazan_multipart(r): parts
 ]
