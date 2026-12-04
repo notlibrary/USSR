@@ -203,8 +203,10 @@ kazan_paint_text(r): c x y text color size [
 ]
 
 kazan_resize_watch(r): c [
+    getenv(os): "OS"
     alive(open): c
     while(_): open [
+        if(_): {os = "Moscow"} [ petersburg_poll_events(_): ]
         sleep(_): 80
         alive(open): c
         if(_): open [
@@ -388,6 +390,11 @@ kazan_open_at(r): c x y [
 
 kazan_load_font(r): [
     vec(paths): ""
+    getenv(home): "USSR_HOME"
+    if(_): {home != null && home != ""} [
+        concat(path): home "/fonts/pobeda.ttf"
+        push(_): paths path
+    ]
     push(_): paths "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"
     push(_): paths "/usr/share/fonts/truetype/liberation2/LiberationMono-Regular.ttf"
     push(_): paths "/System/Library/Fonts/Menlo.ttc"

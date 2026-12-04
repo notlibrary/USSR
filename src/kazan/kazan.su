@@ -2,6 +2,7 @@
 # the rows produced by Kazan's HTML reader.
 $include "../ryazan/http.su"
 $include "../petersburg/petersburg.su"
+$include "../petersburg/manual-events.su"
 $include "html.su"
 $include "view.su"
 $include "forms.su"
@@ -365,7 +366,7 @@ init(r): argc argv [
     on(_): view_widget "wheel" "kazan_wheel"
     on(_): view_widget "double" "kazan_open_at"
     show(_): window
-    async(_): "kazan_resize_watch" view_widget
-    async(_): "kazan_navigate" url "go"
     run(r):
+    kazan_navigate(_): url "go"
+    kazan_resize_watch(_): view_widget
 ]

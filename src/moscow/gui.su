@@ -582,6 +582,8 @@ sys_pb_set_modal(r): a [ gui_native(r): "petersburg_set_modal" a ]
 sys_pb_set_movable(r): a [ gui_native(r): "petersburg_set_movable" a ]
 sys_pb_set_text(r): a [ gui_native(r): "petersburg_set_text" a ]
 sys_pb_set_visible(r): a [ gui_native(r): "petersburg_set_visible" a ]
+sys_pb_set_clipboard(r): a [ gui_native(r): "petersburg_set_clipboard" a ]
+sys_pb_textbox_mode(r): a [ gui_native(r): "petersburg_textbox_mode" a ]
 sys_pb_show(r): a [ gui_native(r): "petersburg_show" a ]
 
 gui_syscalls(r): [
@@ -650,6 +652,8 @@ gui_syscalls(r): [
     k_syscall(_): "petersburg_set_movable" "sys_pb_set_movable"
     k_syscall(_): "petersburg_set_text" "sys_pb_set_text"
     k_syscall(_): "petersburg_set_visible" "sys_pb_set_visible"
+    k_syscall(_): "petersburg_set_clipboard" "sys_pb_set_clipboard"
+    k_syscall(_): "petersburg_textbox_mode" "sys_pb_textbox_mode"
     k_syscall(_): "petersburg_show" "sys_pb_show"
     k_syscall(_): "petersburg_take_events" "sys_pb_take_events"
     k_syscall(_): "launch" "sys_launch"

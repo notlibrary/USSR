@@ -1,0 +1,10 @@
+# Two overlapping playing cards on a felt tile.
+sochi_icon(r): c x y u [
+    canvasfill(_): c {x + 4 * u} {y + 3 * u} {32 * u} {32 * u} 0x28584E
+    canvasfill(_): c {x + 9 * u} {y + 7 * u} {15 * u} {21 * u} 0x9BC7C8
+    canvasfill(_): c {x + 16 * u} {y + 11 * u} {15 * u} {21 * u} 0xFFF5E6
+    canvasline(_): c {x + 23 * u} {y + 15 * u} {x + 28 * u} {y + 21 * u} 0xBC353C
+    canvasline(_): c {x + 28 * u} {y + 21 * u} {x + 23 * u} {y + 27 * u} 0xBC353C
+    canvasline(_): c {x + 23 * u} {y + 27 * u} {x + 18 * u} {y + 21 * u} 0xBC353C
+    canvasline(r): c {x + 18 * u} {y + 21 * u} {x + 23 * u} {y + 15 * u} 0xBC353C
+]

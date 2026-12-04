@@ -4604,7 +4604,7 @@ cv_stmt(r): nd [
 cv_stmt_i(r): items idx [
     set(r): 0
     len(cv_sl): items
-    if(_): {idx < cv_sl} [
+    while(_): {idx < cv_sl} [
         at(cv_it): items idx
         getf(cv_tag): cv_it "tag"
         set(cv_m): 0
@@ -4619,32 +4619,24 @@ cv_stmt_i(r): items idx [
             if(_): {cv_nm = "choose"} [ set(cv_m): 5 ]
             if(_): {cv_nm = "do"} [ set(cv_m): 6 ]
         ]
-        cv_stmt_go(r): items idx cv_m
+        # Long lists of function definitions and ordinary statements
+        # share the loop instead of consuming a VM frame for each item.
+        if(_): {cv_m = 0} [ cv_cmd(r): cv_it ]
+        elif(_): {cv_m = 3} [ cv_stmt(r): cv_it ]
+        elif(_): {cv_m != 4} [
+            cv_stmt_go(r): items idx cv_m
+            return(r): r
+        ]
+        add(idx): idx 1
     ]
 ]
 cv_stmt_go(r): items idx m [
     set(r): 0
-    if(_): {m = 0} [
-        at(cv_it2): items idx
-        cv_cmd(r): cv_it2
-        add(cv_nx): idx 1
-        cv_stmt_i(r): items cv_nx
-    ]
     if(_): {m = 1} [
         cv_chain(r): items idx
     ]
     if(_): {m = 2} [
         cv_else2(r): items idx
-    ]
-    if(_): {m = 3} [
-        at(cv_it3): items idx
-        cv_stmt(r): cv_it3
-        add(cv_nx2): idx 1
-        cv_stmt_i(r): items cv_nx2
-    ]
-    if(_): {m = 4} [
-        add(cv_nx3): idx 1
-        cv_stmt_i(r): items cv_nx3
     ]
     if(_): {m = 5} [
         cv_choose(r): items idx

@@ -1,0 +1,9 @@
+# WordPad page with three lines of text.
+novosibirsk_icon(r): c x y u [
+    canvasfill(_): c {x + 4 * u} {y + 3 * u} {32 * u} {32 * u} 0x5D4B9A
+    canvasfill(_): c {x + 11 * u} {y + 7 * u} {18 * u} {24 * u} 0xF6EDFF
+    canvasfill(_): c {x + 23 * u} {y + 7 * u} {6 * u} {6 * u} 0xBEA9E8
+    canvasfill(_): c {x + 14 * u} {y + 16 * u} {12 * u} u 0x5D4B9A
+    canvasfill(_): c {x + 14 * u} {y + 20 * u} {12 * u} u 0x5D4B9A
+    canvasfill(r): c {x + 14 * u} {y + 24 * u} {8 * u} u 0x5D4B9A
+]

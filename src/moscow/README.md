@@ -44,6 +44,13 @@ A single command can launch a program by name at the prompt:
     kremlin():
     head(_): "/etc/motd" 3
 
+The ISO also includes precompiled desktop apps. In Rush, enter
+`kazan(_):` for the browser, `tatarstan(_):` for mail,
+`siberia(_):` for spreadsheets, `novosibirsk(_):` for WordPad, or
+`sochi(_):` for the Preferans table. All five are also available from
+the Kremlin menu and the desktop's **Apps** folder. Set up an IMAP and
+SMTP account in Tatarstan before checking mail.
+
 Rush gives native commands precedence, then uses Moscow's executable lookup.
 Use an explicit path such as `/bin/ls.ru():` to select a program that shares
 a native command's name. Use `head(status):` to capture the exit status.
