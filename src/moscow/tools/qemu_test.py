@@ -1663,10 +1663,17 @@ def cd_boot(qemu, work, port, log, check):
         got = say("fsck(_):", timeout=300)
         check("the file system checks clean", re.search(r"\d+ directories, \d+ files", got) is not None, got)
         say('writefile(_): "/home/h.su" "print(_): 42\\n"')
+        say('file_exists(f): "/bin/lenin.ru"')
+        got = say("print(_): f")
+        check("the ISO contains Lenin bytecode", got == "true", got)
         say('file_exists(f): "/bin/ussr"')
         if say("print(_): f") == "true":
             got = say('run(st): "ussr" "/home/h.su"', timeout=300)
             check("a Linux program of /bin runs from it", got == "42", got)
+            got = say('lenin(_):', timeout=300)
+            check("Lenin launches from the live CD", "usage: lenin" in got, got)
+            got = say('lenin(_): "--no-config" "--stats" "--history" "/home/lenin-smoke.empty"', timeout=300)
+            check("Lenin accepts arguments from the live CD", "no history in /home/lenin-smoke.empty" in got, got)
         serial.sock.sendall(bytes([4]))
         serial.read_until(b"system halted", timeout=20)
     except (TimeoutError, EOFError) as e:
