@@ -384,6 +384,9 @@ endif
 
 # --- the install disk
 
+FONT_DIR := /usr/share/fonts/truetype/dejavu
+FONT_FILES := $(wildcard $(ROOT)/fonts/dejavu/DejaVuSansMono*.ttf) $(ROOT)/fonts/dejavu/LICENSE.txt
+
 MOTD := USSR install disk: install(_): puts USSR on a disk of its own; help(_): lists the commands.
 IMG := $(OUT)/ussr.img
 LIST := $(OUT)/files.txt
@@ -421,7 +424,7 @@ certs:
 endif
 
 $(IMG): $(OUT)/moscow.img $(addprefix $(OUT)/,$(addsuffix .ru,$(BIN_RU))) $(LIBS) $(PROGS) \
-		$(OUT)/murmansk.rules $(LIST) $(CERTS) FORCE
+		$(OUT)/murmansk.rules $(LIST) $(CERTS) $(FONT_FILES) FORCE
 	rm -f $@
 	$(STALIN) mkimg $@ 64M >/dev/null
 	$(STALIN) init $@ mbr >/dev/null
@@ -449,6 +452,7 @@ $(IMG): $(OUT)/moscow.img $(addprefix $(OUT)/,$(addsuffix .ru,$(BIN_RU))) $(LIBS
 	    else echo "moscow.mk: no /bin/$$f" >&2; fi; \
 	done
 	if [ -f $(DL)/$(CACERT) ]; then $(BELARUS) put $@ $(DL)/$(CACERT) /etc/ssl/certs.pem; fi
+	for font in $(FONT_FILES); do $(BELARUS) put $@ $$font $(FONT_DIR)/$$(basename $$font) || exit; done
 	$(BELARUS) putlist $@ $(LIST) /src/ussr
 	$(BELARUS) fsck $@
 	@echo "build/moscow/ussr.img: $$(wc -c < $@) bytes"
@@ -484,6 +488,8 @@ $(ISO): $(IMG) $(ISO_EFI) FORCE
 	cp $(OUT)/murmansk.rules $(STAGE)/etc/murmansk.rules
 	if [ -f $(DL)/$(CACERT) ]; then cp $(DL)/$(CACERT) $(STAGE)/etc/ssl/certs.pem; fi
 	if ls $(OUT)/lib/*.so >/dev/null 2>&1; then mkdir -p $(STAGE)/lib && cp $(OUT)/lib/*.so $(STAGE)/lib/; fi
+	mkdir -p $(STAGE)$(FONT_DIR)
+	cp $(FONT_FILES) $(STAGE)$(FONT_DIR)/
 	cd $(ROOT) && tar -cf - -T $(LIST) | tar -xf - -C $(STAGE)/src/ussr
 # the BIOS loads the boot sector and stage 2: 16 sectors of 512 (TOC_LBA);
 # the boot information table is written afterwards (boot_info.sh), as

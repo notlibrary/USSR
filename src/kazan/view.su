@@ -390,6 +390,17 @@ kazan_open_at(r): c x y [
 
 kazan_load_font(r): [
     vec(paths): ""
+    getenv(os): "OS"
+    if(_): {os = "Moscow"} [
+        set(path): "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"
+        file_exists(exists): path
+        if(_): exists [
+            loadfont(r): path
+            if(_): {r > 0} [ return(r): r ]
+        ]
+        loadfont(r): "/src/ussr/fonts/pobeda.ttf"
+        return(r): r
+    ]
     getenv(home): "USSR_HOME"
     if(_): {home != null && home != ""} [
         concat(path): home "/fonts/pobeda.ttf"

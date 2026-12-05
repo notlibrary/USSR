@@ -184,6 +184,9 @@ tls_why(r): conn [
     str_from_int(es): e
     concat(r): "TLS failed (BearSSL error " es ")"
     if(_): {e = 0} [ set(r): "the peer closed the TLS session" ]
+    elif(_): {e = 62} [
+        set(r): "TLS certificate chain is not trusted (BearSSL error 62)"
+    ]
 ]
 
 # a session with conn on socket h
@@ -286,6 +289,7 @@ tls_load_anchors(r): path [
     c_call(n): load r pem pl scratch 65536
     c_free(_): scratch
     if(_): {n < 1} [
+        c_free(_): r
         set(r): null
         return(r): r
     ]

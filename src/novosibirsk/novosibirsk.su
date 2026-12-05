@@ -74,7 +74,8 @@ sb_pad_probe_box(r): box [
 sb_pad_probe(r): [
     set(r): 0
     btree(box):
-    try(failed): "sb_pad_probe_box" box
+    getenv(os): "OS"
+    if(_): {os != "Moscow"} [ try(failed): "sb_pad_probe_box" box ]
     btget(ok): box "ok" false
     set(sb_native): ok!
     sb_wc_stale(_):
@@ -1901,6 +1902,8 @@ sb_pad_toolbar(r): bar [
     sb_scan_fonts(families):
     set(sb_families): families!
     vec(prefer): ""
+    getenv(os): "OS"
+    if(_): {os = "Moscow"} [ push(_): prefer "DejaVu Sans Mono" ]
     push(_): prefer "Calibri"
     push(_): prefer "Liberation Serif"
     push(_): prefer "Times New Roman"

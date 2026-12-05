@@ -20,7 +20,8 @@
 
 #define TLS_CHAIN_MAX 8
 #define TLS_DATA 65536
-#define TLS_ANCHORS_MAX 32
+#define TLS_ANCHORS_MAX 256
+#define TLS_ANCHOR_DATA (128 * 1024)
 
 typedef struct
 {
@@ -36,7 +37,7 @@ typedef struct
 {
     br_x509_trust_anchor anchors[TLS_ANCHORS_MAX];
     size_t count;
-    unsigned char data[TLS_DATA];       /* names and public keys */
+    unsigned char data[TLS_ANCHOR_DATA]; /* names and public keys */
     size_t used;
 } tls_anchors;
 
@@ -234,7 +235,7 @@ static int anchor_object(void *ctx, const char *name, unsigned char *der,
         return -1;
     dn.buf = a->data + a->used;
     dn.len = 0;
-    dn.cap = TLS_DATA - a->used;
+    dn.cap = sizeof a->data - a->used;
     br_x509_decoder_init(&dc, dn_append, &dn);
     br_x509_decoder_push(&dc, der, len);
     pk = br_x509_decoder_get_pkey(&dc);
@@ -248,7 +249,7 @@ static int anchor_object(void *ctx, const char *name, unsigned char *der,
     ta->pkey.key_type = pk->key_type;
     if (pk->key_type == BR_KEYTYPE_RSA)
     {
-        if (a->used + pk->key.rsa.nlen + pk->key.rsa.elen > TLS_DATA)
+        if (a->used + pk->key.rsa.nlen + pk->key.rsa.elen > sizeof a->data)
             return -1;
         ta->pkey.key.rsa.n = a->data + a->used;
         memcpy(ta->pkey.key.rsa.n, pk->key.rsa.n, pk->key.rsa.nlen);
@@ -261,7 +262,7 @@ static int anchor_object(void *ctx, const char *name, unsigned char *der,
     }
     else if (pk->key_type == BR_KEYTYPE_EC)
     {
-        if (a->used + pk->key.ec.qlen > TLS_DATA)
+        if (a->used + pk->key.ec.qlen > sizeof a->data)
             return -1;
         ta->pkey.key.ec.curve = pk->key.ec.curve;
         ta->pkey.key.ec.q = a->data + a->used;

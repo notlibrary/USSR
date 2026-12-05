@@ -459,6 +459,10 @@ client) is not in Moscow; `ryazan_connect`, `ryazan_write` and
 
 ## Windows: Kremlin, Mbltishi, Tver
 
+The Moscow image installs DejaVu Sans Mono in
+`/usr/share/fonts/truetype/dejavu`. Kazan and Novosibirsk use it by
+default on Moscow. The font license is installed alongside the faces.
+
 ![Kremlin, the desktop, on Moscow: Mbltishi, the terminal, started from its panel, runs the USSR shell, which prints hello world](../../docs/images/kremlin.gif)
 
 Petersburg, USSR's GUI toolkit, is the kernel's too, so Petersburg

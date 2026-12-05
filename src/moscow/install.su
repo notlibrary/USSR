@@ -425,7 +425,7 @@ ins_main(r): args [
     vec(what): ""
     ins_pair(p): "1" "everything: the system and the whole USSR project (/src)"
     push(_): what p
-    ins_pair(p): "2" "the system only: /bin, /boot, /etc and /lib"
+    ins_pair(p): "2" "the system only: /bin, /boot, /etc, /lib and system fonts"
     push(_): what p
     ins_choose(scope): "What to copy" what "1"
 
@@ -437,7 +437,8 @@ ins_main(r): args [
         ins_size_of(n2): src "/boot"
         ins_size_of(n3): src "/etc"
         ins_size_of(n4): src "/lib"
-        set(need): {n1 + n2 + n3 + n4 + 1048576}
+        ins_size_of(n5): src "/usr/share/fonts"
+        set(need): {n1 + n2 + n3 + n4 + n5 + 1048576}
     ]
     ins_mib(needs): need
 
@@ -570,6 +571,7 @@ ins_main(r): args [
         push(_): dirs "/etc"
         # C libraries: /lib/tls.so is the kernel's TLS
         push(_): dirs "/lib"
+        push(_): dirs "/usr/share/fonts"
         len(nd): dirs
         set(k): 0
         while(_): {k < nd} [
