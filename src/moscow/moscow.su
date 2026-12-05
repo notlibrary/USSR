@@ -830,6 +830,28 @@ sys_run(r): a [
     mo_run_args(r): a false
 ]
 
+# Lenin needs the hosted runtime for its model requests and child tests.
+sys_lenin(r): a [
+    mo_fs(fs):
+    if(_): {fs = null} [ return(r): 127 ]
+    bl_exists(runtime): fs "/bin/ussr"
+    bl_exists(program): fs "/bin/lenin.ru"
+    if(_): {runtime = false || program = false} [
+        print(_): "lenin requires /bin/ussr and /bin/lenin.ru on the boot disk"
+        return(r): 127
+    ]
+    vec(args): ""
+    push(_): args "/bin/lenin.ru"
+    len(n): a
+    set(i): 0
+    while(_): {i < n} [
+        at(arg): a i
+        push(_): args arg
+        set(i): {i + 1}
+    ]
+    mo_run_mode(r): "/bin/ussr" args false
+]
+
 # Rush probes for a program before it tries compiling a command.
 # Null means lookup missed. An executable may itself return 127.
 sys_shell_run(r): a [
@@ -1436,6 +1458,7 @@ sys_help(r): a [
     print(_): "  make_dir(r): path       remove_file(r): path   file_exists(b): path"
     print(_): "  run(status): name ...   /bin/name.ru (stalin, belarus, install, ...), a .su"
     print(_): "                          compiled: run(_): \"Mbl\" \"/home/notes.txt\" edits"
+    print(_): "  lenin(status): [args]  run Lenin from the live or installed system"
     print(_): "  runtime(r): name        what runs it: 1 /bin/ussr, 2 NASM (a .ru, or a .su"
     print(_): "                          /bin/ussr -c compiles), 3 russia.ru (no /bin/ussr)"
     print(_): "  open_file(h): path mode read_line(s): h write_file(n): h text close_file(r): h"
@@ -1483,6 +1506,7 @@ mo_syscalls(r): [
     k_syscall(_): "make_dir" "sys_make_dir"
     k_syscall(_): "remove_file" "sys_remove_file"
     k_syscall(_): "run" "sys_run"
+    k_syscall(_): "lenin" "sys_lenin"
     k_syscall(_): "runtime" "sys_runtime"
     k_syscall(_): "install" "sys_install"
     k_syscall(_): "spawn" "sys_spawn"

@@ -5,6 +5,16 @@ neuroslop code. USSR itself is made by prompting an AI with a prompt refined
 beforehand, then enriching what comes back with the next AI of the "centrifuge".
 Lenin is that process as a program.
 
+## Moscow live CD
+
+Boot the USSR ISO and enter `lenin(_):` at the Rush prompt. Moscow launches
+`/bin/lenin.ru` using the ISO's native `/bin/ussr`. With no model
+configuration, Lenin prints its usage. Pass the usual arguments directly,
+for example `lenin(_): "--models" "/home/models.conf" "your task"`.
+Files written to the live filesystem last until reboot. The ISO build
+needs the native runtime for this command.
+
+
 ## Discovering models with OpenRouter
 
 Set `OPENROUTER_API_KEY` in your environment. List the text-chat models
