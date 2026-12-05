@@ -95,3 +95,14 @@ blocking HTTP/1.1 client that `prompt(_):` uses. A backend implements the
 small interface in `src/ryazan_backend.h`: it turns ciphertext from
 `conn->in` into plaintext and plaintext into queued ciphertext, and never
 touches the socket itself.
+
+### Streaming an HTTP response
+
+Set `stream` to true in the `ryazan_fetch` options to return when the
+headers arrive. The response contains `stream` (the open reader) and
+`length` (the content length in bytes, or -1 if unknown). Call
+`ryazan_stream_next(bytes): stream` repeatedly. It returns a byte vector,
+an empty vector at the end, or null if the transfer fails. The reader
+times out after 30 seconds waiting for body data. Call
+`ryazan_stream_close(_): stream` when finished or when discarding the
+response. Streaming responses use a dedicated connection.

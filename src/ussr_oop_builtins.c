@@ -2470,7 +2470,7 @@ static int oop_do_open_file(
         static const char *modes[] = {
             "r", "w", "a", "r+", "w+", "a+",
             "rb", "wb", "ab", "r+b", "w+b", "a+b",
-            "rb+", "wb+", "ab+"
+            "rb+", "wb+", "ab+", "wbx"
         };
         size_t i;
         int ok = 0;
@@ -2545,11 +2545,11 @@ static int oop_do_close_file(
         return -1;
     }
 
-    fclose(ussr_file_table[handle]);
+    int closed = fclose(ussr_file_table[handle]);
     ussr_file_table[handle] = NULL;
 
     ussr_value_free(&handle_v);
-    *out_result = ussr_integer(0);
+    *out_result = ussr_integer(closed == 0 ? 0 : -1);
     return 0;
 }
 
@@ -2560,45 +2560,83 @@ static int oop_do_write_file(
 )
 {
     ussr_value_t handle_v;
-    ussr_value_t text_v;
+    ussr_value_t data;
     ussr_int_t handle;
     const char *text;
-    size_t written;
+    ussr_vector_t *vector;
+    FILE *file;
+    size_t written = 0;
 
     if (argument_count != 2)
     {
-        fprintf(stderr, "USSR: write_file(n): h \"text\"\n");
+        fprintf(stderr, "USSR: write_file(n): h text_or_bytes\n");
         return -1;
     }
-
-    if (oop_eval(&arguments[0], &handle_v) != 0 ||
-        oop_eval(&arguments[1], &text_v) != 0)
+    if (oop_eval(&arguments[0], &handle_v) != 0)
         return -1;
-
+    if (oop_eval(&arguments[1], &data) != 0)
+    {
+        ussr_value_free(&handle_v);
+        return -1;
+    }
     if (!oop_expect_integer(&handle_v, &handle) ||
         !oop_file_handle_valid(handle))
     {
         fprintf(stderr, "USSR: write_file: invalid handle\n");
         ussr_value_free(&handle_v);
-        ussr_value_free(&text_v);
+        ussr_value_free(&data);
         return -1;
     }
-
-    if (!oop_expect_string(&text_v, &text))
-    {
-        fprintf(stderr, "USSR: write_file expects a string\n");
-        ussr_value_free(&handle_v);
-        ussr_value_free(&text_v);
-        return -1;
-    }
-
-    written = fwrite(text, 1, strlen(text), ussr_file_table[handle]);
-    fflush(ussr_file_table[handle]);
-
     ussr_value_free(&handle_v);
-    ussr_value_free(&text_v);
+    file = ussr_file_table[handle];
 
-    *out_result = ussr_integer((ussr_int_t)written);
+    if (oop_expect_string(&data, &text))
+        written = fwrite(text, 1, strlen(text), file);
+    else if (oop_expect_vector(&data, &vector))
+    {
+        unsigned char buffer[16384];
+        size_t length = ussr_vector_length(vector);
+
+        while (written < length)
+        {
+            size_t count = length - written;
+            size_t i;
+            size_t sent;
+            if (count > sizeof(buffer))
+                count = sizeof(buffer);
+            for (i = 0; i < count; ++i)
+            {
+                ussr_value_t item;
+                ussr_int_t byte;
+                if (!ussr_vector_get(vector, written + i, &item))
+                {
+                    ussr_value_free(&data);
+                    return -1;
+                }
+                if (!oop_expect_integer(&item, &byte) || byte < 0 || byte > 255)
+                {
+                    fprintf(stderr, "USSR: write_file expects bytes in range 0..255\n");
+                    ussr_value_free(&item);
+                    ussr_value_free(&data);
+                    return -1;
+                }
+                buffer[i] = (unsigned char)byte;
+                ussr_value_free(&item);
+            }
+            sent = fwrite(buffer, 1, count, file);
+            written += sent;
+            if (sent != count)
+                break;
+        }
+    }
+    else
+    {
+        fprintf(stderr, "USSR: write_file expects a string or a byte vector\n");
+        ussr_value_free(&data);
+        return -1;
+    }
+    ussr_value_free(&data);
+    *out_result = ussr_integer(fflush(file) == 0 ? (ussr_int_t)written : -1);
     return 0;
 }
 

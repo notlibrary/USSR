@@ -104,7 +104,7 @@ static const help_entry_t g_help[] = {
     { "open_file", "files", "open_file(h): path mode", "open a file; -1 on error" },
     { "read_file", "files", "read_file(s): h [n]", "read from a handle" },
     { "read_line", "files", "read_line(s): h", "read one line" },
-    { "write_file", "files", "write_file(n): h data", "write to a handle" },
+    { "write_file", "files", "write_file(n): h data", "write text or a byte vector to a handle" },
     { "close_file", "files", "close_file(ok): h", "close a handle" },
     { "list_dir", "files", "list_dir(v): path", "directory entries" },
     { "is_dir", "files", "is_dir(v): path", "1 if path is a directory" },

@@ -6,6 +6,7 @@ $include "../petersburg/manual-events.su"
 $include "html.su"
 $include "view.su"
 $include "forms.su"
+$include "downloads.su"
 
 $define KAZAN_KEY_ENTER 257
 $define KAZAN_KEY_KP_ENTER 335
@@ -81,17 +82,18 @@ kazan_resolve(r): base reference [
 ]
 
 kazan_fetch(r): url [
-    kazan_request(r): url "GET" "" ""
+    kazan_request(r): url "GET" "" "" false
 ]
 
-kazan_request(r): url method body encoding [
+kazan_request(r): url method body encoding interactive [
     btree(r):
     btree(opts):
     btput(_): opts "max_redirects" 0
     btput(_): opts "timeout" 15
     btput(_): opts "connect_timeout" 5000
     btput(_): opts "user_agent" "Kazan/0.1"
-    set(headers): "Accept: text/html, application/xhtml+xml, text/plain\nAccept-Encoding: identity"
+    set(headers): "Accept: text/html, application/xhtml+xml, text/plain, */*;q=0.8\nAccept-Encoding: identity"
+    if(_): interactive [ btput(_): opts "stream" true ]
     set(jar): kazan_cookies?
     if(_): {jar != null} [ btput(_): opts "cookies" jar ]
     set(hops): 0
@@ -112,8 +114,17 @@ kazan_request(r): url method body encoding [
         ryazan_resp_header(location): response "location"
         set(redirect): {status = 301 || status = 302 || status = 303 || status = 307 || status = 308}
         if(_): {redirect = false || location = ""} [
-            kazan_response(r): response
+            if(_): interactive [
+                kazan_is_download(download): response
+                if(_): download [ btput(_): r "download" response ]
+                else(_): [ kazan_document_stream(r): response ]
+            ]
+            else(_): [ kazan_response(r): response ]
             return(r): r
+        ]
+        if(_): interactive [
+            btget(conn): response "stream"
+            ryazan_stream_close(_): conn
         ]
         if(_): {status = 303 || ((status = 301 || status = 302) && method = "POST")} [
             set(method): "GET"
@@ -165,6 +176,35 @@ kazan_response(r): response [
     btput(_): r "document" doc
 ]
 
+kazan_document_stream(r): response [
+    btget(conn): response "stream"
+    set(body): ""
+    set(complete): true
+    set(reading): true
+    while(_): reading [
+        ryazan_stream_next(chunk): conn
+        if(_): {chunk = null} [
+            set(complete): false
+            set(reading): false
+        ]
+        else(_): [
+            len(n): chunk
+            if(_): {n = 0} [ set(reading): false ]
+            else(_): [
+                bytes_text(text): chunk
+                if(_): {text != null} [
+                    len(size): body
+                    if(_): {size <= 524288} [ concat(body): body text ]
+                ]
+            ]
+        ]
+    ]
+    ryazan_stream_close(_): conn
+    btput(_): response "complete" complete
+    btput(_): response "body" body
+    kazan_response(r): response
+]
+
 kazan_navigate(r): url mode [
     kazan_navigate_request(r): url mode "GET" "" ""
 ]
@@ -185,7 +225,15 @@ kazan_navigate_request(r): url mode method body encoding [
     set(kazan_loading): true!
     settext(_): address url
     settext(_): status_widget "Loading…"
-    kazan_request(page): url method body encoding
+    kazan_request(page): url method body encoding true
+    btget(download): page "download"
+    if(_): {download != null} [
+        if(_): {current != ""} [ settext(_): address current ]
+        settext(_): status_widget "See Downloads for file status."
+        set(kazan_loading): false!
+        kazan_download(r): download
+        return(r): r
+    ]
     btget(error): page "error" ""
     if(_): {error != ""} [
         settext(_): status_widget error
@@ -331,6 +379,10 @@ init(r): argc argv [
     set(kazan_ctrl): false!
     set(kazan_layout): null!
     set(kazan_textbox_modes): true!
+    vec(downloads): ""
+    set(kazan_downloads): downloads!
+    set(kazan_download_window): 0!
+    set(kazan_download_list): 0!
     createwindow(window): "Kazan" 900 650
     set(kazan_window): window!
     kazan_load_font(font):
@@ -346,6 +398,7 @@ init(r): argc argv [
     button(go): bar "Go"
     button(new_address): bar "New address"
     button(copy): bar "Copy selection"
+    button(downloads_button): bar "Downloads"
     label(title_widget): window "Kazan"
     set(kazan_title): title_widget!
     canvas(view_widget): window
@@ -361,6 +414,7 @@ init(r): argc argv [
     on(_): back "click" "kazan_back"
     on(_): reload "click" "kazan_reload"
     on(_): copy "click" "kazan_copy"
+    on(_): downloads_button "click" "kazan_show_downloads"
     on(_): view_widget "pointer" "kazan_press"
     on(_): view_widget "motion" "kazan_motion"
     on(_): view_widget "wheel" "kazan_wheel"

@@ -64,7 +64,11 @@ read_request(r): s tls [
 ]
 
 send_all(r): s tls text [
-    if(_): tls [
+    typeof(kind): text
+    if(_): {kind = "vector"} [
+        socket_send_bytes(r): s text
+    ]
+    elif(_): tls [
         ryazan_write(r): s text
     ]
     else(_): [
@@ -281,6 +285,49 @@ init(result): arg_cnt arg_vec [
     btget(complete): resp "complete"
     # the server's text cannot hold a NUL, so it sends only 2 of 4 bytes
     check(_): "binary short body is incomplete" {bl = 2 && complete = false}
+
+    # Send binary payload bytes in the same packet as the headers and a
+    # chunk size. Only the payload, including its NUL, reaches the file.
+    text_bytes(raw): "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nA"
+    push(_): raw 0
+    push(_): raw 255
+    text_bytes(tail): "\r\n0\r\nX-End: yes\r\n\r\n"
+    len(n): tail
+    set(i): 0
+    while(_): {i < n} [
+        at(b): tail i
+        push(_): raw b
+        set(i): {i + 1}
+    ]
+    replies1(rs): raw
+    async(srv): "serve" l rs false
+    btree(o):
+    btput(_): o "stream" true
+    btput(_): o "timeout" 5
+    ryazan_fetch(resp): "GET" base "" "" o
+    btget(conn): resp "stream"
+    btget(total): resp "length"
+    open_file(h): "tests/ryazan_http_stream.bin" "wbx"
+    set(done): false
+    while(_): {h >= 0 && done = false} [
+        ryazan_stream_next(chunk): conn
+        if(_): {chunk = null} [ set(done): true ]
+        else(_): [
+            len(n): chunk
+            if(_): {n = 0} [ set(done): true ]
+            else(_): [
+                write_file(written): h chunk
+                if(_): {written != n} [ set(done): true ]
+            ]
+        ]
+    ]
+    ryazan_stream_close(_): conn
+    await(_): srv
+    if(_): {h >= 0} [ close_file(_): h ]
+    read_bytes(saved): "tests/ryazan_http_stream.bin"
+    encode(se): saved
+    check(_): "streamed chunked binary download" {h >= 0 && total = -1 && chunk != null && n = 0 && se = "[65,0,255]"}
+    if(_): {h >= 0} [ remove_file(_): "tests/ryazan_http_stream.bin" ]
 
     # download with a hash check
     replies1(rs): "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc"
