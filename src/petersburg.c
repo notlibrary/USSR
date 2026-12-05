@@ -4031,6 +4031,20 @@ int ussr_petersburg_dispatch(
         *out = ussr_integer(widget->id);
         return 1;
     }
+    if (strcmp(name, "petersburg_get_canvas_pointer") == 0)
+    {
+        if (!petersburg_arity(name, value_count, 1) ||
+            !petersburg_expect_integer(values, 0, &id) ||
+            (widget = petersburg_find(id)) == NULL ||
+            widget->type != PETERSBURG_CANVAS)
+            return -1;
+        /* Latest canvas-relative motion, independent of queued callbacks.
+           Pack in one integer so both coordinates come from the same event. */
+        *out = ussr_integer(widget->motion_inside
+            ? ((ussr_int_t)widget->motion_x << 16) | widget->motion_y
+            : -1);
+        return 1;
+    }
     if (strcmp(name, "petersburg_canvas_batch") == 0)
     {
         if (!petersburg_arity(name, value_count, 2) ||

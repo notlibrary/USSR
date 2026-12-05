@@ -7499,6 +7499,18 @@ vm_petersburg(r): name nb [
         petersburg_canvas_circle(r): vpb_0 vpb_1 vpb_2 vpb_3 vpb_4
         set(vpb_done): 1
     ]
+    elif(_): {name = "petersburg_canvas_keep" && nb = 1} [
+        petersburg_canvas_keep(r): vpb_0
+        set(vpb_done): 1
+    ]
+    elif(_): {name = "petersburg_canvas_back" && nb = 1} [
+        petersburg_canvas_back(r): vpb_0
+        set(vpb_done): 1
+    ]
+    elif(_): {name = "petersburg_get_canvas_pointer" && nb = 1} [
+        petersburg_get_canvas_pointer(r): vpb_0
+        set(vpb_done): 1
+    ]
     elif(_): {name = "petersburg_canvas_batch" && nb = 2} [
         petersburg_canvas_batch(r): vpb_0 vpb_1
         set(vpb_done): 1
