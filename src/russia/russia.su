@@ -7499,6 +7499,10 @@ vm_petersburg(r): name nb [
         petersburg_canvas_circle(r): vpb_0 vpb_1 vpb_2 vpb_3 vpb_4
         set(vpb_done): 1
     ]
+    elif(_): {name = "petersburg_canvas_batch" && nb = 2} [
+        petersburg_canvas_batch(r): vpb_0 vpb_1
+        set(vpb_done): 1
+    ]
     elif(_): {name = "petersburg_canvas_clear" && nb = 2} [
         petersburg_canvas_clear(r): vpb_0 vpb_1
         set(vpb_done): 1
