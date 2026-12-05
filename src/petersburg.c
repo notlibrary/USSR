@@ -93,6 +93,7 @@ typedef struct petersburg_widget
     int preferred_height;
     int multiline;
     int masked;
+    int text_selected;
     int laid_out;
     int expand;
     int grid_row;
@@ -1595,7 +1596,10 @@ static void petersburg_render_window(petersburg_widget_t *window)
                 glColor3f(0.44f, 0.67f, 0.96f);
                 petersburg_rect(widget->x, widget->y, widget->width, widget->height);
             }
-            glColor3f(0.07f, 0.08f, 0.11f);
+            if (widget == petersburg_focus && widget->text_selected)
+                glColor3f(0.18f, 0.34f, 0.57f);
+            else
+                glColor3f(0.07f, 0.08f, 0.11f);
             petersburg_rect(widget->x + 1, widget->y + 1, widget->width - 2,
                             widget->height - 2);
             if (widget->masked)
@@ -2338,7 +2342,10 @@ static void petersburg_mouse_button(GLFWwindow *native, int button,
         }
         if (widget->type == PETERSBURG_TEXTBOX ||
             widget->type == PETERSBURG_LIST)
+        {
+            widget->text_selected = 0;
             petersburg_focus = widget;
+        }
         else
             petersburg_focus = NULL;
         if (widget->type == PETERSBURG_CHECKBOX)
@@ -2455,7 +2462,7 @@ static void petersburg_textbox_append(const char *encoded, size_t length)
 {
     size_t old_length;
     char *text;
-    old_length = strlen(petersburg_focus->text);
+    old_length = petersburg_focus->text_selected ? 0 : strlen(petersburg_focus->text);
     if (old_length > SIZE_MAX - length - 1)
         return;
     text = realloc(petersburg_focus->text, old_length + length + 1);
@@ -2467,6 +2474,7 @@ static void petersburg_textbox_append(const char *encoded, size_t length)
     }
     memcpy(text + old_length, encoded, length + 1);
     petersburg_focus->text = text;
+    petersburg_focus->text_selected = 0;
     petersburg_queue_event(petersburg_focus, 1);
 }
 
@@ -2571,6 +2579,57 @@ static void petersburg_key(GLFWwindow *native, int key, int scancode,
     if (petersburg_focus->type != PETERSBURG_TEXTBOX || window == NULL ||
         petersburg_focus->parent_id != window->id)
         return;
+#ifdef MOSCOW_GUI_SHIM_H
+    if (modifiers & GLFW_MOD_CONTROL)
+    {
+        if (key == 'A')
+            petersburg_focus->text_selected = 1;
+        else if ((key == 'C' || key == 'X') && !petersburg_focus->masked &&
+                 petersburg_focus->text[0] != '\0')
+        {
+            if (desktop_clip_write("text", petersburg_focus->text,
+                                   petersburg_focus->text) == 0 && key == 'X')
+            {
+                petersburg_focus->text[0] = '\0';
+                petersburg_focus->text_selected = 0;
+                petersburg_queue_event(petersburg_focus, 1);
+            }
+        }
+        else if (key == 'V')
+        {
+            const char *paste = desktop_clip_read("text");
+            if (paste && *paste)
+            {
+                if (petersburg_focus->multiline)
+                    petersburg_textbox_append(paste, strlen(paste));
+                else
+                {
+                    size_t n = 0;
+                    while (paste[n] && paste[n] != '\r' && paste[n] != '\n')
+                        ++n;
+                    char *line = malloc(n + 1);
+                    if (line)
+                    {
+                        memcpy(line, paste, n);
+                        line[n] = '\0';
+                        if (n)
+                            petersburg_textbox_append(line, n);
+                        free(line);
+                    }
+                }
+            }
+        }
+        return;
+    }
+    if (petersburg_focus->text_selected && (key == GLFW_KEY_BACKSPACE ||
+                                           key == GLFW_KEY_DELETE))
+    {
+        petersburg_focus->text_selected = 0;
+        petersburg_focus->text[0] = '\0';
+        petersburg_queue_event(petersburg_focus, 1);
+        return;
+    }
+#endif
     if (petersburg_focus->multiline && (key == GLFW_KEY_ENTER || key == GLFW_KEY_KP_ENTER))
     {
         petersburg_textbox_append("\n", 1);
@@ -3850,6 +3909,7 @@ int ussr_petersburg_dispatch(
         }
         free(widget->text);
         widget->text = copy;
+        widget->text_selected = 0;
         if (widget->type == PETERSBURG_LIST ||
             widget->type == PETERSBURG_COMBOBOX)
         {
@@ -4321,7 +4381,7 @@ int ussr_petersburg_dispatch(
             return -1;
         }
 #ifdef MOSCOW_GUI_SHIM_H
-        *out = ussr_integer(1);
+        *out = ussr_integer(desktop_clip_write("text", text, text));
 #else
         glfwGetError(NULL);
         glfwSetClipboardString(widget->native_window, text);

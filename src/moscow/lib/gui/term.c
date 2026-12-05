@@ -47,6 +47,9 @@ typedef struct
     int utf8_left;
     unsigned char input[TERM_INPUT];
     int in_head, in_tail;
+    int select_start, select_end, selecting;
+    char *paste;
+    size_t paste_pos;
     int closed;
     int attached;           /* a program has the console in it */
     int dirty;
@@ -106,6 +109,8 @@ static void term_size(term_t *t, int w, int h)
     t->cy -= shift;
     free(t->cells);
     t->cells = cells;
+    t->select_start = t->select_end = -1;
+    t->selecting = 0;
     t->cols = cols;
     t->rows = rows;
     if (t->cx >= cols) t->cx = cols - 1;
@@ -115,6 +120,8 @@ static void term_size(term_t *t, int w, int h)
 
 static void term_scroll(term_t *t)
 {
+    t->select_start = t->select_end = -1;
+    t->selecting = 0;
     memmove(t->cells, t->cells + t->cols, (size_t)t->cols * (t->rows - 1) * sizeof(term_cell_t));
     term_clear_cells(t, t->cols * (t->rows - 1), t->cols * t->rows);
 }
@@ -374,6 +381,115 @@ static term_t *term_of_window(GLFWwindow *w)
     return NULL;
 }
 
+static size_t term_encode(char *out, uint32_t cp)
+{
+    if (cp < 0x80)
+    {
+        out[0] = (char)cp;
+        return 1;
+    }
+    int n = cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+    for (int i = n - 1; i > 0; --i, cp >>= 6)
+        out[i] = (char)(0x80 | (cp & 63));
+    out[0] = (char)((n == 2 ? 0xc0 : n == 3 ? 0xe0 : 0xf0) | cp);
+    return (size_t)n;
+}
+
+static void term_selection_bounds(const term_t *t, int *first, int *last)
+{
+    *first = t->select_start;
+    *last = t->select_end;
+    if (*first > *last)
+        *first = t->select_end, *last = t->select_start;
+}
+
+static void term_copy_selection(term_t *t)
+{
+    int first, last;
+    size_t used = 0;
+    term_selection_bounds(t, &first, &last);
+    if (first < 0)
+        return;
+    char *text = malloc((size_t)(last - first + 1) * 5 + 1);
+    if (!text)
+        return;
+    for (int at = first; at <= last;)
+    {
+        int row_end = (at / t->cols + 1) * t->cols;
+        int end = row_end <= last ? row_end : last + 1;
+        int trimmed = end;
+        if (end == row_end)
+            while (trimmed > at && t->cells[trimmed - 1].cp <= ' ')
+                --trimmed;
+        while (at < trimmed)
+        {
+            uint32_t cp = t->cells[at++].cp;
+            used += term_encode(text + used, cp ? cp : ' ');
+        }
+        at = end;
+        if (at <= last)
+            text[used++] = '\n';
+    }
+    text[used] = '\0';
+    if (used)
+        desktop_clip_write("text", text, text);
+    free(text);
+}
+
+static int term_pointer(GLFWwindow *w, int button, int action, int x, int y)
+{
+    term_t *t = term_of_window(w);
+    if (!t || !t->cells || (button != -1 && petersburg_input_blocked(w)))
+        return 0;
+    petersburg_widget_t *canvas = petersburg_find(t->canvas);
+    if (!canvas)
+        return 0;
+    if (button == GLFW_MOUSE_BUTTON_RIGHT && action == GLFW_PRESS && t->attached)
+    {
+        const char *text = desktop_clip_read("text");
+        if (text && *text && !t->paste)
+        {
+            t->paste = desktop_clip_dup(text);
+            t->paste_pos = 0;
+            /* A paste inserts text. Control bytes must not act as keys. */
+            if (t->paste)
+                for (char *p = t->paste; *p; ++p)
+                    if ((unsigned char)*p < 32 || *p == 127)
+                        *p = ' ';
+        }
+        return 1;
+    }
+    if (button != -1 && button != GLFW_MOUSE_BUTTON_LEFT)
+        return 0;
+    int ox = canvas->x + (canvas->width - t->cols * t->cell_w) / 2;
+    int oy = canvas->y + (canvas->height - t->rows * t->cell_h) / 2;
+    int col = x < ox ? 0 : (x - ox) / t->cell_w;
+    int row = y < oy ? 0 : (y - oy) / t->cell_h;
+    if (col >= t->cols) col = t->cols - 1;
+    if (row >= t->rows) row = t->rows - 1;
+    int cell = row * t->cols + col;
+    if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS)
+    {
+        t->select_start = t->select_end = cell;
+        t->selecting = 1;
+        t->dirty = 1;
+    }
+    else if (t->selecting)
+    {
+        t->select_end = cell;
+        t->dirty = 1;
+        if (button == GLFW_MOUSE_BUTTON_LEFT)
+        {
+            t->selecting = 0;
+            if (t->select_start != t->select_end)
+                term_copy_selection(t);
+            else
+                t->select_start = t->select_end = -1;
+        }
+    }
+    return 1;
+}
+
 /* glfw.c's key filter: a terminal's window types into the terminal */
 static int term_key(GLFWwindow *w, int key, int action, int mods, unsigned ch)
 {
@@ -449,10 +565,11 @@ static term_glyph_t *term_glyph(term_t *t, uint32_t cp)
 static void term_draw(term_t *t, GLFWwindow *native)
 {
     petersburg_widget_t *canvas = petersburg_find(t->canvas);
-    int ox, oy, r, c;
+    int ox, oy, r, c, first, last;
     if (canvas == NULL || native == NULL || canvas->width <= 0)
         return;
     term_size(t, canvas->width, canvas->height);
+    term_selection_bounds(t, &first, &last);
     ox = canvas->x + (canvas->width - t->cols * t->cell_w) / 2;
     oy = canvas->y + (canvas->height - t->rows * t->cell_h) / 2;
     /* the canvas edges the grid leaves, in the background colour */
@@ -475,6 +592,8 @@ static void term_draw(term_t *t, GLFWwindow *native)
             uint32_t fg = term_palette[cell->fg & 15], bg = term_palette[cell->bg & 15];
             int x0 = ox + c * t->cell_w, y0 = oy + r * t->cell_h, y, x;
             term_glyph_t *g;
+            if (first >= 0 && r * t->cols + c >= first && r * t->cols + c <= last)
+                bg = 0x305f99, fg = 0xffffff;
             if (cursor)
             {
                 uint32_t s = fg;
@@ -555,6 +674,7 @@ long gui_term_open(long canvas, const char *font_path, long px)
     t->cursor_on = 1;
     term_size(t, widget->width > 0 ? widget->width : 640, widget->height > 0 ? widget->height : 400);
     glfw_key_filter = term_key;
+    glfw_pointer_filter = term_pointer;
     return i;
 }
 
@@ -580,6 +700,7 @@ long gui_term_close(long h)
     if (h < 0 || h >= TERM_MAX || !terms[h].used)
         return -1;
     free(terms[h].cells);
+    free(terms[h].paste);
     for (i = 0; i < TERM_GLYPHS; ++i)
         free(terms[h].glyphs[i].alpha);
     terms[h].used = 0;

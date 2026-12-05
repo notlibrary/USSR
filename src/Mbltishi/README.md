@@ -25,6 +25,12 @@ sequences a terminal sends. When the program ends the window closes;
 closing the window ends the program (it reads the end of its input, as
 Ctrl-D).
 
+On Moscow, drag across terminal text with the left mouse button and
+release to copy it to the desktop clipboard. Right-click in the terminal
+to paste. Paste inserts text into the current input. Line breaks and
+other ASCII control characters become spaces, so pasted text cannot
+submit a command by itself.
+
 On Windows and Linux Mbltishi says so and leaves the terminal to the
 system's own.
 

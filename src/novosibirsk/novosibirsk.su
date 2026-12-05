@@ -1713,6 +1713,46 @@ sb_picker_click(r): x y [
     ]
 ]
 
+sb_pad_clipboard(r): key [
+    set(r): 0
+    if(_): {key = 86} [
+        desktop_clipboard_read(text): "text"
+        if(_): {text = null || text = ""} [ return(r): r ]
+        re_replace(text): "\r\n?" text "\n"
+        nsm_push_undo(_): ""
+        sbx_delete_sel(_):
+        str_split(lines): text "\n"
+        len(n): lines
+        set(i): 0
+        while(_): {i < n} [
+            if(_): {i > 0} [ sb_pad_enter(_): ]
+            at(line): lines i
+            sbpadtype(_): line
+            set(i): {i + 1}
+        ]
+        return(r): r
+    ]
+    sbx_sel(sel):
+    if(_): {sel = null} [ return(r): r ]
+    at(row): sel 0
+    at(start): sel 1
+    at(last): sel 2
+    at(end): sel 3
+    vec(lines): ""
+    while(_): {row <= last} [
+        sb_para_text(line): row
+        len(stop): line
+        if(_): {row = last} [ set(stop): end ]
+        slice(part): line start {stop - start}
+        push(_): lines part
+        set(row): {row + 1}
+        set(start): 0
+    ]
+    str_join(text): lines "\n"
+    desktop_clipboard_write(saved): "text" text text
+    if(_): {saved = 0 && key = 88} [ sbx_delete_sel(_): ]
+]
+
 sb_pad_key_gui(r): key [
     set(r): 0
     set(picker): sb_picker?
@@ -1722,6 +1762,11 @@ sb_pad_key_gui(r): key [
     ]
     set(ctrl): sb_ctrl?
     set(shift): sb_shift?
+    getenv(os): "OS"
+    if(_): {os = "Moscow" && ctrl = true && (key = 67 || key = 88 || key = 86)} [
+        sb_pad_clipboard(r): key
+        return(r): r
+    ]
     # Shift with a move key grows the selection, a move without it ends it
     set(nav): {key = SB_KEY_UP || key = SB_KEY_DOWN || key = SB_KEY_LEFT || key = SB_KEY_RIGHT || key = SB_KEY_HOME || key = SB_KEY_END || key = SB_KEY_PAGE_UP || key = SB_KEY_PAGE_DOWN}
     if(_): nav [ sbx_anchor(_): shift ]

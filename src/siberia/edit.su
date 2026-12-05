@@ -168,6 +168,29 @@ sbe_copy(r): cut [
         push(_): rows line
         set(rr): {rr + 1}
     ]
+    getenv(os): "OS"
+    if(_): {os = "Moscow"} [
+        vec(lines): ""
+        len(nr): rows
+        set(i): 0
+        while(_): {i < nr} [
+            at(line): rows i
+            str_join(text): line "\t"
+            push(_): lines text
+            set(i): {i + 1}
+        ]
+        str_join(text): lines "\n"
+        vec(payload): ""
+        push(_): payload r0
+        push(_): payload c0
+        push(_): payload rows
+        encode(data): payload
+        desktop_clipboard_write(saved): "siberia-cells" data text
+        if(_): {saved != 0} [
+            set(sb_message): "Clipboard could not store these cells"!
+            return(r): r
+        ]
+    ]
     encode(clip): rows
     set(sb_clip): clip!
     set(sb_clip_r): r0!
@@ -194,16 +217,46 @@ sbe_copy(r): cut [
 
 sbe_paste(r): [
     set(r): 0
-    set(clip): sb_clip?
-    if(_): {clip = ""} [
-        set(sb_message): "Nothing copied yet"!
-        return(r): r
-    ]
-    decode(rows): clip
-    set(fr): sb_clip_r?
-    set(fc): sb_clip_c?
     set(row): sb_row?
     set(col): sb_col?
+    set(fr): sb_clip_r?
+    set(fc): sb_clip_c?
+    set(shift): true
+    getenv(os): "OS"
+    if(_): {os = "Moscow"} [
+        desktop_clipboard_read(data): "siberia-cells"
+        if(_): {data != null} [
+            decode(payload): data
+            if(_): {payload = null} [ return(r): r ]
+            at(fr): payload 0
+            at(fc): payload 1
+            at(rows): payload 2
+        ]
+        else(_): [
+            desktop_clipboard_read(text): "text"
+            if(_): {text = null || text = ""} [ return(r): r ]
+            re_replace(text): "\r\n?" text "\n"
+            str_split(lines): text "\n"
+            vec(rows): ""
+            len(n): lines
+            set(i): 0
+            while(_): {i < n} [
+                at(text): lines i
+                str_split(line): text "\t"
+                push(_): rows line
+                set(i): {i + 1}
+            ]
+            set(shift): false
+        ]
+    ]
+    else(_): [
+        set(clip): sb_clip?
+        if(_): {clip = ""} [
+            set(sb_message): "Nothing copied yet"!
+            return(r): r
+        ]
+        decode(rows): clip
+    ]
     set(dr): {row - fr}
     set(dc): {col - fc}
     sbm_mark(_):
@@ -218,7 +271,7 @@ sbe_paste(r): [
         while(_): {j < nc} [
             at(t): line j
             str_starts(f): t "="
-            if(_): f [ sbm_shift_formula(t): t dr dc ]
+            if(_): {f && shift} [ sbm_shift_formula(t): t dr dc ]
             sbm_put(_): {row + i} {col + j} t
             set(j): {j + 1}
         ]

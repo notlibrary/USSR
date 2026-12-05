@@ -305,6 +305,19 @@ long gui_call(const char *name, const char *kinds, long a0, long a1, long a2,
         gui_result = ussr_integer(glfw.russian_layout);
         return 1;
     }
+    if (strcmp(name, "desktop_clipboard_write") == 0 && strcmp(kinds, "sss") == 0)
+    {
+        gui_result = ussr_integer(desktop_clip_write((const char *)a0, (const char *)a1,
+                                                    (const char *)a2));
+        return 1;
+    }
+    if (strcmp(name, "desktop_clipboard_read") == 0 && strcmp(kinds, "s") == 0)
+    {
+        const char *text = desktop_clip_read((const char *)a0);
+        if (text != NULL)
+            gui_result = ussr_string(text);
+        return 1;
+    }
     status = ussr_petersburg_dispatch(NULL, name, values, n, &gui_result);
     if (status > 0 && strncmp(name, "petersburg_create_", 18) == 0 &&
         gui_result.type == USSR_INTEGER)
@@ -471,8 +484,20 @@ long gui_con_read(long unused, long h)
     int c;
     (void)unused;
     gui_pump();
-    if (t == NULL || t->in_head == t->in_tail)
+    if (t == NULL)
         return -1;
+    if (t->in_head == t->in_tail)
+    {
+        if (!t->paste)
+            return -1;
+        c = (unsigned char)t->paste[t->paste_pos++];
+        if (t->paste[t->paste_pos] == '\0')
+        {
+            free(t->paste);
+            t->paste = NULL;
+        }
+        return c;
+    }
     c = t->input[t->in_head];
     t->in_head = (t->in_head + 1) % TERM_INPUT;
     return c;

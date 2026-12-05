@@ -240,3 +240,43 @@ tula_drafting_label(r): canvas x y height text ink [
         canvastextscale(r): canvas x {y - 7 * scale} text ink scale
     ]
 ]
+
+# Drawing labels can travel to other apps as plain text. Paste arms the
+# text tool so the user chooses the label's position in the drawing.
+tula_label_clipboard(r): key [
+    set(r): 0
+    if(_): {key = 86} [
+        desktop_clipboard_read(text): "text"
+        if(_): {text = null || text = ""} [ return(r): r ]
+        re_replace(text): "[\\r\\n\\t]+" text " "
+        set(tula_label_text): text!
+        tula_tool_body(r): "text"
+        return(r): r
+    ]
+    tula_sel(selected):
+    set(entities): tula_entities?
+    len(n): selected
+    vec(labels): ""
+    vec(indexes): ""
+    set(i): 0
+    while(_): {i < n} [
+        at(index): selected i
+        at(entity): entities index
+        at(kind): entity 0
+        if(_): {kind = "TEXT"} [
+            at(text): entity 4
+            push(_): labels text
+            push(_): indexes index
+        ]
+        set(i): {i + 1}
+    ]
+    str_join(text): labels "\n"
+    if(_): {text = ""} [ return(r): r ]
+    desktop_clipboard_write(saved): "text" text text
+    if(_): {saved != 0} [ return(r): r ]
+    if(_): {key = 88} [
+        tula_sel_set(_): indexes
+        tula_sel_erase(_):
+    ]
+    else(_): [ tula_set_status(_): "Label copied" ]
+]
