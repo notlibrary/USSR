@@ -2,14 +2,27 @@
 # (src/moscow/tls.su), to an HTTPS server on the machine QEMU runs on
 # (10.0.2.2), its certificate checked against RYAZAN_CA_FILE as the name
 # "localhost". qemu_test.py starts the server and runs this in Moscow:
-#   run(st): "/src/ussr/tests/moscow_tls_client.su" PORT
+#   run(st): "/src/ussr/tests/moscow_tls_client.su" PORT [ROOT_BUNDLE]
 $include "../src/ryazan/ryazan.su"
 
 init(ret): arg_cnt arg_vec [
     set(ret): 1
     at(port_text): arg_vec 0
     str_to_number(port): port_text
-    setenv(_): "RYAZAN_CA_FILE" "/src/ussr/tests/ryazan/localhost.cert.pem"
+    set(ca): "/src/ussr/tests/ryazan/localhost.cert.pem"
+    if(_): {arg_cnt > 1} [
+        at(roots_path): arg_vec 1
+        readfile(roots): roots_path
+        readfile(fixture): ca
+        concat(bundle): roots "\n" fixture
+        set(ca): "/home/moscow-test-ca.pem"
+        writefile(written): ca bundle
+        if(_): {written < 0} [
+            print(_): "FAIL write combined trust bundle"
+            return(ret): ret
+        ]
+    ]
+    setenv(_): "RYAZAN_CA_FILE" ca
     socket_tcp(s):
     socket_connect(c): s "10.0.2.2" port
     if(_): {c != 0} [
@@ -17,7 +30,8 @@ init(ret): arg_cnt arg_vec [
         return(ret): ret
     ]
     tls_client(w): s "localhost"
-    ryazan_handshake(h): s
+    set(h): -1
+    if(_): {w = 0} [ ryazan_handshake(h): s ]
     if(_): {w != 0 || h != 0} [
         tls_error(why):
         concat(m): "FAIL handshake: " why

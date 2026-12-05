@@ -1577,7 +1577,12 @@ def secure(qemu, disk, port, log, check):
     try:
         boot = clean(serial.output_to_prompt(timeout=60))
         check("the kernel loads BearSSL", "tls:     BearSSL from /lib/tls.so" in boot, boot)
-        serial.command('run(st): "/src/ussr/tests/moscow_tls_client.su" "%d"' % host_port)
+        serial.command('file_exists(f): "/etc/ssl/certs.pem"')
+        serial.output_to_prompt(timeout=60)
+        serial.command("print(_): f")
+        has_roots = clean(serial.output_to_prompt(timeout=60)) == "true"
+        ca_arg = ' "/etc/ssl/certs.pem"' if has_roots else ""
+        serial.command('run(st): "/src/ussr/tests/moscow_tls_client.su" "%d"%s' % (host_port, ca_arg))
         got = clean(serial.output_to_prompt(timeout=600))
         check("Moscow, a TLS client, checks the host's certificate",
               re.search(r"PASS handshake: TLS 1\.2, cipher suite 0x[0-9A-F]{4}", got) is not None, repr(got))
