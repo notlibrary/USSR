@@ -855,8 +855,10 @@ IPv4 stack.
 
 For the first hardware test, plug in Ethernet before boot. Use
 `net(_):` to check for `re0`, its MAC, and its link or IP address.
-If the link is up and DHCP has not assigned an address yet, run
-`dhcp(_): "renew"`, then try `ping(_): "your-router-address" 2`.
+Moscow waits briefly for the Ethernet link at startup and requests an
+address over DHCP. If the link comes up later, network activity triggers
+another DHCP attempt automatically. Use `dhcp(_):` to inspect the lease
+and `ping(_): "your-router-address" 2` to check connectivity.
 If the boot log reports an unsupported MAC XID, include that line in
 the test results. QEMU's RTL8139 uses a different hardware interface.
 
