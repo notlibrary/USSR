@@ -130,6 +130,8 @@ Linux or Windows instead USSR refines enriches and complements with it while fol
 
 USSR is a neuroslopware it's created entirely by prompting an AI with beforehand refined prompt followed by enrichment results with the next AI "centrifuge"
 
+USSR is vibe coded meaning the current development vector uncontrollably jumps from one subproject to another
+
 <img width="1536" height="1024" alt="USSR Compilation Pipeline Infographic" src="https://github.com/user-attachments/assets/bd7b768f-d02b-4fc3-bde6-009b68e75875" />
 
 Desktop applications run straight from their sources with a GLFW-enabled
@@ -282,7 +284,7 @@ The project now has eight main tracks(approved ways of using), with the Moscow O
 5. Deep network stack services(SSHD, FTPD, DNS and more) whole that network OS must have
 6. Switching to USSR from other OS
 7. Operating KGB markdown knowledge base
-8. The eighth path that I do not know but that is good
+8. The eighth path that I do not know but that is good(Release engineering by ChatGPT version)
 
 ## The project is complete
 
@@ -308,6 +310,7 @@ With usa the second wave is done and USSR is complete. Its programs:
 - klin.su - GUI calculator: casual, scientific and programmer modes
 - ryazan.su - TLS and HTTPS on Schannel or OpenSSL
 - kazan.su - static web browser
+- tatarstan.su - GUI plain text mail client
 - kremlin.su - GUI full-screen desktop on ~/kremlin
 - novgorod.su - anonymous HTTPS image forum (ROUND stack)
 - dubna.su - PostgreSQL client (ROUND stack)
