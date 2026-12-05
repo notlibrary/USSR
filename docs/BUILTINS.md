@@ -108,7 +108,7 @@ Groups: [values](#values), [math](#math), [control](#control), [strings](#string
 | `open_file` | `open_file(h): path mode` | open a file; -1 on error |
 | `read_file` | `read_file(s): h [n]` | read from a handle |
 | `read_line` | `read_line(s): h` | read one line |
-| `write_file` | `write_file(n): h data` | write to a handle |
+| `write_file` | `write_file(n): h data` | write text or a byte vector to a handle |
 | `close_file` | `close_file(ok): h` | close a handle |
 | `list_dir` | `list_dir(v): path` | directory entries |
 | `is_dir` | `is_dir(v): path` | 1 if path is a directory |
