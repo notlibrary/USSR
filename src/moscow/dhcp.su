@@ -247,6 +247,10 @@ net_dhcp_run(r): [
     set(net_dhcp_on): true
     dhcp_ask(r):
     set(net_dhcp_on): false
+    if(_): {r = false} [
+        net_now(now):
+        set(dhcp_next): {now + 200}
+    ]
 ]
 
 # seconds of the lease gone by
@@ -259,9 +263,16 @@ dhcp_age(r): [
 # lease is out; a try that gets no answer is tried again a minute later
 dhcp_tick(r): [
     set(r): 0
-    if(_): {dhcp_state != "bound"} [ return(r): r ]
+    if(_): {net_name = "" || net_dhcp_on || dhcp_state = "released"} [ return(r): r ]
     net_now(now):
     if(_): {now < dhcp_next} [ return(r): r ]
+    if(_): {dhcp_state = "none"} [
+        net_info(info):
+        at(link): info 1
+        if(_): link [ net_dhcp_run(_): ]
+        return(r): r
+    ]
+    if(_): {dhcp_state != "bound"} [ return(r): r ]
     dhcp_age(age):
     if(_): {age < dhcp_t1} [ return(r): r ]
     dhcp_renew(_):
@@ -277,8 +288,9 @@ dhcp_tick(r): [
 # one step of keeping the address: "ack", "nak", "none" or, when it had
 # to start from DISCOVER, "new" or "lost"
 dhcp_renew(r): [
-    set(net_dhcp_on): true
     set(r): "none"
+    if(_): net_dhcp_on [ return(r): r ]
+    set(net_dhcp_on): true
     if(_): {dhcp_state = "bound"} [
         dhcp_age(age):
         if(_): {age < dhcp_t2} [
@@ -294,7 +306,11 @@ dhcp_renew(r): [
         dhcp_ask(got):
         set(r): "lost"
         if(_): got [ set(r): "new" ]
-        elif(_): {net_ip = 0} [ set(net_how): "none" ]
+        else(_): [
+            if(_): {net_ip = 0} [ set(net_how): "none" ]
+            net_now(now):
+            set(dhcp_next): {now + 200}
+        ]
     ]
     set(net_dhcp_on): false
 ]

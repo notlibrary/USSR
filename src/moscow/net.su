@@ -205,8 +205,12 @@ net_start(r): [
     if(_): {t != "vector"} [ return(r): r ]
     at(net_mac): info 0
     at(net_name): info 2
-    net_dhcp_run(ok):
-    if(_): {ok = false && net_name = "e1000"} [
+    # A driver can be ready before the PHY has negotiated carrier.
+    dhcp_forget(_):
+    net_wait_link(link): 500
+    set(ok): false
+    if(_): link [ net_dhcp_run(ok): ]
+    if(_): {link && ok = false && net_name = "e1000"} [
         net_ip_parse(net_ip): "10.0.2.15"
         net_ip_parse(net_mask): "255.255.255.0"
         net_ip_parse(net_gw): "10.0.2.2"
@@ -214,6 +218,22 @@ net_start(r): [
         set(net_how): "static"
     ]
     set(r): 0
+]
+
+# Wait for carrier without waiting indefinitely for an unplugged cable.
+net_wait_link(r): ticks [
+    set(r): false
+    if(_): {net_name = ""} [ return(r): r ]
+    net_now(now):
+    set(until): {now + ticks}
+    net_info(info):
+    at(r): info 1
+    while(_): {r = false && now < until} [
+        sleep(_): 100
+        net_info(info):
+        at(r): info 1
+        net_now(now):
+    ]
 ]
 
 # one line about the card and the address
@@ -364,7 +384,10 @@ net_poll_frames(r): [
 # what has come, then the timers: what every socket command does first
 net_poll(r): [
     set(r): 0
-    if(_): {net_how = "none"} [ return(r): r ]
+    if(_): {net_ip = 0} [
+        dhcp_tick(_):
+        return(r): r
+    ]
     net_poll_frames(r):
     net_tcp_timers(_):
     dhcp_tick(_):
@@ -459,7 +482,7 @@ sys_ping(r): a [
     mo_arg(host): a 0 ""
     mo_arg(count): a 1 4
     net_ip_parse(ip): host
-    if(_): {ip < 0 || net_how = "none"} [
+    if(_): {ip < 0 || net_ip = 0} [
         bl_err(_): "ping(n): a.b.c.d [count], with a network card"
         return(r): r
     ]
@@ -558,7 +581,10 @@ net_udp_in(r): f off plen src [
 # a socket on port lport (0: a free one) -> the port, or -1 when it is taken
 net_udp_open(r): lport [
     set(r): -1
-    if(_): {net_how = "none"} [ return(r): r ]
+    if(_): {net_ip = 0} [
+        dhcp_tick(_):
+        if(_): {net_ip = 0} [ return(r): r ]
+    ]
     if(_): {lport = 0} [
         set(lport): net_port
         set(net_port): {net_port + 1}
@@ -1086,7 +1112,9 @@ sys_socket_bind(r): a [
     mo_arg(port): a 2 0
     net_sock(s): h
     typeof(t): s
-    if(_): {t != "btree" || net_how = "none"} [ return(r): r ]
+    if(_): {t != "btree"} [ return(r): r ]
+    dhcp_tick(_):
+    if(_): {net_ip = 0} [ return(r): r ]
     typeof(tp): port
     if(_): {tp != "integer"} [ return(r): r ]
     btput(_): s "lport" port
@@ -1261,7 +1289,12 @@ sys_socket_connect(r): a [
     mo_arg(port): a 2 0
     net_sock(s): h
     typeof(t): s
-    if(_): {t != "btree" || net_how = "none"} [ return(r): r ]
+    if(_): {t != "btree"} [ return(r): r ]
+    if(_): {net_ip = 0 && dhcp_state = "none" && net_dhcp_on = false} [
+        net_wait_link(_): 200
+    ]
+    dhcp_tick(_):
+    if(_): {net_ip = 0} [ return(r): r ]
     net_resolve(ip): host
     if(_): {ip < 0} [
         concat(m): host ": could not resolve an IPv4 address"
