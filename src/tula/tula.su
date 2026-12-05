@@ -2321,7 +2321,32 @@ tula_app_wheel(result): canvas x y direction [
 ]
 
 tula_app_key(result): window key [
+    set(result): 0
+    if(_): {key = 341 || key = 345} [
+        set(tula_clip_ctrl): true!
+        return(result): result
+    ]
+    set(ctrl): tula_clip_ctrl?
+    if(_): {ctrl && (key = 67 || key = 88 || key = 86)} [
+        getfocus(focus): window
+        set(field): tula_path?
+        getenv(os): "OS"
+        if(_): {os = "Moscow" && focus != field} [
+            uilock(_):
+            tula_label_clipboard(_): key
+            uiunlock(_):
+        ]
+        return(result): result
+    ]
     tulakey(_): window key
+]
+
+tula_app_keyup(r): window key [
+    if(_): {key = 341 || key = 345} [ set(tula_clip_ctrl): false! ]
+]
+
+tula_app_focus(r): window focused [
+    if(_): {focused = 0} [ set(tula_clip_ctrl): false! ]
 ]
 
 init(result): arg_count arg_values [
@@ -2343,7 +2368,10 @@ init(result): arg_count arg_values [
     on(_): canvas "pointer" "tula_app_pointer"
     on(_): canvas "menu" "tula_app_menu"
     on(_): canvas "wheel" "tula_app_wheel"
+    set(tula_clip_ctrl): false!
     on(_): window "key" "tula_app_key"
+    on(_): window "keyup" "tula_app_keyup"
+    on(_): window "focus" "tula_app_focus"
     try(_): "tula_scope_on" canvas
     set(_tla_fast): tula_fast?
     if(_): {_tla_fast = false} [

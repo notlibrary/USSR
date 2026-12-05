@@ -181,6 +181,19 @@ VGA (the Bochs VBE Kremlin draws on, on PCI) and ACPI are there, so the
 desktop runs and Ctrl-D powers Bochs off. Bochs is a slower machine than
 QEMU: the boot takes some seconds more.
 
+### Desktop clipboard
+
+The clipboard is shared across Moscow windows until reboot. Drag over
+text in Mbltishi to copy, then right-click in a terminal to paste.
+Novosibirsk, Siberia and Tula use Ctrl+C, Ctrl+X and Ctrl+V. Siberia shares
+cell ranges as tab-separated text and preserves relative references when
+pasting a range into Siberia. In Tula, copy or cut selected drawing
+labels, then paste and click to place a label. Kremlin uses the same
+shortcuts for files and folders. Ctrl-click to select several objects.
+Copying text replaces the previous file
+selection on the clipboard.
+
+
 ## The ISO
 
 `build/moscow/ussr.iso` holds the same files as the install disk's Belarus root,

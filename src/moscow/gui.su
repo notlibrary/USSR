@@ -588,7 +588,12 @@ sys_pb_set_clipboard(r): a [ gui_native(r): "petersburg_set_clipboard" a ]
 sys_pb_textbox_mode(r): a [ gui_native(r): "petersburg_textbox_mode" a ]
 sys_pb_show(r): a [ gui_native(r): "petersburg_show" a ]
 
+sys_clipboard_write(r): a [ gui_native(r): "desktop_clipboard_write" a ]
+sys_clipboard_read(r): a [ gui_native(r): "desktop_clipboard_read" a ]
+
 gui_syscalls(r): [
+    k_syscall(_): "desktop_clipboard_write" "sys_clipboard_write"
+    k_syscall(_): "desktop_clipboard_read" "sys_clipboard_read"
     set(r): 0
     k_syscall(_): "petersburg_alive" "sys_pb_alive"
     k_syscall(_): "petersburg_button_hint" "sys_pb_button_hint"

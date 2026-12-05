@@ -2317,15 +2317,16 @@ pw_key(r): wd key [
     ]
     elif(_): {key = "ctrl+c" || key = "ctrl+x"} [
         pw_ta_selected(t): wd
-        pb_clipboard_set(_): t
-        if(_): {key = "ctrl+x"} [
+        if(_): {t = ""} [ return(r): 0 ]
+        pb_clipboard_set(saved): t
+        if(_): {key = "ctrl+x" && saved = 0} [
             pw_ta_delete_sel(_): wd
             pw_changed(_): wd
         ]
     ]
     elif(_): {key = "ctrl+v"} [
         pb_clipboard_get(t):
-        pw_ta_insert(_): wd t
+        if(_): {t != ""} [ pw_ta_insert(_): wd t ]
     ]
     elif(_): {key = "enter"} [ pw_ta_insert(_): wd "\n" ]
     elif(_): {key = "backspace"} [
@@ -3422,15 +3423,25 @@ pb_timer_ticks(r): ctl [
     btget(r): ctl "ticks"
 ]
 
-# --- the clipboard: a btree made by the program, so the callbacks it
-# starts share it (the system's clipboard is not reached yet)
+# --- the Moscow desktop clipboard, with a program-local fallback
 pb_clipboard_set(r): text [
+    getenv(os): "OS"
+    if(_): {os = "Moscow"} [
+        desktop_clipboard_write(r): "text" text text
+        return(r): r
+    ]
     if(_): {pb_board = null} [ btree(pb_board): ]
     btput(_): pb_board "text" text
     set(r): 0
 ]
 
 pb_clipboard_get(r): [
+    getenv(os): "OS"
+    if(_): {os = "Moscow"} [
+        desktop_clipboard_read(r): "text"
+        if(_): {r = null} [ set(r): "" ]
+        return(r): r
+    ]
     set(r): ""
     if(_): {pb_board != null} [ btget(r): pb_board "text" "" ]
 ]

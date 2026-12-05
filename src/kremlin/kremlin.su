@@ -1109,6 +1109,7 @@ kremlinopen(r): dir [
     km_slashes(_kop_d): dir
     km_strip_slash(_kop_d): _kop_d
     set(km_dir): _kop_d!
+    km_selection_clear(_):
     set(km_sel): {0 - 1}!
     set(km_panel_focus): {0 - 1}!
     set(km_scroll): 0!
@@ -2813,6 +2814,7 @@ km_draw_icons(r): canvas m hits [
     at(_kdc_h): m 10
     set(_kdc_items): km_items?
     set(_kdc_sel): km_sel?
+    kremlinselection(_kdc_multi):
     set(_kdc_scroll): km_scroll?
     len(_kdc_n): _kdc_items
     set(_kdc_first): {_kdc_scroll * _kdc_rows}
@@ -2828,7 +2830,8 @@ km_draw_icons(r): canvas m hits [
         km_kind(_kdc_kind): _kdc_name
         km_label(_kdc_label): _kdc_name
         km_display(_kdc_label): _kdc_label
-        if(_): {_kdc_i = _kdc_sel} [
+        km_selection_contains(_kdc_marked): _kdc_multi _kdc_name
+        if(_): {_kdc_i = _kdc_sel || _kdc_marked} [
             canvasfill(_): canvas {_kdc_x + 2 * _kdc_s} {_kdc_y + _kdc_s} {_kdc_cw - 4 * _kdc_s} {_kdc_ch - 2 * _kdc_s} KM_SELECT
             canvasrect(_): canvas {_kdc_x + 2 * _kdc_s} {_kdc_y + _kdc_s} {_kdc_cw - 4 * _kdc_s} {_kdc_ch - 2 * _kdc_s} KM_SELECT_LINE
         ]
@@ -3435,7 +3438,12 @@ kremlinclick(r): x y [
         set(_kcl2_items): km_items?
         len(_kcl2_count): _kcl2_items
         km_icon_at(_kcl2_i): x y _kcl2_m _kcl2_scroll _kcl2_count
-        set(km_sel): _kcl2_i!
+        set(ctrl): km_ctrl?
+        if(_): {ctrl && _kcl2_i >= 0} [ km_selection_toggle(_): _kcl2_i ]
+        else(_): [
+            km_selection_clear(_):
+            set(km_sel): _kcl2_i!
+        ]
     ]
     kremlindraw(_):
     uiunlock(_):
@@ -3688,6 +3696,7 @@ km_desktop_key(r): key [
     set(_kdk3_nav): {key = KM_KEY_RIGHT || key = KM_KEY_LEFT || key = KM_KEY_DOWN || key = KM_KEY_UP || key = KM_KEY_HOME || key = KM_KEY_END || key = KM_KEY_PAGE_UP || key = KM_KEY_PAGE_DOWN}
     if(_): {_kdk3_alt && (key = KM_KEY_UP || key = KM_KEY_LEFT)} [ kremlinup(_): ]
     elif(_): _kdk3_nav [
+        km_selection_clear(_):
         km_nav(_kdk3_sel): _kdk3_sel key _kdk3_n _kdk3_rows _kdk3_cols
         set(km_sel): _kdk3_sel!
     ]
@@ -3699,7 +3708,10 @@ km_desktop_key(r): key [
         elif(_): {_kdk3_name != ""} [ kremlinopenname(_kdk3_err): _kdk3_name ]
     ]
     elif(_): {key = KM_KEY_BACKSPACE} [ kremlinup(_): ]
-    elif(_): {key = KM_KEY_ESCAPE} [ set(km_sel): {0 - 1}! ]
+    elif(_): {key = KM_KEY_ESCAPE} [
+        km_selection_clear(_):
+        set(km_sel): {0 - 1}!
+    ]
     elif(_): {key = KM_KEY_F1} [ kremlinaction(_): "help" "" ]
     elif(_): {key = KM_KEY_F2} [
         if(_): {_kdk3_name != ""} [ kremlinaction(_): "rename" _kdk3_name ]
@@ -3724,14 +3736,20 @@ km_desktop_key(r): key [
             set(_kdk3_kiosk): km_kiosk?
             if(_): {_kdk3_kiosk = false} [ kremlinaction(_): "exit" "" ]
         ]
-        elif(_): {(key = 88 || key = 67) && _kdk3_name != ""} [
-            vec(_kdk3_clip): ""
-            push(_): _kdk3_clip _kdk3_name
-            if(_): {key = 88} [ kremlincut(_): _kdk3_clip ]
-            else(_): [ kremlincopy(_): _kdk3_clip ]
-            set(_kdk3_cm): "Copied"
-            if(_): {key = 88} [ set(_kdk3_cm): "Cut" ]
-            km_say(_): _kdk3_cm
+        elif(_): {key = 88 || key = 67} [
+            kremlinselection(_kdk3_clip):
+            len(_kdk3_count): _kdk3_clip
+            if(_): {_kdk3_count = 0 && _kdk3_name != ""} [
+                vec(_kdk3_clip): ""
+                push(_): _kdk3_clip _kdk3_name
+            ]
+            if(_): {key = 88} [ kremlincut(_kdk3_saved): _kdk3_clip ]
+            else(_): [ kremlincopy(_kdk3_saved): _kdk3_clip ]
+            if(_): {_kdk3_saved > 0} [
+                set(_kdk3_cm): "Copied"
+                if(_): {key = 88} [ set(_kdk3_cm): "Cut" ]
+                km_say(_): _kdk3_cm
+            ]
         ]
         elif(_): {key = 86} [ kremlinpaste(_kdk3_err): ]
         elif(_): {key = 90} [ kremlinundo(_kdk3_err): ]

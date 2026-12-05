@@ -10,6 +10,7 @@
 #include "gui/libc.c"
 #include "gui/gl.c"
 #include "gui/glfw.c"
+#include "gui/clipboard.c"
 #include "../../petersburg.c"
 #include "gui/term.c"
 #include "gui/moscow.c"

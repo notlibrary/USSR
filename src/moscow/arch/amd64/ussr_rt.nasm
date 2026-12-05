@@ -73,7 +73,7 @@ OP_JMP          equ 0x30
 OP_HALT         equ 0xf0
 
 MAX_FRAMES      equ 1024
-SYS_MAX         equ 160                 ; kernel commands (k_syscall)
+SYS_MAX         equ 192                 ; kernel commands (k_syscall)
 SYS_AREAS       equ 8                   ; their VM areas: depths kept
 SYS_NAME        equ 32                  ; a name, NUL padded
 SYS_ENTRY       equ 48                  ; name, program, function

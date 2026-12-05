@@ -1333,6 +1333,8 @@ static GLFWwindow *glfw_window_at(int x, int y, int *on_bar)
     return NULL;
 }
 
+static int (*glfw_pointer_filter)(GLFWwindow *, int, int, int, int);
+
 static void glfw_button(int button, int down)
 {
     int bit = 1 << button;
@@ -1347,7 +1349,10 @@ static void glfw_button(int button, int down)
         if (button == 0)
             glfw.dragging = NULL;
         w = glfw.pressed;
-        if (w != NULL && w->mouse_button != NULL)
+        if (w != NULL &&
+            !(glfw_pointer_filter && glfw_pointer_filter(w, button, GLFW_RELEASE,
+                                                        glfw.cursor_x - w->x, glfw.cursor_y - w->y)) &&
+            w->mouse_button != NULL)
             w->mouse_button(w, button, GLFW_RELEASE, glfw_mods());
         if (glfw.buttons == 0)
             glfw.pressed = NULL;
@@ -1370,7 +1375,9 @@ static void glfw_button(int button, int down)
         return;
     }
     glfw.pressed = w;
-    if (w->mouse_button != NULL)
+    if (!(glfw_pointer_filter && glfw_pointer_filter(w, button, GLFW_PRESS,
+                                                    glfw.cursor_x - w->x, glfw.cursor_y - w->y)) &&
+        w->mouse_button != NULL)
         w->mouse_button(w, button, GLFW_PRESS, glfw_mods());
 }
 
@@ -1393,6 +1400,11 @@ static void glfw_move_to(int x, int y)
         glfw.dragging->y = glfw.cursor_y - glfw.drag_dy;
         if (glfw.dragging->y < GLFW_TITLE)
             glfw.dragging->y = GLFW_TITLE;
+    }
+    if ((glfw.buttons & 1) && glfw.pressed && glfw_pointer_filter)
+    {
+        GLFWwindow *w = glfw.pressed;
+        glfw_pointer_filter(w, -1, 0, x - w->x, y - w->y);
     }
     glfw_cursor_event();
 }

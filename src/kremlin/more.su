@@ -381,21 +381,55 @@ _km_clip_set(r): names cut [
         push(_): paths p
         set(i): {i + 1}
     ]
-    set(km_clip): paths!
-    set(km_clip_cut): cut!
     set(r): n
+    if(_): {n = 0} [ return(r): r ]
+    getenv(os): "OS"
+    if(_): {os = "Moscow"} [
+        _km_clip_write(saved): paths cut
+        if(_): {saved != 0} [ set(r): 0 ]
+    ]
+    else(_): [
+        set(km_clip): paths!
+        set(km_clip_cut): cut!
+    ]
+]
+
+_km_clip_write(r): paths cut [
+    vec(payload): ""
+    push(_): payload cut
+    push(_): payload paths
+    encode(data): payload
+    desktop_clipboard_write(r): "kremlin-files" data ""
 ]
 
 kremlinpaste(r): [
     set(r): ""
     set(paths): km_clip?
     set(cut): km_clip_cut?
+    getenv(os): "OS"
+    if(_): {os = "Moscow"} [
+        desktop_clipboard_read(data): "kremlin-files"
+        if(_): {data = null} [ return(r): r ]
+        decode(payload): data
+        typeof(kind): payload
+        if(_): {kind != "vector"} [ return(r): r ]
+        len(count): payload
+        if(_): {count != 2} [ return(r): r ]
+        at(cut): payload 0
+        at(paths): payload 1
+        typeof(kind): paths
+        if(_): {kind != "vector"} [ return(r): r ]
+    ]
     set(dir): km_dir?
     len(n): paths
+    if(_): {n = 0} [ return(r): r ]
     vec(made): ""
+    vec(remaining): ""
     set(i): 0
     while(_): {i < n} [
         at(from): paths i
+        typeof(kind): from
+        if(_): {kind != "string"} [ return(r): "Invalid clipboard object" ]
         km_base(b): from
         _km_free(to): dir b
         if(_): cut [
@@ -412,6 +446,7 @@ kremlinpaste(r): [
         ]
         if(_): {bad != 0} [
             concat(r): "Could not paste " b
+            push(_): remaining from
         ]
         else(_): [
             vec(pair): ""
@@ -422,14 +457,18 @@ kremlinpaste(r): [
         set(i): {i + 1}
     ]
     if(_): cut [
-        vec(none): ""
-        set(km_clip): none!
+        if(_): {os = "Moscow"} [
+            desktop_clipboard_read(current): "kremlin-files"
+            if(_): {current = data} [ _km_clip_write(_): remaining true ]
+        ]
+        else(_): [ set(km_clip): remaining! ]
     ]
     set(op): "pastecopy"
     if(_): cut [
         set(op): "pastecut"
     ]
-    _km_undo_push(_): op made ""
+    len(changes): made
+    if(_): {changes > 0} [ _km_undo_push(_): op made "" ]
     kremlinrefresh(_):
 ]
 
@@ -515,6 +554,46 @@ kremlinselectmany(r): names [
 
 kremlinselection(r): [
     set(r): km_selection?
+]
+
+km_selection_contains(r): selection name [
+    set(r): false
+    len(n): selection
+    set(i): 0
+    while(_): {i < n} [
+        at(item): selection i
+        if(_): {item = name} [ return(r): true ]
+        set(i): {i + 1}
+    ]
+]
+
+km_selection_toggle(r): index [
+    set(items): km_items?
+    at(name): items index
+    kremlinselection(selection):
+    len(n): selection
+    if(_): {n = 0} [
+        kremlinselected(current):
+        if(_): {current != ""} [ push(_): selection current ]
+    ]
+    vec(kept): ""
+    set(found): false
+    len(n): selection
+    set(i): 0
+    while(_): {i < n} [
+        at(item): selection i
+        if(_): {item = name} [ set(found): true ]
+        else(_): [ push(_): kept item ]
+        set(i): {i + 1}
+    ]
+    if(_): {found = false} [ push(_): kept name ]
+    set(km_selection): kept!
+    set(km_sel): -1!
+]
+
+km_selection_clear(r): [
+    vec(empty): ""
+    set(km_selection): empty!
 ]
 
 kremlintrashselection(r): [
