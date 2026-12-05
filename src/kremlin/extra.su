@@ -313,9 +313,11 @@ kmx_hover(r): x y [
     km_hit(tag): x y
     if(_): {x < 0 || y < 0} [ set(tag): "" ]
     set(old): km_hover?
-    set(changed): {tag != old}
     set(km_hover): tag!
     set(popup): km_popup?
+    # Only the Start button, Trash, and a newly highlighted menu row
+    # change what is drawn when the pointer moves.
+    set(changed): {tag != old && (tag = "trash" || old = "trash" || (popup != "start" && (tag = "start" || old = "start")))}
     km_starts_with(isitem): tag "item:"
     if(_): {popup != "" && popup != "calendar" && isitem} [
         len(n): tag

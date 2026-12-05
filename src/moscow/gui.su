@@ -523,6 +523,7 @@ sys_pb_button_hint(r): a [ gui_native(r): "petersburg_button_hint" a ]
 sys_pb_button_icon(r): a [ gui_native(r): "petersburg_button_icon" a ]
 sys_pb_canvas_arc(r): a [ gui_native(r): "petersburg_canvas_arc" a ]
 sys_pb_canvas_back(r): a [ gui_native(r): "petersburg_canvas_back" a ]
+sys_pb_canvas_batch(r): a [ gui_native(r): "petersburg_canvas_batch" a ]
 sys_pb_canvas_circle(r): a [ gui_native(r): "petersburg_canvas_circle" a ]
 sys_pb_canvas_clear(r): a [ gui_native(r): "petersburg_canvas_clear" a ]
 sys_pb_canvas_count(r): a [ gui_native(r): "petersburg_canvas_count" a ]
@@ -593,6 +594,7 @@ gui_syscalls(r): [
     k_syscall(_): "petersburg_button_icon" "sys_pb_button_icon"
     k_syscall(_): "petersburg_canvas_arc" "sys_pb_canvas_arc"
     k_syscall(_): "petersburg_canvas_back" "sys_pb_canvas_back"
+    k_syscall(_): "petersburg_canvas_batch" "sys_pb_canvas_batch"
     k_syscall(_): "petersburg_canvas_circle" "sys_pb_canvas_circle"
     k_syscall(_): "petersburg_canvas_clear" "sys_pb_canvas_clear"
     k_syscall(_): "petersburg_canvas_count" "sys_pb_canvas_count"

@@ -113,6 +113,7 @@ typedef struct petersburg_widget
     size_t keep_count;  /* canvaskeep: shapes up to here stay on canvasback */
     double pen_width;   /* canvaspen: the width of the lines drawn next */
     unsigned long background;
+    int canvas_batch;
     int edge_to_edge; /* a fullscreen window: no margin around widgets */
     int visible;
     int movable;
@@ -1515,6 +1516,12 @@ static void petersburg_render_window(petersburg_widget_t *window)
 
     if (native == NULL || glfwWindowShouldClose(native))
         return;
+    /* Keep the previous window pixels while an application rebuilds a
+       canvas across scheduler slices. Other windows can still redraw. */
+    for (widget = petersburg_widgets; widget != NULL; widget = widget->next)
+        if (widget->parent_id == window->id &&
+            widget->type == PETERSBURG_CANVAS && widget->canvas_batch)
+            return;
     glfwMakeContextCurrent(native);
     glfwGetFramebufferSize(native, &width, &height);
     if (width <= 0 || height <= 0)
@@ -1996,9 +2003,12 @@ static void petersburg_flush_motion(void)
     for (widget = petersburg_widgets; widget != NULL; widget = widget->next)
         if (widget->motion_dirty)
         {
+            int dirty = petersburg_dirty;
             widget->motion_dirty = 0;
             petersburg_queue(widget, widget->motion_callback, 2,
                              widget->motion_x, widget->motion_y, 0);
+            /* Pointer delivery alone does not change retained pixels. */
+            petersburg_dirty = dirty;
         }
 }
 
@@ -4019,6 +4029,21 @@ int ussr_petersburg_dispatch(
             return -1;
         widget->background = 0xFAFAFA;
         *out = ussr_integer(widget->id);
+        return 1;
+    }
+    if (strcmp(name, "petersburg_canvas_batch") == 0)
+    {
+        if (!petersburg_arity(name, value_count, 2) ||
+            !petersburg_expect_integer(values, 0, &id) ||
+            (widget = petersburg_find(id)) == NULL ||
+            widget->type != PETERSBURG_CANVAS ||
+            values[1].type != USSR_BOOLEAN)
+        {
+            fprintf(stderr, "USSR: %s expects a canvas and a boolean\n", name);
+            return -1;
+        }
+        widget->canvas_batch = values[1].data.boolean;
+        *out = ussr_integer(0);
         return 1;
     }
     if (strcmp(name, "petersburg_canvas_clear") == 0)
