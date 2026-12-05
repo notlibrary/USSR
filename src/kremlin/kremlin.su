@@ -3293,6 +3293,7 @@ kremlindraw(r): [
     km_draw_icons(_): _kdw_c _kdw_m _kdw_hits
     kmx_draw_trash(_): _kdw_c _kdw_m _kdw_hits
     km_draw_panel(_): _kdw_c _kdw_m _kdw_hits
+    if(_): _kdw_moscow [ petersburg_canvas_keep(_): _kdw_c ]
     set(_kdw_popup): km_popup?
     if(_): {_kdw_popup = "calendar"} [ km_draw_calendar(_): _kdw_c _kdw_m _kdw_hits ]
     elif(_): {_kdw_popup != ""} [ km_draw_menu(_): _kdw_c _kdw_m _kdw_hits ]

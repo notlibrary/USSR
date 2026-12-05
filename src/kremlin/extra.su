@@ -310,6 +310,19 @@ kmx_trashed_menu(r): name [
 kmx_hover(r): x y [
     set(r): 0
     uilock(_):
+    km_moscow(moscow):
+    set(canvas): km_canvas?
+    if(_): moscow [
+        petersburg_get_canvas_pointer(pos): canvas
+        if(_): {pos >= 0} [
+            set(x): {pos >> 16}
+            set(y): {pos & 65535}
+        ]
+        else(_): [
+            set(x): -1
+            set(y): -1
+        ]
+    ]
     km_hit(tag): x y
     if(_): {x < 0 || y < 0} [ set(tag): "" ]
     set(old): km_hover?
@@ -319,17 +332,30 @@ kmx_hover(r): x y [
     # change what is drawn when the pointer moves.
     set(changed): {tag != old && (tag = "trash" || old = "trash" || (popup != "start" && (tag = "start" || old = "start")))}
     km_starts_with(isitem): tag "item:"
-    if(_): {popup != "" && popup != "calendar" && isitem} [
-        len(n): tag
-        slice(is): tag 5 {n - 5}
-        str_to_number(i): is
+    set(menu_changed): false
+    set(dialog): km_dialog?
+    if(_): {popup != "" && popup != "calendar" && dialog = ""} [
+        set(i): -1
+        if(_): isitem [
+            len(n): tag
+            slice(is): tag 5 {n - 5}
+            str_to_number(i): is
+        ]
         set(sel): km_popup_sel?
         if(_): {i != sel} [
             set(km_popup_sel): i!
-            set(changed): true
+            set(menu_changed): true
         ]
     ]
-    if(_): changed [ kremlindraw(_): ]
+    if(_): {changed || (menu_changed && moscow = false)} [ kremlindraw(_): ]
+    elif(_): menu_changed [
+        set(metrics): km_metrics?
+        vec(hits): ""
+        petersburg_canvas_batch(_): canvas true
+        petersburg_canvas_back(_): canvas
+        km_draw_menu(_): canvas metrics hits
+        petersburg_canvas_batch(_): canvas false
+    ]
     uiunlock(_):
 ]
 
