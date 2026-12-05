@@ -156,6 +156,8 @@ EXTRA_DIST = \
 	ryazan/box.uno \
 	ryazan/docs/API.md \
 	ryazan/examples/hello.su \
+	ryazan/http.su \
+	ryazan/stream.su \
 	ryazan/ryazan.su \
 	ryazan/tests/TESTPLAN.md \
 	siberia/CHANGELOG.md \

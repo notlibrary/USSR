@@ -376,9 +376,9 @@ sys_fsck(r): a [
 # --- files by handle, as the hosted ussr has them: open_file gives a
 # number, read_line, read_file and write_file use it, close_file ends it.
 # Reading takes the file's text when it is opened; what is written is
-# kept and goes onto the disk when the handle is closed. mo_files maps
-# each open handle to a btree of path, write (opened "w" or "a"), text,
-# pos and changed; "next" is the next handle.
+# kept until close, except exclusive binary writes, which write in place.
+# mo_files maps each handle to its path, access mode and write state.
+# "next" is the next handle.
 
 mo_file(r): h [
     set(r): null
@@ -408,6 +408,15 @@ sys_open_file(r): a [
     ]
     bl_is_dir(d): fs path
     if(_): d [ return(r): r ]
+    set(exclusive): {mode = "wbx"}
+    if(_): exclusive [
+        bl_exists(exists): fs path
+        if(_): exists [ return(r): r ]
+        bl_create(ino): fs path "f"
+        if(_): {ino = 0} [ return(r): r ]
+        mo_sync(saved): fs
+        if(_): {saved != 0} [ return(r): r ]
+    ]
     set(text): ""
     if(_): {w < 0} [
         bl_exists(e): fs path
@@ -422,6 +431,7 @@ sys_open_file(r): a [
     btput(_): f "text" text
     btput(_): f "pos" 0
     btput(_): f "changed" {w >= 0}
+    btput(_): f "exclusive" exclusive
     btput(_): mo_files r f
 ]
 
@@ -480,6 +490,22 @@ sys_write_file(r): a [
     if(_): {wr = false} [ return(r): r ]
     mo_arg(data): a 1 ""
     typeof(td): data
+    btget(exclusive): f "exclusive"
+    if(_): exclusive [
+        mo_fs(fs):
+        if(_): {fs = null} [ return(r): r ]
+        if(_): {td != "string" && td != "vector"} [ encode(data): data ]
+        if(_): {td != "vector"} [ text_bytes(data): data ]
+        btget(path): f "path"
+        account_mutate(ok): fs path false
+        if(_): {ok = false} [ return(r): -1 ]
+        btget(pos): f "pos"
+        bl_pwrite(r): fs path pos data
+        mo_sync(saved): fs
+        if(_): {saved != 0} [ return(r): -1 ]
+        if(_): {r >= 0} [ btput(_): f "pos" {pos + r} ]
+        return(r): r
+    ]
     if(_): {td != "string"} [ encode(data): data ]
     btget(text): f "text"
     concat(text): text data
@@ -496,6 +522,8 @@ sys_close_file(r): a [
     typeof(tf): f
     if(_): {tf != "btree"} [ return(r): r ]
     btdel(_): mo_files h
+    btget(exclusive): f "exclusive"
+    if(_): exclusive [ return(r): 0 ]
     set(r): 0
     btget(changed): f "changed"
     if(_): changed [

@@ -10,7 +10,8 @@
 #                [name, value] pairs, or ""
 #       body:    a string, a vector of strings (sent chunked), or ""
 #       opts:    a btree (or null) with any of
-#         timeout          seconds for the whole exchange (0: none)
+#         timeout          seconds for the exchange (0: none)
+#         stream           return a binary body reader after the headers
 #         connect_timeout  milliseconds for the TCP connect (30000)
 #         max_redirects    redirects to follow (5; 0 to return the 3xx)
 #         retries          extra attempts on failure, 429 or 503 (0)
@@ -57,6 +58,7 @@
 #                                           suite, status, HSTS and server
 $once
 $include "ryazan.su"
+$include "stream.su"
 $include "../libs/strings.su"
 $include "../libs/encoding.su"
 $include "../libs/json.su"
@@ -208,6 +210,7 @@ _rzh_send(r): conn text [
 _rzh_recv(r): conn max deadline [
     btget(sock): conn "sock"
     btget(tls): conn "tls"
+    btget(on_idle): conn "on_idle" ""
     btget(binary): conn "binary"
     set(r): null
     set(go): true
@@ -251,6 +254,7 @@ _rzh_recv(r): conn max deadline [
                 set(go): false
             ]
             else(_): [
+                if(_): {on_idle != ""} [ try(_): on_idle ]
                 sleep(_): 10
             ]
         ]
@@ -733,6 +737,8 @@ _rzh_read_body(r): conn resp method deadline [
 
 _rzh_once(r): method u lines body opts deadline [
     _rzo(keepalive): opts "keepalive" false
+    _rzo(stream): opts "stream" false
+    if(_): stream [ set(keepalive): false ]
     _rzo(binary): opts "binary" false
     _rzo(agent): opts "user_agent" "ussr-ryazan"
     _rzo(body_file): opts "body_file" ""
@@ -840,7 +846,19 @@ _rzh_once(r): method u lines body opts deadline [
         _rzh_fail(r): "sending the request failed"
         return(r): r
     ]
-    _rzh_read_head(head): conn deadline
+    if(_): stream [
+        _rzh_stream_head(head): conn deadline
+        set(interim): 0
+        set(info): false
+        if(_): {head != null} [ re_test(info): "^HTTP/[^ ]+ 1(00|02|03)( |$)" head ]
+        while(_): {info && interim < 8} [
+            _rzh_stream_head(head): conn deadline
+            set(info): false
+            if(_): {head != null} [ re_test(info): "^HTTP/[^ ]+ 1(00|02|03)( |$)" head ]
+            set(interim): {interim + 1}
+        ]
+    ]
+    else(_): [ _rzh_read_head(head): conn deadline ]
     typeof(htt): head
     if(_): {htt != "string"} [
         _rzh_close(_): conn
@@ -859,6 +877,12 @@ _rzh_once(r): method u lines body opts deadline [
     if(_): {rt != "btree"} [
         _rzh_close(_): conn
         _rzh_fail(r): "malformed status line"
+        return(r): r
+    ]
+    if(_): stream [
+        _rzh_stream_start(total): conn r method
+        btput(_): r "stream" conn
+        btput(_): r "length" total
         return(r): r
     ]
     btput(_): conn "binary" binary
@@ -1015,6 +1039,10 @@ ryazan_fetch(r): method url headers body opts [
                 set(ok_to_wait): {now + wait < deadline}
             ]
             if(_): ok_to_wait [
+                if(_): {rt = "btree"} [
+                    btget(stream): r "stream"
+                    if(_): {stream != null} [ ryazan_stream_close(_): stream ]
+                ]
                 str_from_int(ws): wait
                 concat(m): "retrying in " ws " s"
                 _ryazan_say(_): m
@@ -1053,6 +1081,8 @@ ryazan_fetch(r): method url headers body opts [
             ryazan_resp_header(loc): r "location"
             set(is_redirect): {(code = 301 || code = 302 || code = 303 || code = 307 || code = 308) && loc != ""}
             if(_): {is_redirect && redirects < max_redirects} [
+                btget(stream): r "stream"
+                if(_): {stream != null} [ ryazan_stream_close(_): stream ]
                 ryazan_url_resolve(next): cur loc
                 ryazan_url_parse(nu): next
                 _rzh_origin(o1): u

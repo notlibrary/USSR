@@ -1,0 +1,159 @@
+# Binary HTTP response framing. The connection owns a receive buffer and
+# cursor so bytes fetched with the headers stay available to the body reader.
+$once
+
+_rzh_stream_fill(r): conn deadline [
+    btget(pos): conn "stream_pos" 0
+    btget(data): conn "stream_data"
+    set(r): {data != null}
+    if(_): r [
+        len(n): data
+        set(r): {pos < n}
+        if(_): r [ return(r): r ]
+    ]
+    _rzh_recv(data): conn 16384 deadline
+    btput(_): conn "stream_data" data
+    btput(_): conn "stream_pos" 0
+    set(r): false
+    if(_): {data != null} [
+        len(n): data
+        set(r): {n > 0}
+    ]
+]
+
+_rzh_stream_line(r): conn deadline [
+    set(r): null
+    vec(line): ""
+    set(n): 0
+    set(previous): -1
+    while(_): {n < 65536} [
+        _rzh_stream_fill(ok): conn deadline
+        if(_): {ok = false} [ return(r): r ]
+        btget(data): conn "stream_data"
+        btget(pos): conn "stream_pos"
+        at(b): data pos
+        btput(_): conn "stream_pos" {pos + 1}
+        if(_): {previous = 13 && b = 10} [
+            bytes_text(r): line 0 {n - 1}
+            return(r): r
+        ]
+        push(_): line b
+        set(previous): b
+        set(n): {n + 1}
+    ]
+]
+
+_rzh_stream_head(r): conn deadline [
+    set(r): null
+    set(head): ""
+    btput(_): conn "binary" true
+    while(_): true [
+        _rzh_stream_line(line): conn deadline
+        if(_): {line = null} [ return(r): r ]
+        if(_): {line = ""} [
+            set(r): head
+            return(r): r
+        ]
+        if(_): {head != ""} [ concat(head): head "\r\n" ]
+        concat(head): head line
+        len(n): head
+        if(_): {n > 65536} [ return(r): r ]
+    ]
+]
+
+_rzh_stream_start(r): conn response method [
+    btget(code): response "status"
+    ryazan_resp_header(te): response "transfer-encoding"
+    ryazan_resp_header(cl): response "content-length"
+    str_lower(te): te
+    set(r): -1
+    set(invalid): false
+    if(_): {method = "HEAD" || code = 204 || code = 304 || (code >= 100 && code < 200)} [
+        set(r): 0
+    ]
+    elif(_): {te != ""} [
+        set(invalid): {te != "chunked"}
+    ]
+    elif(_): {cl != ""} [
+        re_test(valid): "^[0-9]+$" cl
+        str_to_int(total): cl 10
+        set(invalid): {valid = false || total = null || total < 0}
+        if(_): {invalid = false} [ set(r): total ]
+    ]
+    btput(_): conn "stream_invalid" invalid
+    btput(_): conn "stream_chunked" {te = "chunked" && r < 0}
+    btput(_): conn "stream_remaining" r
+]
+
+# Returns one payload vector, an empty vector at clean EOF, or null on
+# timeout or invalid/truncated framing. Each call has an idle deadline.
+ryazan_stream_next(r): conn [
+    set(r): null
+    btget(invalid): conn "stream_invalid"
+    if(_): invalid [ return(r): r ]
+    time(now):
+    set(deadline): {now + 30}
+    btget(chunked): conn "stream_chunked"
+    btget(left): conn "stream_remaining"
+    if(_): {chunked && left <= 0} [
+        if(_): {left = 0} [
+            _rzh_stream_line(line): conn deadline
+            if(_): {line != ""} [ return(r): r ]
+        ]
+        _rzh_stream_line(line): conn deadline
+        if(_): {line = null} [ return(r): r ]
+        re_find(parts): "^([0-9a-f]+)(;[^\\r\\n]*)?$" line "i"
+        if(_): {parts = null} [ return(r): r ]
+        at(size): parts 1
+        str_to_int(left): size 16
+        if(_): {left = null || left < 0} [ return(r): r ]
+        if(_): {left = 0} [
+            set(trailers): 0
+            while(_): {trailers < 65536} [
+                _rzh_stream_line(line): conn deadline
+                if(_): {line = null} [ return(r): r ]
+                if(_): {line = ""} [
+                    btput(_): conn "stream_chunked" false
+                    btput(_): conn "stream_remaining" 0
+                    vec(r): ""
+                    return(r): r
+                ]
+                len(n): line
+                set(trailers): {trailers + n + 2}
+            ]
+            return(r): r
+        ]
+    ]
+    if(_): {left = 0} [
+        vec(r): ""
+        return(r): r
+    ]
+    _rzh_stream_fill(ok): conn deadline
+    btget(data): conn "stream_data"
+    if(_): {ok = false} [
+        if(_): {data != null && left < 0 && chunked = false} [ vec(r): "" ]
+        return(r): r
+    ]
+    btget(pos): conn "stream_pos"
+    len(n): data
+    set(count): {n - pos}
+    if(_): {left > 0 && left < count} [ set(count): left ]
+    btput(_): conn "stream_pos" {pos + count}
+    if(_): {left > 0} [ btput(_): conn "stream_remaining" {left - count} ]
+    if(_): {pos = 0 && count = n} [
+        set(r): data
+    ]
+    else(_): [
+        vec(r): ""
+        set(end): {pos + count}
+        while(_): {pos < end} [
+            at(b): data pos
+            push(_): r b
+            set(pos): {pos + 1}
+        ]
+    ]
+]
+
+ryazan_stream_close(r): conn [
+    _rzh_close(r): conn
+]

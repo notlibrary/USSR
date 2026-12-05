@@ -50,6 +50,19 @@ the canvas width and long plain-text lines can scroll horizontally.
 CSS, inline images, and fragment scrolling are outside this version's
 scope. Document previews stop after 512 KiB of source.
 
+## Downloads
+
+Open an HTTP or HTTPS file URL in the address bar or double-click its
+link. Kazan saves HTTP attachments and file types it cannot display to
+`~/Downloads` (`%USERPROFILE%\Downloads` on native Windows). If a filename
+is taken, Kazan adds a number before the extension.
+
+Click **Downloads** on the toolbar to see this session's files, their
+status, bytes received, total size when the server provides it, and
+current transfer speed. You can continue browsing while a download runs.
+An interrupted transfer is marked as failed and its partial file is
+removed.
+
 To check fetch and HTML parsing from the terminal:
 
     ./ussr src/kazan/kazan.su --dump https://example.org/

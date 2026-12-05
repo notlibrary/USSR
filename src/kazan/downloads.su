@@ -1,0 +1,225 @@
+# Kazan's Downloads window and download-to-disk workflow.
+
+kazan_is_download(r): response [
+    btget(code): response "status"
+    set(r): false
+    if(_): {code < 200 || code >= 300 || code = 204 || code = 205 || code = 206} [
+        return(r): r
+    ]
+    ryazan_resp_header(disposition): response "content-disposition"
+    re_test(r): "^attachment(\\s*;|\\s*$)" disposition "i"
+    if(_): r [ return(r): r ]
+    ryazan_resp_header(mime): response "content-type"
+    if(_): {mime != ""} [
+        re_test(document): "^(text/(html|plain)|application/xhtml\\+xml)(\\s*;|\\s*$)" mime "i"
+        set(r): {document = false}
+    ]
+]
+
+kazan_download_decode(r): name [
+    str_replace(name): name "+" "%2B"
+    url_decode(r): name
+    if(_): {r = null} [ set(r): "" ]
+]
+
+kazan_download_name(r): response [
+    ryazan_resp_header(disposition): response "content-disposition"
+    set(name): ""
+    re_find(extended): "(?:^|;)\\s*filename\\*\\s*=\\s*UTF-8'[^']*'([^;]+)" disposition "i"
+    if(_): {extended != null} [
+        at(value): extended 1
+        str_trim(value): value
+        kazan_download_decode(name): value
+    ]
+    if(_): {name = ""} [
+        re_find(quoted): "(?:^|;)\\s*filename\\s*=\\s*\"([^\"]*)\"" disposition "i"
+        if(_): {quoted != null} [ at(name): quoted 1 ]
+        else(_): [
+            re_find(bare): "(?:^|;)\\s*filename\\s*=\\s*([^;\" ]+)" disposition "i"
+            if(_): {bare != null} [ at(name): bare 1 ]
+        ]
+    ]
+    if(_): {name = ""} [
+        btget(url): response "url"
+        ryazan_url_parse(parts): url
+        btget(path): parts "path"
+        re_replace(path): "\\?.*$" path ""
+        re_replace(path): "^.*/" path ""
+        kazan_download_decode(name): path
+    ]
+    # Remove any directory component, then keep the basename portable.
+    re_replace(name): "^.*[/\\\\]" name ""
+    re_replace(name): "[\\x00-\\x1f\\x7f`<>:\"/\\\\|?*]" name "_"
+    re_replace(name): "^[ .]+|[ .]+$" name ""
+    len(n): name
+    if(_): {name = "" || n > 180} [ set(name): "download" ]
+    re_test(reserved): "^(CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³]|CONIN\\$|CONOUT\\$) *(\\.|$)" name "i"
+    set(r): name
+    if(_): reserved [ concat(r): "_" name ]
+]
+
+kazan_download_directory(r): [
+    set(r): ""
+    getenv(os): "OS"
+    getenv(home): "HOME"
+    if(_): {os = "Windows_NT"} [
+        getenv(profile): "USERPROFILE"
+        if(_): {profile != null && profile != ""} [ set(home): profile ]
+    ]
+    if(_): {home = null || home = ""} [ return(r): r ]
+    concat(path): home "/Downloads"
+    is_dir(there): path
+    if(_): {there = 0} [ make_dir(_): path ]
+    is_dir(there): path
+    if(_): there [ set(r): path ]
+]
+
+kazan_download_refresh(r): [
+    set(list): kazan_download_list?
+    alive(alive_list): list
+    if(_): {alive_list = false} [ return(r): 0 ]
+    set(downloads): kazan_downloads?
+    len(n): downloads
+    set(rows): "File name    /    Status    /    Progress    /    Speed"
+    if(_): {n = 0} [ concat(rows): rows "|No downloads this session." ]
+    set(i): 0
+    while(_): {i < n} [
+        at(item): downloads i
+        btget(name): item "name"
+        len(length): name
+        if(_): {length > 48} [
+            utf8_prev(end): name 45
+            slice(name): name 0 end
+            concat(name): name "…"
+        ]
+        btget(status): item "status"
+        btget(received): item "received"
+        btget(total): item "total"
+        btget(speed): item "speed"
+        str_from_int(done): received
+        concat(progress): done " B"
+        if(_): {total >= 0} [
+            str_from_int(size): total
+            concat(progress): done " / " size " B"
+        ]
+        str_from_int(rate): speed
+        concat(rows): rows "|" name "    /    " status "    /    " progress "    /    " rate " B/s"
+        set(i): {i + 1}
+    ]
+    settext(r): list rows
+]
+
+kazan_show_downloads(r): widget [
+    set(window): kazan_download_window?
+    alive(existing): window
+    if(_): {existing = false} [
+        createwindow(window): "Downloads" 760 360
+        listbox(list): window ""
+        pack(_): list true
+        set(kazan_download_window): window!
+        set(kazan_download_list): list!
+        kazan_download_refresh(_):
+    ]
+    show(r): window
+]
+
+# Choose a free final name at completion, since downloads can overlap and
+# something else may have created the original target during the transfer.
+kazan_download_publish(r): tmp dir name [
+    set(r): ""
+    set(stem): name
+    set(ext): ""
+    re_find(parts): "^(.+)(\\.[^.]+)$" name
+    if(_): {parts != null} [
+        at(stem): parts 1
+        at(ext): parts 2
+    ]
+    set(i): 0
+    set(candidate): name
+    while(_): {i < 10000} [
+        concat(path): dir "/" candidate
+        file_exists(taken): path
+        if(_): {taken = false} [
+            rename_path(status): tmp path
+            if(_): {status = 0} [
+                set(r): candidate
+                return(r): r
+            ]
+            file_exists(taken): path
+            if(_): {taken = false} [ return(r): r ]
+        ]
+        set(i): {i + 1}
+        str_from_int(suffix): i
+        concat(candidate): stem " (" suffix ")" ext
+    ]
+]
+
+kazan_download_copy(r): conn handle item [
+    getenv(os): "OS"
+    if(_): {os = "Moscow"} [ btput(_): conn "on_idle" "petersburg_poll_events" ]
+    time(tick):
+    set(sample): 0
+    set(received): 0
+    while(_): true [
+        ryazan_stream_next(chunk): conn
+        if(_): {chunk = null} [ return(r): "Failed: interrupted response" ]
+        len(n): chunk
+        if(_): {n = 0} [ return(r): "Complete" ]
+        write_file(written): handle chunk
+        if(_): {written != n} [ return(r): "Failed: could not write file" ]
+        set(received): {received + n}
+        btput(_): item "received" received
+        time(now):
+        if(_): {now > tick} [
+            str_trunc(rate): {(received - sample) / (now - tick)}
+            btput(_): item "speed" rate
+            set(sample): received
+            set(tick): now
+            kazan_download_refresh(_):
+            if(_): {os = "Moscow"} [ petersburg_poll_events(_): ]
+        ]
+    ]
+]
+
+kazan_download(r): response [
+    btget(conn): response "stream"
+    btget(total): response "length"
+    kazan_download_name(name): response
+    btree(item):
+    btput(_): item "name" name
+    btput(_): item "total" total
+    btput(_): item "received" 0
+    btput(_): item "speed" 0
+    btput(_): item "status" "Downloading"
+    set(downloads): kazan_downloads?
+    push(_): downloads item
+    kazan_download_refresh(_):
+    kazan_download_directory(dir):
+    set(status): "Failed: could not open Downloads folder"
+    if(_): {dir != ""} [
+        random64(id):
+        str_from_int_base(id): {id & 0x7fffffffffffffff} 16
+        concat(tmp): dir "/.kazan-" id ".part"
+        open_file(handle): tmp "wbx"
+        set(status): "Failed: could not create file"
+        if(_): {handle >= 0} [
+            kazan_download_copy(status): conn handle item
+            close_file(closed): handle
+            if(_): {status = "Complete"} [
+                set(status): "Failed: could not save file"
+                if(_): {closed = 0} [
+                    kazan_download_publish(saved): tmp dir name
+                    if(_): {saved != ""} [
+                        btput(_): item "name" saved
+                        set(status): "Complete"
+                    ]
+                ]
+            ]
+            if(_): {status != "Complete"} [ remove_file(_): tmp ]
+        ]
+    ]
+    ryazan_stream_close(_): conn
+    btput(_): item "speed" 0
+    btput(_): item "status" status
+    kazan_download_refresh(r):
+]
