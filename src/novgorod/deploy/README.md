@@ -19,15 +19,16 @@ It takes a few minutes the first time. What it does:
 1. Installs the build tools, OpenSSL headers, PostgreSQL and curl with apt.
 2. Updates the checkout to `main` (`BRANCH=...` for another branch, or
    `BRANCH=` to leave it alone), builds `ussr` with TLS and runs Dubna's and
-   Novgorod's tests. It stops if any fail.
+   Novgorod's tests. It precompiles Novgorod and the Omsk code it includes
+   into `build/novgorod/novgorod.ru`.
 3. Creates the PostgreSQL role `novgorod` with a random password, kept in
    `~/.novgorod/db.env` (mode 600), and the database `novgorod` that it owns.
    Running the script again keeps both.
 4. Installs and starts the systemd service `novgorod`:
-   `ussr src/novgorod/novgorod.su --http --host 127.0.0.1 --port 8480
+   `ussr build/novgorod/novgorod.ru --trust-proxy --http --host 127.0.0.1 --port 8480
    --prefix /board --data ~/novgorod-data --db "host=127.0.0.1 ..."`, with the
    password passed in the environment rather than on the command line.
-5. Enables `mod_proxy` and `mod_proxy_http`, writes
+5. Enables `mod_proxy`, `mod_proxy_http`, and `mod_headers`, writes
    `/etc/apache2/conf-available/novgorod.conf`, enables it, checks the
    configuration and reloads Apache.
 
@@ -41,6 +42,24 @@ background instead of as a service).
 
 Boards are in `~/novgorod-data/boards.txt`; edit it and
 `sudo systemctl restart novgorod`.
+
+## Moderation
+
+Add `NOVGOROD_ADMIN_HASH` to `~/.novgorod/db.env` with the hex SHA-256
+of your moderator password, then restart `novgorod`. Open
+`https://<your host>/board/mod` directly. The board navigation has no
+moderator link. Use **Delete post** or **Delete post and ban**.
+
+For bans, Apache replaces the client address header before forwarding
+to the loopback listener. Novgorod stores a keyed identifier in
+`mod.log`. Keep the generated `NOVGOROD_BAN_KEY` in `db.env` across
+updates. Posts created before address recording was enabled can be
+deleted. Delete-and-ban requires a recorded client. Clients that share
+an IP address share the ban.
+
+With `SKIP_APACHE=1`, the deploy script leaves proxy trust disabled.
+Only enable `--trust-proxy` behind a trusted proxy that overwrites
+`X-Novgorod-Client`.
 
 ## When it does not come up
 

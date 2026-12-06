@@ -60,6 +60,9 @@ fi
 
 say "build"
 make -f ussr-ubuntu.mk -j"$(nproc)" RYAZAN_REQUIRE_TLS=1 ussr >/dev/null
+mkdir -p build/novgorod
+USSR_KIEV= ./ussr -c src/novgorod/novgorod.su build/novgorod/novgorod.ru.tmp
+mv build/novgorod/novgorod.ru.tmp build/novgorod/novgorod.ru
 USSR_KIEV= ./ussr -e 'tls_backend(b): print(_): b'
 USSR_KIEV= ./ussr tests/dubna_test.su | grep -c '^PASS' | sed 's/$/ dubna checks passed/'
 if USSR_KIEV= ./ussr tests/dubna_test.su | grep -q '^FAIL'; then
@@ -84,6 +87,11 @@ if [ ! -f "$ENV_FILE" ]; then
     umask 077
     printf 'PGPASSWORD=%s\n' "$DB_PASSWORD" > "$ENV_FILE"
 fi
+if ! grep -q '^NOVGOROD_BAN_KEY=.' "$ENV_FILE"; then
+    BAN_KEY=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+    printf 'NOVGOROD_BAN_KEY=%s\n' "$BAN_KEY" >> "$ENV_FILE"
+fi
+chmod 600 "$ENV_FILE"
 DB_PASSWORD=$(sed -n 's/^PGPASSWORD=//p' "$ENV_FILE")
 if sudo -u postgres psql -qtAc "select 1 from pg_roles where rolname = '$DB_USER'" | grep -q 1; then
     sudo -u postgres psql -q -c "alter role $DB_USER with login password '$DB_PASSWORD'"
@@ -101,7 +109,11 @@ PGPASSWORD=$DB_PASSWORD psql -h 127.0.0.1 -U "$DB_USER" -d "$DB_NAME" -qtAc 'sel
 echo "database $DB_NAME, role $DB_USER, password in $ENV_FILE"
 
 mkdir -p "$DATA"
-COMMAND="$REPO/ussr src/novgorod/novgorod.su --http --host 127.0.0.1 --port $PORT --prefix $PREFIX --data $DATA --db"
+PROXY_FLAG=""
+if [ "${SKIP_APACHE:-}" != 1 ]; then
+    PROXY_FLAG="--trust-proxy"
+fi
+COMMAND="$REPO/ussr build/novgorod/novgorod.ru $PROXY_FLAG --http --host 127.0.0.1 --port $PORT --prefix $PREFIX --data $DATA --db"
 
 if [ "${NO_SYSTEMD:-}" != 1 ]; then
     say "service novgorod"
@@ -125,7 +137,7 @@ echo "Novgorod answers on 127.0.0.1:$PORT"
 if [ "${SKIP_APACHE:-}" != 1 ]; then
     say "Apache"
     command -v apache2ctl >/dev/null || fail "Apache is not installed (SKIP_APACHE=1 to skip)"
-    sudo a2enmod -q proxy proxy_http >/dev/null
+    sudo a2enmod -q proxy proxy_http headers >/dev/null
     sed -e "s#@PREFIX@#$PREFIX#g" -e "s#@PORT@#$PORT#g" \
         "$REPO/src/novgorod/deploy/apache-novgorod.conf" | sudo tee /etc/apache2/conf-available/novgorod.conf >/dev/null
     sudo a2enconf -q novgorod >/dev/null

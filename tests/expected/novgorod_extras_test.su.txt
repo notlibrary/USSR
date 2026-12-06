@@ -51,12 +51,17 @@ PASS locked thread page
 PASS mod deletes a thread
 PASS mod log
 PASS mod log hides passwords
+PASS tracked client can post
+PASS delete and ban succeeds
+PASS delete and ban removes the post
+PASS banned client receives 403
+PASS ban survives restart
 PASS lock survives a restart
 PASS sticky of a deleted thread kept harmlessly
 PASS report still open after restart
 PASS export count
 PASS export files
-58 passed, 0 failed
+63 passed, 0 failed
 
 --- stderr ---
 

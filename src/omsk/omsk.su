@@ -2193,6 +2193,8 @@ omsk_encode(r): rgb w h [
                         set(sy): {h - 1}
                     ]
                     vec(f): ""
+                    set(first): 0
+                    set(flat): true
                     set(x): 0
                     while(_): {x < 8} [
                         set(sx): {bx * 8 + x}
@@ -2200,8 +2202,18 @@ omsk_encode(r): rgb w h [
                             set(sx): {w - 1}
                         ]
                         at(s): plane {sy * w + sx}
+                        if(_): {x = 0} [ set(first): s ]
+                        elif(_): {s != first} [ set(flat): false ]
                         push(_): f s
                         add(x): x 1
+                    ]
+                    # The seven AC basis rows sum to zero. For a
+                    # constant row its DC term is the only nonzero one.
+                    if(_): flat [
+                        push(_): t {11584 * first}
+                        omsk_append(_): t '[0,0,0,0,0,0,0]'
+                        add(y): y 1
+                        continue(_): ""
                     ]
                     set(u): 0
                     while(_): {u < 8} [

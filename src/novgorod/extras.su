@@ -46,6 +46,10 @@ nv_extras_setup(r): [
     btree(reports):
     btree(pw):
     btree(banimg):
+    btree(authors):
+    btree(banned):
+    btput(_): nv_mod "authors" authors
+    btput(_): nv_mod "banned" banned
     vec(log): ""
     btput(_): nv_mod "locks" locks
     btput(_): nv_mod "sticky" sticky
@@ -125,6 +129,16 @@ nv_mod_apply(r): line replaying [
     elif(_): {action = "banimg"} [
         btput(_): banimg first true
     ]
+    elif(_): {action = "author"} [
+        btget(authors): nv_mod "authors"
+        btput(_): authors no rest
+    ]
+    elif(_): {action = "delete-ban"} [
+        btget(banned): nv_mod "banned"
+        btput(_): banned rest true
+        btdel(_): reports no
+        if(_): {replaying = false} [ nv_delete_post(_): no ]
+    ]
     elif(_): {action = "delete"} [
         btdel(_): reports no
         if(_): {replaying = false} [
@@ -132,7 +146,7 @@ nv_mod_apply(r): line replaying [
         ]
     ]
     # the public log: moderation actions, not reports or passwords
-    if(_): {action != "report" && action != "pw"} [
+    if(_): {action != "report" && action != "pw" && action != "author"} [
         vec(entry): ""
         str_to_int(tn): t 10
         push(_): entry tn
@@ -151,11 +165,14 @@ nv_mod_record(r): action arg [
     set(r): {0 - 1}
     if(_): {h >= 0} [
         concat(text): line "\n"
-        write_file(_): h text
-        close_file(_): h
-        set(r): 0
+        len(n): text
+        write_file(written): h text
+        close_file(closed): h
+        if(_): {written = n && closed = 0} [
+            nv_mod_apply(_): line false
+            set(r): 0
+        ]
     ]
-    nv_mod_apply(_): line false
 ]
 
 nv_mod_load(r): [
@@ -280,11 +297,7 @@ nv_delete_post(r): no [
     concat(name): nos ".post"
     nv_path(f): "posts/" name
     remove_file(_): f
-    concat(name): nos ".svg"
-    nv_path(f): "img/" name
-    remove_file(_): f
-    nv_path(f): "thumbs/" name
-    remove_file(_): f
+    nv_remove_media(_): p
     set(r): true
 ]
 
@@ -480,15 +493,18 @@ nv_post_json(r): p [
     btput(_): r "subject" subject
     btput(_): r "text" text
     if(_): {image != ""} [
-        nv_s(nos): no
         btree(img):
         getf(iw): p "iw"
         getf(ih): p "ih"
-        btput(_): img "type" image
         btput(_): img "width" iw
         btput(_): img "height" ih
-        concat(u): nv_prefix "/i/" nos ".svg"
-        concat(tu): nv_prefix "/t/" nos ".svg"
+        nv_media(media): p
+        at(original): media 0
+        at(thumb): media 1
+        at(mime): media 2
+        btput(_): img "type" mime
+        concat(u): nv_prefix "/i/" original
+        concat(tu): nv_prefix "/t/" thumb
         btput(_): img "url" u
         btput(_): img "thumb" tu
         btput(_): r "image" img
@@ -818,7 +834,9 @@ nv_gallery(r): board no [
             nv_s(ps): pno
             nv_s(tws): tw
             nv_s(ths): th
-            concat(body): body "<a href=\"" turl "#p" ps "\"><img src=\"" nv_prefix "/t/" ps ".svg\" width=\"" tws "\" height=\"" ths "\" alt=\"image of post " ps "\" loading=\"lazy\"></a> "
+            nv_media(media): p
+            at(thumb): media 1
+            concat(body): body "<a href=\"" turl "#p" ps "\"><img src=\"" nv_prefix "/t/" thumb "\" width=\"" tws "\" height=\"" ths "\" alt=\"image of post " ps "\" loading=\"lazy\"></a> "
             set(count): {count + 1}
         ]
         set(i): {i + 1}
@@ -1065,6 +1083,29 @@ nv_is_admin(r): request [
     ]
 ]
 
+# Only a configured reverse proxy can supply the client address. Persist
+# a keyed identifier, never the clear-text address.
+nv_post_author(r): request [
+    set(r): ""
+    if(_): {nv_trust_proxy = false} [ return(r): r ]
+    getenv(key): "NOVGOROD_BAN_KEY"
+    if(_): {key = null || key = ""} [ return(r): r ]
+    uk_request_header(addr): request "x-novgorod-client"
+    re_test(valid): "^[0-9a-f:.]{2,45}$" addr "i"
+    if(_): valid [
+        str_lower(addr): addr
+        hmac_sha256(mac): key addr
+        base64url_encode(r): mac
+    ]
+]
+
+nv_mod_html(r): title body [
+    nv_page(html): title body
+    nv_html_headers(headers):
+    concat(headers): headers "X-Robots-Tag: noindex, nofollow\n"
+    uk_response_ex(r): "200 OK" "text/html; charset=utf-8" headers html
+]
+
 nv_mod_page(r): request [
     if(_): {nv_admin_hash = ""} [
         nv_error(r): "404 Not Found" "Moderation is off (start with --admin-hash)."
@@ -1073,7 +1114,7 @@ nv_mod_page(r): request [
     nv_is_admin(admin): request
     if(_): {admin = false} [
         concat(body): "<section class=\"notice\"><h1>Moderators</h1><form action=\"" nv_prefix "/mod/login\" method=\"post\"><input type=\"password\" name=\"password\" placeholder=\"password\" required> <button type=\"submit\">Log in</button></form></section>\n"
-        nv_html(r): "200 OK" "Moderators" body
+        nv_mod_html(r): "Moderators" body
         return(r): r
     ]
     set(body): "<section class=\"notice\"><h1>Report queue</h1>"
@@ -1092,8 +1133,8 @@ nv_mod_page(r): request [
         concat(body): body "<p><a href=\"" nv_prefix "/p/" ns "\">No. " ns "</a>: " re "</p>"
         set(i): {i + 1}
     ]
-    concat(body): body "</section><section class=\"notice\"><h1>Act</h1><form action=\"" nv_prefix "/mod/act\" method=\"post\"><input name=\"no\" placeholder=\"post number\" required> <select name=\"action\"><option>delete</option><option>lock</option><option>unlock</option><option>sticky</option><option>unsticky</option><option>resolve</option><option>banimg</option></select> <button type=\"submit\">Do it</button></form><p><a href=\"" nv_prefix "/mod/log\">moderation log</a></p></section>\n"
-    nv_html(r): "200 OK" "Moderation" body
+    concat(body): body "</section><section class=\"notice\"><h1>Moderate a post</h1><form action=\"" nv_prefix "/mod/act\" method=\"post\"><label>Post number <input name=\"no\" inputmode=\"numeric\" required></label> <button name=\"action\" value=\"delete\">Delete post</button> <button name=\"action\" value=\"delete-ban\">Delete post and ban</button></form></section>"
+    nv_mod_html(r): "Moderation" body
 ]
 
 nv_mod_login(r): request [
@@ -1107,7 +1148,7 @@ nv_mod_login(r): request [
     ]
     _nv_admin_cookie_value(v):
     concat(headers): "Set-Cookie: nvmod=" v "; Path=" nv_prefix "/mod; HttpOnly; SameSite=Strict"
-    if(_): nv_tls [
+    if(_): {nv_tls || nv_trust_proxy} [
         concat(headers): headers "; Secure"
     ]
     concat(location): nv_prefix "/mod"
@@ -1125,26 +1166,62 @@ nv_mod_act(r): request [
     btget(nos): f "no" ""
     btget(action): f "action" ""
     nv_int(no): nos
-    set(known): {action = "delete" || action = "lock" || action = "unlock" || action = "sticky" || action = "unsticky" || action = "resolve" || action = "banimg"}
+    set(known): {action = "delete" || action = "delete-ban" || action = "lock" || action = "unlock" || action = "sticky" || action = "unsticky" || action = "resolve" || action = "banimg"}
     if(_): {no = null || known = false} [
         nv_error(r): "400 Bad Request" "A post number and an action, please."
         return(r): r
     ]
     nv_s(ns): no
-    if(_): {action = "banimg"} [
-        nv_s(nos2): no
-        concat(iname): nos2 ".svg"
+    if(_): {action = "delete" || action = "delete-ban"} [
+        nv_find_post(post): no
+        set(alive): false
+        if(_): {post != null} [ getf(alive): post "alive" ]
+        if(_): {alive = false} [
+            nv_error(r): "404 Not Found" "That post is gone."
+            return(r): r
+        ]
+        set(arg): ns
+        if(_): {action = "delete-ban"} [
+            btget(authors): nv_mod "authors"
+            btget(author): authors no ""
+            if(_): {author = ""} [
+                nv_error(r): "409 Conflict" "This post has no recorded client. Use Delete post instead."
+                return(r): r
+            ]
+            concat(arg): ns " " author
+        ]
+        nv_mod_record(saved): action arg
+        if(_): {saved != 0} [
+            nv_error(r): "500 Internal Server Error" "Moderation could not be saved."
+            return(r): r
+        ]
+    ]
+    elif(_): {action = "banimg"} [
+        nv_find_post(post): no
+        if(_): {post = null} [
+            nv_error(r): "404 Not Found" "That post has no image."
+            return(r): r
+        ]
+        nv_media(media): post
+        at(iname): media 0
         nv_path(f2): "img/" iname
         file_exists(have): f2
         if(_): {have = false} [
             nv_error(r): "404 Not Found" "That post has no image."
             return(r): r
         ]
-        readfile(svg): f2
-        re_find(m): "base64,([A-Za-z0-9+/=]+)" svg
-        typeof(mt): m
-        if(_): {mt = "vector"} [
-            at(b64): m 1
+        nv_ends(legacy): iname ".svg"
+        set(b64): ""
+        if(_): legacy [
+            readfile(svg): f2
+            re_find(m): "base64,([A-Za-z0-9+/=]+)" svg
+            if(_): {m != null} [ at(b64): m 1 ]
+        ]
+        else(_): [
+            read_bytes(bytes): f2
+            if(_): {bytes != null} [ omsk_base64(b64): bytes ]
+        ]
+        if(_): {b64 != ""} [
             _nv_hash_text(ih): b64
             nv_mod_record(_): "banimg" ih
         ]
@@ -1258,7 +1335,9 @@ nv_extra_route(r): method path query request seg [
     if(_): {n = 2 && first = "mod"} [
         at(second): seg 1
         if(_): {second = "log"} [
-            nv_mod_log_page(r):
+            nv_is_admin(admin): request
+            if(_): admin [ nv_mod_log_page(r): ]
+            else(_): [ nv_error(r): "404 Not Found" "That page is gone." ]
         ]
         return(r): r
     ]

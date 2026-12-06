@@ -71,26 +71,18 @@ Names are 1 to 16 lowercase letters or digits. Edit the file and restart.
 
 ## How images work
 
-USSR strings stop at a zero byte, so raw image bytes travel through the
-server as base64:
+The browser sends JPEG or PNG bytes in a base64 form field. Novgorod
+decodes that field and saves the original bytes unchanged, including
+metadata. Omsk validates the image and makes a separate JPEG thumbnail
+that fits within 200 × 200 pixels.
 
-1. When you post, `novgorod.js` draws the picked image onto a canvas, at
-   most 2048 pixels on its longest side, and encodes it as PNG (screenshots
-   and diagrams) or JPEG. Redrawing removes EXIF data (camera, GPS
-   position) and anything hidden after the picture.
-2. It goes to the server as a base64 form field. The server checks the
-   alphabet, the size and the JPEG/PNG signature, then
-   [Omsk](../omsk/) decodes the picture: its real size replaces what the
-   form says, and Omsk shrinks it into 200x200 (same proportions) and
-   encodes that as the thumbnail. A picture Omsk cannot read is refused.
-   This takes up to a few seconds for a 2048-pixel JPEG and about ten for
-   a 2048-pixel PNG; other visitors are served meanwhile.
-3. The image and the thumbnail are stored as SVG files that wrap the
-   base64 in a `data:` URL. Pages show the thumbnail `/t/N.svg`, which
-   opens the whole picture `/i/N.svg`; both are cached forever.
+Originals are served as JPEG or PNG at `/i/TIMESTAMP.ext`. Thumbnails
+are served at `/t/TIMESTAMPs.jpg`. `TIMESTAMP` is Unix time in seconds.
+Additional digits are appended if a name is already taken. Legacy SVG
+attachments still work.
 
-Attaching an image needs JavaScript; text posts work without it. An
-animated GIF keeps its first frame.
+Attaching an image requires JavaScript and a JPEG or PNG the Omsk
+decoder supports. Text posts work without JavaScript.
 
 ## Safety
 
@@ -110,9 +102,9 @@ animated GIF keeps its first frame.
 ## Storage
 
 `DIR/posts/N.post` holds one post: a few `key value` lines, a blank line,
-the text as typed. `DIR/img/N.svg` holds its image and
-`DIR/thumbs/N.svg` its thumbnail (boards from before Omsk have
-`DIR/img/Nt.svg`, which is still served), `DIR/seq` the next post number. A new number is taken by
+the text as typed. `DIR/img/TIMESTAMP.ext` holds the original and
+`DIR/thumbs/TIMESTAMPs.jpg` its thumbnail. Legacy SVG files are still
+served. `DIR/seq` holds the next post number. A new number is taken by
 renaming a temporary file to `posts/N.post`, which never replaces an
 existing file, so two posts can never share a number. Boards keep 100
 threads; the thread bumped longest ago is deleted, with its files, when a
@@ -147,7 +139,7 @@ ussr src/novgorod/novgorod.su --kvdb forum.kv
 |------|-|
 | `novgorod.su` | the server: storage, forms, pages, routes |
 | `markup.su` | Novgorod markup to safe HTML |
-| `static/novgorod.js` | image re-encoding, quoting, previews, image expansion |
+| `static/novgorod.js` | image upload, quoting, previews, image expansion |
 | `static/novgorod.css` | the look, light and dark |
 | `docs/API.md` | functions for embedding and testing |
 | `docs/MARKUP.md` | the markup reference |
