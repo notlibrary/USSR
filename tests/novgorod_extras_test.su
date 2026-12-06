@@ -307,12 +307,48 @@ mod_checks(r): [
     fetch(gone): "/c/res/3" ""
     status(code): gone
     assert_eq(_): "mod deletes a thread" code "404"
-    fetch(log): "/mod/log" ""
+    fetch(log): "/mod/log" ch
     has(_): "mod log" log "delete 3"
     lacks(_): "mod log hides passwords" log "pw "
+    set(nv_trust_proxy): true
+    setenv(_): "NOVGOROD_BAN_KEY" "novgorod-test-key"
+    vec(fields): ""
+    push(_): fields "board"
+    push(_): fields "c"
+    push(_): fields "thread"
+    push(_): fields "0"
+    push(_): fields "text"
+    push(_): fields "a post with a tracked client"
+    form_request(req): "/post" fields "https://localhost:8443" ""
+    str_replace_n(req): req "Host: localhost:8443" "Host: localhost:8443\r\nX-Novgorod-Client: 192.0.2.1" 1
+    nv_handle(resp): "POST" "/post" req
+    status(code): resp
+    assert_eq(_): "tracked client can post" code "303"
+    len(n): nv_posts
+    at(tracked): nv_posts {n - 1}
+    getf(no): tracked "no"
+    nv_s(number): no
+    vec(action): ""
+    push(_): action "no"
+    push(_): action number
+    push(_): action "action"
+    push(_): action "delete-ban"
+    send(resp): "/mod/act" action cookie
+    status(code): resp
+    assert_eq(_): "delete and ban succeeds" code "303"
+    getf(alive): tracked "alive"
+    assert_eq(_): "delete and ban removes the post" alive false
+    nv_handle(resp): "POST" "/post" req
+    status(code): resp
+    assert_eq(_): "banned client receives 403" code "403"
     # a restart replays mod.log
     nv_setup(_):
     nv_open(_): "tests/novgorod_x_tmp"
+    set(nv_trust_proxy): true
+    nv_handle(resp): "POST" "/post" req
+    status(code): resp
+    assert_eq(_): "ban survives restart" code "403"
+    unsetenv(_): "NOVGOROD_BAN_KEY"
     nv_is_locked(still): 1
     assert_true(_): "lock survives a restart" still
     nv_is_sticky(st): 3

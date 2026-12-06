@@ -203,7 +203,18 @@ engine_checks(r): [
     has(_): "thread subject" page "<span class=\"subject\">Pointers</span>"
     has(_): "thread code block" page "<pre class=\"code\" data-lang=\"c\"><code>int *p;</code></pre>"
     has(_): "backlink" page "<span class=\"backlinks\"><a class=\"ref\" href=\"/p/2\" data-ref=\"2\">&gt;&gt;2</a>"
-    has(_): "thumbnail" page "<img src=\"/t/1.svg\" width=\"48\" height=\"36\""
+    nv_find_post(attached): 1
+    nv_media(media): attached
+    at(original): media 0
+    at(thumb): media 1
+    getf(created): attached "time"
+    nv_s(seconds): created
+    concat(expected): seconds ".jpg"
+    eq(_): "timestamp original filename" original expected
+    concat(expected): seconds "s.jpg"
+    eq(_): "timestamp thumbnail filename" thumb expected
+    concat(fragment): "<img src=\"/t/" thumb "\" width=\"48\" height=\"36\""
+    has(_): "thumbnail" page fragment
     has(_): "reply form" page "name=\"thread\" value=\"1\""
     has(_): "csp" page "Content-Security-Policy: default-src 'none'"
     fetch(page): "/c/"
@@ -214,14 +225,26 @@ engine_checks(r): [
     fetch(page): "/"
     has(_): "home boards" page "<a href=\"/c/\">/c/ C and systems</a>"
     has(_): "home recent" page "/c/ 2</a>"
-    fetch(svg): "/t/1.svg"
-    has(_): "thumb svg" svg "Content-Type: image/svg+xml\r\n"
-    has(_): "thumb data" svg "href=\"data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBD"
-    concat(f): dir "/thumbs/1.svg"
+    concat(url): "/t/" thumb
+    fetch(media_response): url
+    btget(head): media_response "head"
+    has(_): "thumb jpeg" head "Content-Type: image/jpeg\r\n"
+    btget(bytes): media_response "bytes"
+    omsk_info(info): bytes
+    at(type): info 0
+    eq(_): "thumb contains jpeg bytes" type "jpeg"
+    concat(f): dir "/thumbs/" thumb
     file_exists(have): f
     eq(_): "thumbs folder" have true
-    fetch(svg): "/i/1.svg"
-    has(_): "image svg" svg "width=\"48\" height=\"36\""
+    concat(url): "/i/" original
+    fetch(media_response): url
+    btget(bytes): media_response "bytes"
+    omsk_base64(saved): bytes
+    eq(_): "original upload bytes preserved" saved picture
+    uk_route(head): "HEAD" url ""
+    has(_): "image HEAD content type" head "Content-Type: image/jpeg\r\n"
+    uk_request_body(no_body): head
+    eq(_): "image HEAD has no payload" no_body ""
     fetch(resp): "/i/2.svg"
     status(code): resp
     eq(_): "no image" code "404"
@@ -292,10 +315,10 @@ engine_checks(r): [
     concat(f): dir "/posts/1.post"
     file_exists(gone): f
     eq(_): "pruned file" gone false
-    concat(f): dir "/img/1.svg"
+    concat(f): dir "/img/" original
     file_exists(gone): f
     eq(_): "pruned image" gone false
-    concat(f): dir "/thumbs/1.svg"
+    concat(f): dir "/thumbs/" thumb
     file_exists(gone): f
     eq(_): "pruned thumbnail" gone false
     fetch(resp): "/c/res/5"

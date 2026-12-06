@@ -1,71 +1,24 @@
-// Novgorod in the browser: image re-encoding before upload, quoting,
+// Novgorod in the browser: preparing image uploads, quoting,
 // image expansion and post previews. The forum works without it, except
 // for attaching images.
 (() => {
   'use strict';
 
-  const MAX_SIDE = 2048;     // longest side of an uploaded image
-  const MAX_IMAGE = 2300000; // base64 characters the server accepts (2400000)
+  const MAX_IMAGE_BYTES = 1800000;
 
-  function loadImage(file) {
+  function encode(file) {
+    const mime = { 'image/png': 'png', 'image/jpeg': 'jpeg' }[file.type];
+    if (!mime) throw new Error('Choose a JPEG or PNG file.');
+    if (file.size > MAX_IMAGE_BYTES) throw new Error('That image exceeds the 1.8 MB upload limit.');
     return new Promise((resolve, reject) => {
-      const url = URL.createObjectURL(file);
-      const img = new Image();
-      img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
-      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('That file is not an image this browser can read.')); };
-      img.src = url;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const url = reader.result;
+        resolve({ mime, img: url.slice(url.indexOf(',') + 1), imgw: '', imgh: '' });
+      };
+      reader.onerror = () => reject(new Error('That file could not be read.'));
+      reader.readAsDataURL(file);
     });
-  }
-
-  // The image redrawn with its longest side at most `side` pixels. Drawing
-  // it is what drops EXIF data (camera, GPS position) and anything hidden
-  // after the picture.
-  function draw(img, side, opaque) {
-    const w0 = img.naturalWidth, h0 = img.naturalHeight;
-    const scale = Math.min(1, side / Math.max(w0, h0));
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(w0 * scale));
-    canvas.height = Math.max(1, Math.round(h0 * scale));
-    const ctx = canvas.getContext('2d');
-    if (opaque) {
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-    }
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-    return canvas;
-  }
-
-  function base64(canvas, type, quality) {
-    const url = canvas.toDataURL(type, quality);
-    return url.slice(url.indexOf(',') + 1);
-  }
-
-  async function encode(file) {
-    const img = await loadImage(file);
-    if (!img.naturalWidth || !img.naturalHeight) throw new Error('That image is empty.');
-    let canvas = null, data = null, mime = 'png';
-    // screenshots and diagrams stay sharp as PNG when they fit
-    if (file.type === 'image/png' || file.type === 'image/gif') {
-      canvas = draw(img, MAX_SIDE, false);
-      data = base64(canvas, 'image/png');
-      if (data.length > MAX_IMAGE) data = null;
-    }
-    if (data === null) {
-      mime = 'jpeg';
-      let side = MAX_SIDE;
-      for (let round = 0; round < 8 && data === null; round++) {
-        canvas = draw(img, side, true);
-        for (const quality of [0.9, 0.8, 0.7]) {
-          const attempt = base64(canvas, 'image/jpeg', quality);
-          if (attempt.length <= MAX_IMAGE) { data = attempt; break; }
-        }
-        side = Math.round(side * 0.75);
-      }
-      if (data === null) throw new Error('That image is too large even after shrinking it.');
-    }
-    // the server makes the thumbnail (Omsk)
-    return { mime, img: data, imgw: canvas.width, imgh: canvas.height };
   }
 
   function setFields(form, values) {
@@ -88,7 +41,7 @@
     if (file) {
       file.addEventListener('change', () => {
         const f = file.files[0];
-        if (f) say(`${f.name}: ${Math.round(f.size / 1024)} KiB, re-encoded when you post.`);
+        if (f) say(`${f.name}: ${Math.round(f.size / 1024)} KiB, uploaded as-is.`);
       });
     }
     form.addEventListener('submit', async (event) => {
@@ -99,7 +52,7 @@
       button.disabled = true;
       try {
         if (f) {
-          say('Encoding the image…');
+          say('Reading the image…');
           setFields(form, await encode(f));
         } else {
           setFields(form, null);

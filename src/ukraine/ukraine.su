@@ -457,6 +457,7 @@ uk_response(result): status_line content_type body [
 
 # uk_response with extra header lines, separated by "\n" (a trailing newline
 # is optional; "" for none), for example "Location: /\nCache-Control: no-store".
+# A byte-vector body returns a response with a separate header and payload.
 uk_response_ex(result): status_line content_type headers body [
     len(uk_resp_length): body
     str_from_int(uk_resp_length_text): uk_resp_length
@@ -480,7 +481,14 @@ uk_response_ex(result): status_line content_type headers body [
         ]
         add(uk_resp_from): uk_resp_stop 1
     ]
-    concat(result): result "\r\n" body
+    typeof(kind): body
+    if(_): {kind = "vector"} [
+        concat(head): result "\r\n"
+        btree(result):
+        btput(_): result "head" head
+        btput(_): result "bytes" body
+    ]
+    else(_): [ concat(result): result "\r\n" body ]
 ]
 
 uk_send_all(result): client response tls [
@@ -514,6 +522,37 @@ uk_send_all(result): client response tls [
     if(_): {uk_send_failed = 0} [
         set(result): 0
     ]
+]
+
+# Send byte vectors in bounded chunks. Preserve bytes after a short write.
+uk_send_bytes(r): client bytes tls [
+    len(n): bytes
+    set(off): 0
+    set(retries): 0
+    while(_): {off < n} [
+        set(end): {off + 16384}
+        if(_): {end > n} [ set(end): n ]
+        vec(chunk): ""
+        set(i): off
+        while(_): {i < end} [
+            at(b): bytes i
+            push(_): chunk b
+            add(i): i 1
+        ]
+        if(_): {tls != 0} [ tls_send_bytes(sent): client chunk ]
+        else(_): [ socket_send_bytes(sent): client chunk ]
+        if(_): {sent > 0} [
+            add(off): off sent
+            set(retries): 0
+        ]
+        else(_): [
+            add(retries): retries 1
+            if(_): {(tls != 0 && sent < 0) || retries > 8} [ return(r): -1 ]
+            wait_writable(_): client
+        ]
+    ]
+    set(r): 0
+    if(_): {tls != 0} [ ryazan_write(r): client "" ]
 ]
 
 uk_client(result): client [
@@ -689,6 +728,7 @@ uk_connection(result): client tls [
         at(buf): got 1
         typeof(rt): request
         set(response): ""
+        set(bytes): null
         set(keep): false
         uk_request_id(rid):
         if(_): {rt = "integer"} [
@@ -707,6 +747,12 @@ uk_connection(result): client tls [
             ]
             else(_): [
                 uk_route(response): method target request
+                typeof(kind): response
+                if(_): {kind = "btree"} [
+                    if(_): {method != "HEAD"} [ btget(bytes): response "bytes" ]
+                    btget(head): response "head"
+                    set(response): head
+                ]
                 set(served): {served + 1}
                 uk_request_header(conn): request "connection"
                 str_lower(conn): conn
@@ -731,6 +777,9 @@ uk_connection(result): client tls [
         if(_): {response != ""} [
             uk_finish_response(response): response keep rid
             uk_send_all(sent): client response tls
+            if(_): {sent = 0 && bytes != null} [
+                uk_send_bytes(sent): client bytes tls
+            ]
             if(_): {sent != 0} [
                 set(go): false
             ]

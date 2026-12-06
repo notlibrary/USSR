@@ -27,14 +27,10 @@
 #                         then exit (a backup, whatever the storage)
 #
 # Posts are anonymous and numbered across the whole forum. Bodies use
-# Novgorod markup (markup.su). Images are re-encoded by the browser (which
-# also drops EXIF metadata) and stored as base64 inside SVG wrappers, because
-# USSR strings cannot hold zero bytes; browsers show them like any image.
-# The server makes each thumbnail itself with Omsk (omsk.su): the picture
-# shrunk into 200x200, which pages show in its place.
-# The data folder holds posts/N.post (a small header, a blank line, the
-# text), img/N.svg (the image), thumbs/N.svg (its thumbnail; boards from
-# before Omsk keep theirs as img/Nt.svg), seq (the next number) and
+# Novgorod markup (markup.su). Original JPEG/PNG bytes are stored under
+# img/TIMESTAMP.ext and Omsk makes thumbs/TIMESTAMPs.jpg. Older SVG
+# attachments remain readable. The data folder also holds posts/N.post,
+# seq (the next number), and
 # boards.txt (one "name | title | description" per line).
 $once
 $include "../ukraine/ukraine.su"
@@ -669,15 +665,7 @@ nv_remove_thread(r): thread [
         concat(name): nos ".post"
         nv_path(f): "posts/" name
         remove_file(_): f
-        concat(name): nos ".svg"
-        nv_path(f): "img/" name
-        remove_file(_): f
-        concat(name): nos "t.svg"
-        nv_path(f): "img/" name
-        remove_file(_): f
-        concat(name): nos ".svg"
-        nv_path(f): "thumbs/" name
-        remove_file(_): f
+        nv_remove_media(_): p
         add(i): i 1
     ]
     set(r): n
@@ -1117,10 +1105,91 @@ nv_dim(r): s max [
     ]
 ]
 
-nv_svg(r): mime w h data [
-    nv_s(ws): w
-    nv_s(hs): h
-    concat(r): "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"" ws "\" height=\"" hs "\" viewBox=\"0 0 " ws " " hs "\"><image width=\"" ws "\" height=\"" hs "\" href=\"data:image/" mime ";base64," data "\"/></svg>"
+# Keep the attachment name with its MIME type in the existing image field.
+# Posts stored before raw attachments keep their numbered SVG URLs.
+nv_media(r): p [
+    getf(image): p "image"
+    re_find(parts): "^(jpeg|png):([0-9]{1,24})$" image
+    set(mime): image
+    if(_): {parts = null} [
+        getf(no): p "no"
+        nv_s(stamp): no
+        concat(original): stamp ".svg"
+        set(thumb): original
+    ]
+    else(_): [
+        at(mime): parts 1
+        at(stamp): parts 2
+        nv_media_filename(original): stamp mime
+        concat(thumb): stamp "s.jpg"
+    ]
+    vec(r): ""
+    push(_): r original
+    push(_): r thumb
+    push(_): r mime
+]
+
+nv_media_filename(r): stamp mime [
+    set(ext): ".jpg"
+    if(_): {mime = "png"} [ set(ext): ".png" ]
+    concat(r): stamp ext
+]
+
+nv_remove_media(r): p [
+    nv_media(media): p
+    at(original): media 0
+    at(thumb): media 1
+    nv_path(path): "img/" original
+    remove_file(_): path
+    nv_path(path): "thumbs/" thumb
+    remove_file(_): path
+    nv_ends(legacy): thumb ".svg"
+    if(_): legacy [
+        getf(no): p "no"
+        nv_s(nos): no
+        concat(name): nos "t.svg"
+        nv_path(path): "img/" name
+        remove_file(_): path
+    ]
+]
+
+# Write bytes with exclusive create, leaving any previously uploaded file
+# untouched even when two posts arrive in the same second.
+nv_write_media(r): path bytes [
+    set(r): false
+    open_file(h): path "wbx"
+    if(_): {h < 0} [ return(r): r ]
+    len(n): bytes
+    write_file(written): h bytes
+    close_file(closed): h
+    set(r): {written = n && closed = 0}
+    if(_): {r = false} [ remove_file(_): path ]
+]
+
+nv_save_media(r): mime original thumb now [
+    set(r): ""
+    nv_s(seconds): now
+    set(stamp): seconds
+    set(i): 0
+    while(_): {i < 1000} [
+        nv_media_filename(name): stamp mime
+        concat(small): stamp "s.jpg"
+        nv_path(path): "img/" name
+        nv_path(tpath): "thumbs/" small
+        file_exists(taken): path
+        file_exists(ttaken): tpath
+        if(_): {taken = false && ttaken = false} [
+            nv_write_media(ok): tpath thumb
+            if(_): {ok = false} [ return(r): r ]
+            nv_write_media(ok): path original
+            if(_): ok [ concat(r): mime ":" stamp ]
+            else(_): [ remove_file(_): tpath ]
+            return(r): r
+        ]
+        add(i): i 1
+        nv_s(suffix): i
+        concat(stamp): seconds suffix
+    ]
 ]
 
 # Rate limit over the whole forum: true when another post may go in now.
@@ -1192,6 +1261,12 @@ nv_submit(r): form out [
         return(r): r
     ]
     getf(img): form "img"
+    nv_policy_check(r): board_name thread_no text subject img
+    if(_): {r != ""} [
+        btget(refused): nv_stats "refused" 0
+        btput(_): nv_stats "refused" {refused + 1}
+        return(r): r
+    ]
     set(image): ""
     set(iw): 0
     set(ih): 0
@@ -1223,7 +1298,12 @@ nv_submit(r): form out [
         ]
         # the size and the thumbnail come from the picture itself, not
         # from what the browser says about it
-        omsk_thumb_base64(t): img nv_thumb_side
+        omsk_unbase64(original): img
+        if(_): {original = null} [
+            set(r): "The image is too large or damaged."
+            return(r): r
+        ]
+        omsk_thumb(t): original nv_thumb_side
         if(_): {t = null} [
             omsk_error(why):
             concat(r): "The image could not be read: " why "."
@@ -1240,12 +1320,6 @@ nv_submit(r): form out [
         set(r): "A post needs text or an image."
         return(r): r
     ]
-    nv_policy_check(r): board_name thread_no text subject img
-    if(_): {r != ""} [
-        btget(refused): nv_stats "refused" 0
-        btput(_): nv_stats "refused" {refused + 1}
-        return(r): r
-    ]
     set(bump_before): 0
     if(_): {thread_no != 0} [
         nv_find_post(bop): thread_no
@@ -1258,26 +1332,24 @@ nv_submit(r): form out [
         set(r): "The forum is busy; wait a minute and post again."
         return(r): r
     ]
+    if(_): {image != ""} [
+        nv_save_media(image): image original thumb now
+        if(_): {image = ""} [
+            set(r): "The image could not be saved."
+            return(r): r
+        ]
+    ]
     push(_): nv_log now
     nv_new_post(p): 0 board_name thread_no now subject text image iw ih tw th
     nv_store(no): p
     if(_): {no < 0} [
+        if(_): {image != ""} [ nv_remove_media(_): p ]
         set(r): "The post could not be saved."
         return(r): r
     ]
-    if(_): {image != ""} [
-        nv_s(nos): no
-        nv_svg(svg): image iw ih img
-        concat(name): nos ".svg"
-        nv_path(f): "img/" name
-        writefile(_): f svg
-        nv_svg(svg): "jpeg" tw th thumb
-        concat(name): nos ".svg"
-        nv_path(f): "thumbs/" name
-        writefile(_): f svg
-    ]
     nv_attach(attached): p
     if(_): {attached = false} [
+        if(_): {image != ""} [ nv_remove_media(_): p ]
         set(r): "That thread is gone."
         return(r): r
     ]
@@ -1399,8 +1471,12 @@ nv_post_html(r): p preview backlinks [
         nv_s(ihs): ih
         nv_s(tws): tw
         nv_s(ths): th
-        concat(r): r "<figure class=\"image\"><a href=\"" nv_prefix "/i/" nos ".svg\" target=\"_blank\" data-expand data-w=\"" iws "\" data-h=\"" ihs "\">"
-        concat(r): r "<img src=\"" nv_prefix "/t/" nos ".svg\" width=\"" tws "\" height=\"" ths "\" alt=\"image of post " nos "\" loading=\"lazy\"></a>"
+        nv_media(media): p
+        at(original): media 0
+        at(thumb): media 1
+        at(image): media 2
+        concat(r): r "<figure class=\"image\"><a href=\"" nv_prefix "/i/" original "\" target=\"_blank\" data-expand data-w=\"" iws "\" data-h=\"" ihs "\">"
+        concat(r): r "<img src=\"" nv_prefix "/t/" thumb "\" width=\"" tws "\" height=\"" ths "\" alt=\"image of post " nos "\" loading=\"lazy\"></a>"
         concat(r): r "<figcaption>" image ", " iws "×" ihs "</figcaption></figure>"
     ]
     concat(r): r "<div class=\"text\">" html "</div></article>\n"
@@ -1475,9 +1551,9 @@ nv_form_html(r): board thread [
         concat(r): r " <label><input type=\"checkbox\" name=\"sage\" value=\"1\"> sage (do not bump)</label>"
     ]
     concat(r): r "</div>"
-    concat(r): r "<div class=\"row\"><input type=\"file\" accept=\"image/png,image/jpeg,image/gif,image/webp\" data-image>"
+    concat(r): r "<div class=\"row\"><input type=\"file\" accept=\"image/png,image/jpeg\" data-image>"
     concat(r): r "<button type=\"submit\">Post</button> <a href=\"" nv_prefix "/markup\" target=\"_blank\">markup help</a></div>"
-    concat(r): r "<p class=\"hint\" data-status>Images are re-encoded in your browser, which removes their metadata.</p>"
+    concat(r): r "<p class=\"hint\" data-status>JPEG and PNG uploads keep their original bytes, including metadata.</p>"
     concat(r): r "<noscript><p class=\"hint\">Attaching an image needs JavaScript; text posts work without it.</p></noscript>"
     concat(r): r "<input type=\"hidden\" name=\"mime\"><input type=\"hidden\" name=\"imgw\"><input type=\"hidden\" name=\"imgh\"><input type=\"hidden\" name=\"img\">"
     concat(r): r "</fieldset></form>\n"
@@ -1610,8 +1686,9 @@ nv_catalog_page(r): board [
         getf(text): op "text"
         concat(body): body "<a class=\"tile\" href=\"" turl "\">"
         if(_): {image != ""} [
-            nv_s(nos): no
-            concat(body): body "<img src=\"" nv_prefix "/t/" nos ".svg\" alt=\"\" loading=\"lazy\">"
+            nv_media(media): op
+            at(thumb): media 1
+            concat(body): body "<img src=\"" nv_prefix "/t/" thumb "\" alt=\"\" loading=\"lazy\">"
         ]
         concat(body): body "<span class=\"count\">R: " replies "</span>"
         if(_): {subject != ""} [
@@ -1771,7 +1848,7 @@ nv_markup_page(r): [
     concat(body): body x
     concat(body): body "</tbody></table>\n"
     nv_s(mt): nv_max_text
-    concat(body): body "<p>Posts hold up to " mt " bytes of text. Images: JPEG, PNG, GIF or WebP, re-encoded by your browser to JPEG or PNG (an animated GIF keeps its first frame). Click a number to quote that post.</p>\n"
+    concat(body): body "<p>Posts hold up to " mt " bytes of text. Images: supported JPEG and PNG files are stored as uploaded. Click a number to quote that post.</p>\n"
     concat(title): "Markup - " nv_title
     nv_html(r): "200 OK" title body
 ]
@@ -1780,6 +1857,25 @@ nv_markup_page(r): [
 
 nv_image(r): name thumb [
     set(r): null
+    if(_): thumb [
+        re_test(raw): "^[0-9]{1,24}s\\.jpg$" name
+        nv_path(raw_path): "thumbs/" name
+    ]
+    else(_): [
+        re_test(raw): "^[0-9]{1,24}\\.(jpg|png)$" name
+        nv_path(raw_path): "img/" name
+    ]
+    if(_): raw [
+        file_exists(have): raw_path
+        if(_): {have = false} [ return(r): r ]
+        read_bytes(bytes): raw_path
+        if(_): {bytes = null} [ return(r): r ]
+        set(type): "image/jpeg"
+        nv_ends(png): name ".png"
+        if(_): png [ set(type): "image/png" ]
+        uk_response_ex(r): "200 OK" type "Cache-Control: public, max-age=31536000, immutable\n" bytes
+        return(r): r
+    ]
     nv_ends(svg): name ".svg"
     if(_): {svg = false} [
         return(r): r
@@ -1885,6 +1981,15 @@ nv_handle_post(r): request [
         nv_error(r): "403 Forbidden" "Posts must come from this forum's own pages."
         return(r): r
     ]
+    nv_post_author(author): request
+    if(_): {author != ""} [
+        btget(banned): nv_mod "banned"
+        bthas(blocked): banned author
+        if(_): blocked [
+            nv_error(r): "403 Forbidden" "You are banned from posting."
+            return(r): r
+        ]
+    ]
     nv_parse_form(form): request
     if(_): {form = null} [
         nv_error(r): "400 Bad Request" "The form could not be read."
@@ -1898,6 +2003,11 @@ nv_handle_post(r): request [
     ]
     at(p): out 0
     getf(no): p "no"
+    if(_): {author != ""} [
+        nv_s(author_post): no
+        concat(entry): author_post " " author
+        nv_mod_record(_): "author" entry
+    ]
     getf(board): p "board"
     getf(thread): p "thread"
     set(op_no): thread
@@ -2021,8 +2131,14 @@ uk_route(result): method target raw_request [
     nv_handle(result): method target raw_request
     if(_): {method = "HEAD"} [
         # the same head, no body
-        nvm_find(head_end): result "\r\n\r\n" 0
-        slice(result): result 0 {head_end + 4}
+        typeof(kind): result
+        if(_): {kind = "btree"} [
+            btget(result): result "head"
+        ]
+        else(_): [
+            nvm_find(head_end): result "\r\n\r\n" 0
+            slice(result): result 0 {head_end + 4}
+        ]
     ]
 ]
 
