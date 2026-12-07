@@ -33,6 +33,7 @@ $include "gui.su"
 $include "linux.su"
 $include "china.su"
 $include "accounts.su"
+$include "daemons/manager.su"
 
 global(_): mo_dev mo_base mo_files mo_cwd
 
@@ -1463,6 +1464,7 @@ sys_help(r): a [
     print(_): "                          /bin/ussr -c compiles), 3 russia.ru (no /bin/ussr)"
     print(_): "  open_file(h): path mode read_line(s): h write_file(n): h text close_file(r): h"
     print(_): "  install(status):        install USSR onto another disk"
+    print(_): "  daemon(r): \"name start|stop|restart|status\""
     print(_): "  spawn(id): name ...     the program as a task of its own, next to the shell"
     print(_): "  tasks(_):  kill(r): id  wait(status): id   the tasks, ending one, its end"
     print(_): "  fg(status): id          the console to a task (Ctrl-C ends it, Ctrl-Z: back)"
@@ -1510,6 +1512,7 @@ mo_syscalls(r): [
     k_syscall(_): "runtime" "sys_runtime"
     k_syscall(_): "install" "sys_install"
     k_syscall(_): "spawn" "sys_spawn"
+    k_syscall(_): "daemon" "sys_daemon"
     k_syscall(_): "tasks" "sys_tasks"
     k_syscall(_): "kill" "sys_kill"
     k_syscall(_): "wait" "sys_wait"
@@ -1685,12 +1688,13 @@ init(ret): arg_cnt arg_vec [
     k_boot_log_end(_):
     set(login_root): null
     if(_): found [ mo_fs(login_root): ]
+    getenv(single_user): "USSR_SINGLE_USER"
+    if(_): {found && single_user != "1"} [ mo_daemon_boot(_): ]
     mo_login(logged): login_root
     if(_): {logged = false} [
         print(_): "Moscow: login ended."
         k_halt(_):
     ]
-    getenv(single_user): "USSR_SINGLE_USER"
     if(_): {single_user = "1"} [ print(_): "moscow: single-user mode, starting the console" ]
     # an installed system starts with the desktop, the shell after it;
     # a key within 3 seconds (the keyboard or the serial line) skips it

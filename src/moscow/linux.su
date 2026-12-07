@@ -1167,6 +1167,114 @@ lx_socket(r): t domain type [
     btput(_): t r f
 ]
 
+# Linux IPv4 TCP listener calls use the same socket table and firewall as
+# USSR servers. The Moscow TCP stack listens on the machine's one address.
+lx_tcp_listener(r): t fd [
+    set(r): null
+    btget(f): t fd
+    if(_): {f = null} [ return(r): r ]
+    btget(kind): f "kind"
+    if(_): {kind = "tcp"} [ btget(r): f "h" ]
+]
+
+lx_bind(r): t fd addr length [
+    btget(f): t fd
+    if(_): {f = null} [ return(r): -9 ]
+    btget(kind): f "kind"
+    if(_): {kind = "udp"} [ return(r): 0 ]
+    lx_tcp_listener(h): t fd
+    if(_): {h = null} [ return(r): -88 ]
+    if(_): {length < 16} [ return(r): -22 ]
+    lx_addr(sa): addr
+    if(_): {sa = null} [ return(r): -97 ]
+    at(ip): sa 0
+    at(port): sa 1
+    dhcp_tick(_):
+    if(_): {net_ip = 0 || (ip != 0 && ip != net_ip)} [ return(r): -99 ]
+    net_sock(s): h
+    btget(state): s "state"
+    btget(current): s "lport"
+    if(_): {state != "new" || current != 0} [ return(r): -22 ]
+    if(_): {port = 0} [
+        # The stack uses the same ephemeral range for outgoing sockets.
+        set(port): net_port
+        bthas(taken): net_listen port
+        set(tries): 0
+        while(_): {taken && tries < 15849} [
+            add(port): port 1
+            if(_): {port > 65000} [ set(port): 49152 ]
+            bthas(taken): net_listen port
+            add(tries): tries 1
+        ]
+        if(_): taken [ return(r): -98 ]
+        set(net_port): {port + 1}
+        if(_): {net_port > 65000} [ set(net_port): 49152 ]
+    ]
+    bthas(taken): net_listen port
+    if(_): taken [ return(r): -98 ]
+    btput(_): s "lport" port
+    set(r): 0
+]
+
+lx_listen(r): t fd backlog [
+    lx_tcp_listener(h): t fd
+    if(_): {h = null} [ return(r): -88 ]
+    net_sock(s): h
+    btget(state): s "state"
+    if(_): {state = "listen"} [ return(r): 0 ]
+    btget(port): s "lport"
+    if(_): {state != "new" || port = 0} [ return(r): -22 ]
+    vec(args): ""
+    push(_): args h
+    push(_): args backlog
+    sys_socket_listen(status): args
+    set(r): 0
+    if(_): {status != 0} [ set(r): -98 ]
+]
+
+lx_accept(r): t fd addr lenp flags [
+    if(_): {(flags & 526336) != flags} [ return(r): -22 ]
+    lx_tcp_listener(h): t fd
+    if(_): {h = null} [ return(r): -88 ]
+    net_sock(s): h
+    btget(state): s "state"
+    if(_): {state != "listen"} [ return(r): -22 ]
+    if(_): {addr != 0} [
+        if(_): {lenp = 0} [ return(r): -14 ]
+        k_upeek(size): lenp
+        if(_): {size = null} [ return(r): -14 ]
+        if(_): {(size & 4294967295) < 16} [ return(r): -22 ]
+    ]
+    btget(listener): t fd
+    btget(nonblock): listener "nonblock"
+    vec(args): ""
+    push(_): args h
+    sys_socket_accept(c): args
+    while(_): {c < 0 && nonblock = false} [
+        sleep(_): 10
+        sys_socket_accept(c): args
+    ]
+    if(_): {c < 0} [ return(r): -11 ]
+    net_sock(peer): c
+    btget(ip): peer "rip"
+    btget(port): peer "rport"
+    lx_put_addr(status): addr lenp ip port
+    if(_): {status < 0} [
+        vec(close_args): ""
+        push(_): close_args c
+        sys_socket_close(_): close_args
+        return(r): status
+    ]
+    btree(f):
+    btput(_): f "kind" "tcp"
+    btput(_): f "h" c
+    btput(_): f "refs" 1
+    btput(_): f "flags" 2
+    btput(_): f "nonblock" {((flags >> 11) & 1) = 1}
+    lx_free_fd(r): t 3
+    btput(_): t r f
+]
+
 lx_connect(r): t fd addr [
     bthas(has): t fd
     if(_): {has = false} [
@@ -1635,6 +1743,10 @@ sys_linux(r): v [
     ]
     elif(_): {n = 41} [ lx_socket(r): t a b ]
     elif(_): {n = 42} [ lx_connect(r): t a b ]
+    elif(_): {n = 43} [ lx_accept(r): t a b c 0 ]
+    elif(_): {n = 288} [ lx_accept(r): t a b c d ]
+    elif(_): {n = 49} [ lx_bind(r): t a b c ]
+    elif(_): {n = 50} [ lx_listen(r): t a b ]
     elif(_): {n = 44} [ lx_sendto(r): t a b c d a5 ]
     elif(_): {n = 45} [ lx_recvfrom(r): t a b c d a5 a6 ]
     elif(_): {n = 46} [ lx_sendmsg(r): t a b ]
@@ -1646,7 +1758,7 @@ sys_linux(r): v [
         k_upoke(r): d 0 4
         if(_): {r >= 0} [ k_upoke(r): a5 4 4 ]
     ]
-    elif(_): {n = 49 || n = 54 || n = 48} [ set(r): 0 ]
+    elif(_): {n = 54 || n = 48} [ set(r): 0 ]
     elif(_): {n = 22} [ lx_pipe(r): t a ]
     elif(_): {n = 293} [ lx_pipe(r): t a ]
     elif(_): {n = 284 || n = 290} [ lx_eventfd(r): t ]

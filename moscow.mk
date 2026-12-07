@@ -26,6 +26,7 @@
 #   Linux, gcc, flex, bison,   /bin/ussr, /bin/ural, /bin/moscow_native and /bin/kal-ssh:
 #   perl, curl                 static PIE against musl, with zlib, OpenSSL,
 #                              curl and SQLite, all fetched once
+#   cmake (and the above)      /bin/daemons/sshd, built with libssh
 #   clang, lld-link            BOOTX64.EFI, the UEFI loader (efi/loader.c),
 #                              and the ISO's EFI system partition image
 #   xorriso                    ussr.iso
@@ -88,6 +89,9 @@ ZLIB := zlib-1.3.2
 ZLIB_SHA256 := bb329a0a2cd0274d05519d61c667c062e06990d72e125ee2dfa8de64f0119d16
 OPENSSL := openssl-3.5.9
 OPENSSL_SHA256 := 603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a
+LIBSSH := libssh-0.11.4
+LIBSSH_SHA256 := 002ac320e3d66c9e100ec6576e3e84aa0c48949efde3bf5b40a2802992297701
+CMAKE ?= cmake
 LIBSSH2 := libssh2-1.11.1
 LIBSSH2_SHA256 := d9ec76cbe34db98eec3539fe2c899d26b0c837cb3eb466a56b0f109cabf658f7
 CURL := curl-8.23.0
@@ -125,6 +129,8 @@ $(DL)/$(ZLIB).tar.gz:
 	$(call fetch,https://zlib.net/fossils/$(ZLIB).tar.gz https://github.com/madler/zlib/releases/download/v$(ZLIB:zlib-%=%)/$(ZLIB).tar.gz,$(ZLIB_SHA256))
 $(DL)/$(OPENSSL).tar.gz:
 	$(call fetch,https://github.com/openssl/openssl/releases/download/$(OPENSSL)/$(OPENSSL).tar.gz https://www.openssl.org/source/$(OPENSSL).tar.gz,$(OPENSSL_SHA256))
+$(DL)/$(LIBSSH).tar.xz:
+	$(call fetch,https://www.libssh.org/files/0.11/$(LIBSSH).tar.xz,$(LIBSSH_SHA256))
 $(DL)/$(LIBSSH2).tar.gz:
 	$(call fetch,https://libssh2.org/download/$(LIBSSH2).tar.gz,$(LIBSSH2_SHA256))
 
@@ -285,6 +291,11 @@ NATIVE_OK := $(if $(filter Linux,$(shell uname -s)),$(if $(strip $(foreach t,$(N
 
 ifeq ($(NATIVE_OK),yes)
 PROGS := $(NATIVE)/ussr $(NATIVE)/ural $(NATIVE)/moscow_native $(NATIVE)/kal-ssh
+ifeq ($(call have,$(CMAKE)),yes)
+PROGS += $(NATIVE)/sshd
+else
+$(call missing,cmake is needed to build sshd)
+endif
 PREFIX := $(NATIVE)/musl
 MUSL_GCC := $(PREFIX)/bin/musl-gcc
 MLIB := $(PREFIX)/lib
@@ -339,6 +350,21 @@ $(DEPS)/lib/libssh2.a: $(DL)/$(LIBSSH2).tar.gz $(DEPS)/lib/libssl.a
 	        --disable-shared --enable-static --without-libz >/dev/null && \
 	    $(MAKE) -C src -j$(JOBS) >/dev/null && $(MAKE) -C src install >/dev/null && \
 	    cp include/libssh2.h $(DEPS)/include/
+
+$(NATIVE)/libssh-build/src/libssh.a: $(DL)/$(LIBSSH).tar.xz $(DEPS)/lib/libssl.a
+	tar --no-same-owner -xJf $< -C $(NATIVE)
+	$(CMAKE) -S $(NATIVE)/$(LIBSSH) -B $(NATIVE)/libssh-build \
+	    -DCMAKE_C_COMPILER=$(MUSL_GCC) -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+	    -DOPENSSL_INCLUDE_DIR=$(DEPS)/include -DOPENSSL_CRYPTO_LIBRARY=$(DEPS)/lib/libcrypto.a \
+	    -DOPENSSL_SSL_LIBRARY=$(DEPS)/lib/libssl.a -DBUILD_SHARED_LIBS=OFF \
+	    -DWITH_GSSAPI=OFF -DWITH_ZLIB=OFF -DWITH_SFTP=OFF -DWITH_PCAP=OFF \
+	    -DWITH_EXAMPLES=OFF -DWITH_SYMBOL_VERSIONING=OFF
+	$(CMAKE) --build $(NATIVE)/libssh-build --parallel $(JOBS)
+
+$(NATIVE)/sshd: $(HERE)/daemons/sshd/sshd.c $(NATIVE)/libssh-build/src/libssh.a
+	$(MUSL_GCC) -fPIE -O2 -Wall -Wextra -I$(DEPS)/include -I$(NATIVE)/$(LIBSSH)/include -I$(NATIVE)/libssh-build/include \
+	    $(PIE) -o $@ $^ -L$(DEPS)/lib -lcrypto $(MLIB)/crtn.o
+	strip $@ 2>/dev/null || true
 
 $(NATIVE)/kal-ssh: $(ROOT)/src/kaliningrad/kal_ssh.c $(DEPS)/lib/libssh2.a
 	$(MUSL_GCC) -fPIE -O2 -Wall -Wextra -I$(DEPS)/include $(PIE) -o $@ $< \
@@ -424,7 +450,7 @@ certs:
 endif
 
 $(IMG): $(OUT)/moscow.img $(addprefix $(OUT)/,$(addsuffix .ru,$(BIN_RU))) $(LIBS) $(PROGS) \
-		$(OUT)/murmansk.rules $(LIST) $(CERTS) $(FONT_FILES) FORCE
+		$(OUT)/murmansk.rules $(HERE)/daemons/daemons.conf $(LIST) $(CERTS) $(FONT_FILES) FORCE
 	rm -f $@
 	$(STALIN) mkimg $@ 64M >/dev/null
 	$(STALIN) init $@ mbr >/dev/null
@@ -441,6 +467,7 @@ $(IMG): $(OUT)/moscow.img $(addprefix $(OUT)/,$(addsuffix .ru,$(BIN_RU))) $(LIBS
 	$(BELARUS) write $@ /etc/motd "$(MOTD)"
 	$(BELARUS) put $@ $(ROOT)/LICENSE /etc/LICENSE
 	$(BELARUS) put $@ $(OUT)/murmansk.rules /etc/murmansk.rules
+	$(BELARUS) put $@ $(HERE)/daemons/daemons.conf /etc/daemons.conf
 # Petersburg's screen (gui.su); an installed system adds desktop=on
 	$(BELARUS) write $@ /etc/gui.conf "screen=1024x768"
 	for so in $(OUT)/lib/*.so; do \
@@ -453,6 +480,7 @@ $(IMG): $(OUT)/moscow.img $(addprefix $(OUT)/,$(addsuffix .ru,$(BIN_RU))) $(LIBS
 	done
 	if [ -f $(DL)/$(CACERT) ]; then $(BELARUS) put $@ $(DL)/$(CACERT) /etc/ssl/certs.pem; fi
 	for font in $(FONT_FILES); do $(BELARUS) put $@ $$font $(FONT_DIR)/$$(basename $$font) || exit; done
+	if [ -f $(NATIVE)/sshd ]; then $(BELARUS) put $@ $(NATIVE)/sshd /bin/daemons/sshd; fi
 	$(BELARUS) putlist $@ $(LIST) /src/ussr
 	$(BELARUS) fsck $@
 	@echo "build/moscow/ussr.img: $$(wc -c < $@) bytes"
@@ -481,11 +509,13 @@ $(ISO): $(IMG) $(ISO_EFI) FORCE
 	for f in ussr ural moscow_native kal-ssh; do \
 	    if [ -f $(NATIVE)/$$f ]; then cp $(NATIVE)/$$f $(STAGE)/bin/$$f; fi; \
 	done
+	if [ -f $(NATIVE)/sshd ]; then mkdir -p $(STAGE)/bin/daemons; cp $(NATIVE)/sshd $(STAGE)/bin/daemons/sshd; fi
 	printf '%s' "moscow-install" >$(STAGE)/etc/hostname
 	printf '%s' "$(MOTD)" >$(STAGE)/etc/motd
 	cp $(ROOT)/LICENSE $(STAGE)/etc/LICENSE
 	printf '%s' "screen=1024x768" >$(STAGE)/etc/gui.conf
 	cp $(OUT)/murmansk.rules $(STAGE)/etc/murmansk.rules
+	cp $(HERE)/daemons/daemons.conf $(STAGE)/etc/daemons.conf
 	if [ -f $(DL)/$(CACERT) ]; then cp $(DL)/$(CACERT) $(STAGE)/etc/ssl/certs.pem; fi
 	if ls $(OUT)/lib/*.so >/dev/null 2>&1; then mkdir -p $(STAGE)/lib && cp $(OUT)/lib/*.so $(STAGE)/lib/; fi
 	mkdir -p $(STAGE)$(FONT_DIR)
@@ -516,7 +546,7 @@ endif
 clean:
 	rm -rf $(OUT)/*.bin $(OUT)/*.ru $(OUT)/*.img $(OUT)/*.iso $(OUT)/iso $(OUT)/lib \
 	    $(OUT)/files.txt $(OUT)/murmansk.rules \
-	    $(NATIVE)/ussr $(NATIVE)/ural $(NATIVE)/moscow_native $(NATIVE)/kal-ssh $(NATIVE)/src
+	    $(NATIVE)/ussr $(NATIVE)/ural $(NATIVE)/moscow_native $(NATIVE)/kal-ssh $(NATIVE)/sshd $(NATIVE)/src
 
 FORCE:
 .PHONY: all boot img iso clean certs FORCE
