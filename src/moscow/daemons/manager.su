@@ -1,6 +1,7 @@
 # Moscow service control. The task table is authoritative, so an exited
 # daemon never leaves a stale PID file.
 $once
+global(_): mo_crond_task
 
 mo_daemon_name_ok(r): name [
     re_test(r): "^[a-z][a-z0-9-]{0,15}$" name
@@ -52,6 +53,7 @@ mo_daemon_start(r): name [
     concat(label): "daemon:" name
     k_spawn(r): bytes args label
     if(_): {r < 0} [ bl_err(_): "daemon: could not create task" ]
+    elif(_): {name = "crond"} [ set(mo_crond_task): r ]
 ]
 
 sys_daemon(r): args [
@@ -90,6 +92,7 @@ sys_daemon(r): args [
         if(_): {id >= 0} [
             k_kill(stopped): id
             if(_): {stopped < 0} [ return(r): r ]
+            if(_): {id = mo_crond_task} [ set(mo_crond_task): null ]
         ]
         set(id): -1
     ]
@@ -136,4 +139,34 @@ mo_daemon_boot(r): [
         ]
         add(i): i 1
     ]
+]
+
+# Only the managed cron task may run the system crontab, including while
+# the console is logged in as an ordinary user.
+sys_cron_scan(r): args [
+    k_task(id):
+    if(_): {id != mo_crond_task} [ return(r): -1 ]
+    mo_fs(fs):
+    if(_): {fs = null} [ return(r): -1 ]
+    bl_read_text(source): fs "/etc/crontab.su"
+    if(_): {source = null} [ return(r): 0 ]
+    str_trim(source): source
+    if(_): {source = ""} [ return(r): 0 ]
+    bl_exists(installed): fs "/bin/ussr"
+    if(_): {installed = false} [
+        bl_err(_): "crond: /bin/ussr is required"
+        return(r): 127
+    ]
+    bl_read_bytes(runtime): fs "/bin/ussr"
+    at(previous): args 0
+    at(current): args 1
+    str_from_int(before): previous
+    str_from_int(after): current
+    concat(window): before ":" after
+    vec(argv): ""
+    push(_): argv "/bin/ussr"
+    push(_): argv "--cron-window"
+    push(_): argv window
+    push(_): argv "/etc/crontab.su"
+    mo_exec_program(r): runtime argv
 ]

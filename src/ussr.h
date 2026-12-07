@@ -481,5 +481,8 @@ void ussr_parse_locate(int text_line, const char **file, int *line);
 /* Returns a copy of name that lives until the process exits. */
 const char *ussr_source_name_intern(const char *name);
 
+/* Enable cron controls for one wall-clock scan. */
+int ussr_cron_window(const char *window);
+
 
 #endif

@@ -3167,7 +3167,7 @@ static int run_eval(const char *source, int argc, char **argv)
     return exit_status(result);
 }
 
-static int run_file(const char *filename, int argc, char **argv)
+static int run_file(const char *filename, int argc, char **argv, int cron)
 {
     ussr_preprocessor_t pp;
     int result;
@@ -3251,7 +3251,22 @@ static int run_file(const char *filename, int argc, char **argv)
     }
 
     ussr_parse_begin(filename, ussr_pp_locate, &pp);
-    result = parse_and_execute(ussr_pp_output(&pp), argc, argv, 0);
+    if (cron)
+    {
+        const char *source = ussr_pp_output(&pp);
+        YY_BUFFER_STATE buffer = yy_scan_string(source ? source : "");
+        result = -1;
+        if (buffer != NULL)
+        {
+            if (yyparse() == 0)
+                result = ussr_execute_program(ussr_parsed_program);
+            yy_delete_buffer(buffer);
+            ussr_command_list_free(ussr_parsed_program);
+            ussr_parsed_program = NULL;
+        }
+    }
+    else
+        result = parse_and_execute(ussr_pp_output(&pp), argc, argv, 0);
     ussr_parse_end();
     ussr_pp_cleanup(&pp);
 
@@ -3396,7 +3411,7 @@ static int run_startup_file(const char *path)
 
     startup_argv[0] = (char *)path;
     startup_argv[1] = NULL;
-    return run_file(path, 1, startup_argv);
+    return run_file(path, 1, startup_argv, 0);
 }
 
 /* Startup files: USSR_KIEV names the only one to load ("" loads none);
@@ -3679,6 +3694,7 @@ usage(char* prog_name)
 
 int main(int argc, char **argv)
 {
+    enum { OPT_CRON_WINDOW = 256 };
     /*
      * --version and -v deliberately map to two different internal
      * codes ('V' vs 'v') even though both are "the version flag" --
@@ -3692,12 +3708,14 @@ int main(int argc, char **argv)
         { "version", no_argument, NULL, 'V' },
         { "eval", required_argument, NULL, 'e' },
         { "compile", no_argument, NULL, 'c' },
+        { "cron-window", required_argument, NULL, OPT_CRON_WINDOW },
         { NULL, 0, NULL, 0 }
     };
 
     int result;
     int opt;
     const char *eval_source = NULL;
+    const char *cron_window = NULL;
     int compile_only = 0;
 	
 	srand(time(NULL));
@@ -3725,12 +3743,42 @@ int main(int argc, char **argv)
             compile_only = 1;
             break;
 
+        case OPT_CRON_WINDOW:
+            cron_window = optarg;
+            break;
+
         case '?':
 			usage(argv[0]);
 		break;
 		default:
 		break;
         }
+    }
+
+    if (cron_window != NULL)
+    {
+#ifdef _WIN32
+        const char *null_device = "NUL";
+#else
+        const char *null_device = "/dev/null";
+#endif
+        if (compile_only || eval_source || argc - optind != 1 ||
+            !has_suffix(argv[optind], ".su") || ussr_cron_window(cron_window) != 0)
+        {
+            fprintf(stderr, "Usage: %s --cron-window PREVIOUS:CURRENT crontab.su\n", argv[0]);
+            return EXIT_FAILURE;
+        }
+        if (freopen(null_device, "r", stdin) == NULL)
+        {
+            perror(null_device);
+            return EXIT_FAILURE;
+        }
+        ussr_init();
+        ussr_sched_init();
+        result = run_file(argv[optind], 1, argv + optind, 1);
+        ussr_sched_cleanup();
+        ussr_cleanup();
+        return result;
     }
 
     if (compile_only)
@@ -3774,7 +3822,7 @@ int main(int argc, char **argv)
         );
     }
     else if (optind < argc)
-        result = run_file(argv[optind], argc - optind, argv + optind);
+        result = run_file(argv[optind], argc - optind, argv + optind, 0);
     else
         result = run_repl();
 

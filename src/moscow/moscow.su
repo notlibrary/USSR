@@ -1226,6 +1226,18 @@ mo_run(r): name args [
     mo_run_mode(r): name args false
 ]
 
+mo_exec_program(r): bytes args [
+    k_exec_bytes(r): bytes args
+    # Clean up the nested program's resources after it finishes.
+    k_owner(own):
+    k_task(id):
+    set(depth): {own % 64 + 1}
+    net_drop(_): id depth
+    tls_drop(_): id depth
+    gui_drop(_): id depth
+    lx_drop(_): id depth
+]
+
 mo_run_mode(r): name args probe [
     set(r): 127
     mo_find(found): name args
@@ -1238,16 +1250,7 @@ mo_run_mode(r): name args probe [
         ]
         at(args): found 1
         at(bytes): found 2
-        k_exec_bytes(r): bytes args
-        # what the program run made goes with it: its sockets, windows,
-        # TLS credentials (k_owner is the running program's again)
-        k_owner(own):
-        k_task(id):
-        set(depth): {own % 64 + 1}
-        net_drop(_): id depth
-        tls_drop(_): id depth
-        gui_drop(_): id depth
-        lx_drop(_): id depth
+        mo_exec_program(r): bytes args
         return(r): r
     ]
     if(_): {mo_role != "ted"} [
@@ -1513,6 +1516,7 @@ mo_syscalls(r): [
     k_syscall(_): "install" "sys_install"
     k_syscall(_): "spawn" "sys_spawn"
     k_syscall(_): "daemon" "sys_daemon"
+    k_syscall(_): "cron_scan" "sys_cron_scan"
     k_syscall(_): "tasks" "sys_tasks"
     k_syscall(_): "kill" "sys_kill"
     k_syscall(_): "wait" "sys_wait"

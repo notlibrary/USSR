@@ -1,0 +1,14 @@
+init(r): argc argv [
+    time(previous):
+    while(_): true [
+        sleep(_): 1000
+        time(current):
+        if(_): {current >= 0 && current > previous} [
+            if(_): {current - previous >= 60 || current % 60 < previous % 60} [
+                cron_scan(status): previous current
+                if(_): {status = 127} [ return(r): status ]
+                set(previous): current
+            ]
+        ]
+    ]
+]
