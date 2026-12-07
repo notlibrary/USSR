@@ -424,7 +424,7 @@ certs:
 endif
 
 $(IMG): $(OUT)/moscow.img $(addprefix $(OUT)/,$(addsuffix .ru,$(BIN_RU))) $(LIBS) $(PROGS) \
-		$(OUT)/murmansk.rules $(LIST) $(CERTS) $(FONT_FILES) FORCE
+		$(OUT)/murmansk.rules $(HERE)/daemons/daemons.conf $(LIST) $(CERTS) $(FONT_FILES) FORCE
 	rm -f $@
 	$(STALIN) mkimg $@ 64M >/dev/null
 	$(STALIN) init $@ mbr >/dev/null
@@ -441,6 +441,7 @@ $(IMG): $(OUT)/moscow.img $(addprefix $(OUT)/,$(addsuffix .ru,$(BIN_RU))) $(LIBS
 	$(BELARUS) write $@ /etc/motd "$(MOTD)"
 	$(BELARUS) put $@ $(ROOT)/LICENSE /etc/LICENSE
 	$(BELARUS) put $@ $(OUT)/murmansk.rules /etc/murmansk.rules
+	$(BELARUS) put $@ $(HERE)/daemons/daemons.conf /etc/daemons.conf
 # Petersburg's screen (gui.su); an installed system adds desktop=on
 	$(BELARUS) write $@ /etc/gui.conf "screen=1024x768"
 	for so in $(OUT)/lib/*.so; do \
@@ -486,6 +487,7 @@ $(ISO): $(IMG) $(ISO_EFI) FORCE
 	cp $(ROOT)/LICENSE $(STAGE)/etc/LICENSE
 	printf '%s' "screen=1024x768" >$(STAGE)/etc/gui.conf
 	cp $(OUT)/murmansk.rules $(STAGE)/etc/murmansk.rules
+	cp $(HERE)/daemons/daemons.conf $(STAGE)/etc/daemons.conf
 	if [ -f $(DL)/$(CACERT) ]; then cp $(DL)/$(CACERT) $(STAGE)/etc/ssl/certs.pem; fi
 	if ls $(OUT)/lib/*.so >/dev/null 2>&1; then mkdir -p $(STAGE)/lib && cp $(OUT)/lib/*.so $(STAGE)/lib/; fi
 	mkdir -p $(STAGE)$(FONT_DIR)
