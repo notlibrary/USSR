@@ -127,7 +127,8 @@ lx_flush(r): f [
         set(r): -28
         return(r): r
     ]
-    mo_sync(_): fs
+    mo_sync(sync): fs
+    if(_): {sync != 0} [ return(r): -5 ]
     btput(_): f "changed" false
 ]
 
@@ -734,8 +735,10 @@ lx_stat(r): t path addr [
     at(size): rec 1
     at(mtime): rec 2
     at(ino): rec 3
-    set(mode): 33188
-    if(_): {ty = "d"} [ set(mode): 16877 ]
+    bl_permissions(meta): fs full
+    at(bits): meta 0
+    set(mode): {32768 | bits}
+    if(_): {ty = "d"} [ set(mode): {16384 | bits} ]
     lx_put_stat(r): addr ino mode size mtime
 ]
 
@@ -812,7 +815,7 @@ lx_getdents(r): t fd buf count [
 
 # --- paths
 
-lx_mkdir(r): t path [
+lx_mkdir(r): t path mode [
     k_ustrz(p): path
     if(_): {p = null} [
         set(r): -14
@@ -832,9 +835,11 @@ lx_mkdir(r): t path [
         return(r): r
     ]
     bl_mkdir(st): fs full
-    mo_sync(_): fs
+    if(_): {st < 0} [ return(r): -28 ]
+    bl_set_permissions(st): fs full {mode & 511} null
+    mo_sync(sync): fs
     set(r): 0
-    if(_): {st < 0} [ set(r): -28 ]
+    if(_): {st != 0 || sync != 0} [ set(r): -5 ]
 ]
 
 # wantdir: rmdir, else unlink
@@ -900,9 +905,9 @@ lx_rename(r): t from to [
         bl_remove(_): fs fb
     ]
     bl_rename(st): fs fa fb
-    mo_sync(_): fs
+    mo_sync(sync): fs
     set(r): 0
-    if(_): {st != 0} [ set(r): -5 ]
+    if(_): {st != 0 || sync != 0} [ set(r): -5 ]
 ]
 
 lx_access(r): t path [
@@ -1724,8 +1729,8 @@ sys_linux(r): v [
     elif(_): {n = 269} [ lx_access(r): t b ]
     elif(_): {n = 79} [ lx_getcwd(r): t a b ]
     elif(_): {n = 80} [ lx_chdir(r): t a ]
-    elif(_): {n = 83} [ lx_mkdir(r): t a ]
-    elif(_): {n = 258} [ lx_mkdir(r): t b ]
+    elif(_): {n = 83} [ lx_mkdir(r): t a b ]
+    elif(_): {n = 258} [ lx_mkdir(r): t b c ]
     elif(_): {n = 84} [ lx_remove(r): t a true ]
     elif(_): {n = 87} [ lx_remove(r): t a false ]
     elif(_): {n = 263} [ lx_remove(r): t b {((c >> 9) & 1) = 1} ]

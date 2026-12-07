@@ -25,7 +25,7 @@
 #                              fetched once); CLANG= and LLD= override
 #   Linux, gcc, flex, bison,   /bin/ussr, /bin/ural, /bin/moscow_native and /bin/kal-ssh:
 #   perl, curl                 static PIE against musl, with zlib, OpenSSL,
-#                              curl and SQLite, all fetched once
+#                              curl and SQLite, all fetched once; also smtpd
 #   cmake (and the above)      /bin/daemons/sshd, built with libssh
 #   clang, lld-link            BOOTX64.EFI, the UEFI loader (efi/loader.c),
 #                              and the ISO's EFI system partition image
@@ -164,6 +164,7 @@ RUSSIA_RU := Mbl Mbltishi kremlin
 CHINA_RU := china $(basename $(notdir $(wildcard $(CHINA)/*/*.su)))
 BIN_RU := $(NATIVE_RU) $(RUSSIA_RU) $(CHINA_RU)
 DAEMON_RU := crond ntpd dnsd
+DAEMON_NATIVE := sshd smtpd
 
 $(OUT)/boot.bin: $(ARCH_SRC)
 	mkdir -p $(OUT)
@@ -295,7 +296,7 @@ NATIVE_TOOLS := gcc make flex bison perl curl
 NATIVE_OK := $(if $(filter Linux,$(shell uname -s)),$(if $(strip $(foreach t,$(NATIVE_TOOLS),$(if $(call have,$(t)),,$(t)))),,yes))
 
 ifeq ($(NATIVE_OK),yes)
-PROGS := $(NATIVE)/ussr $(NATIVE)/ural $(NATIVE)/moscow_native $(NATIVE)/kal-ssh
+PROGS := $(NATIVE)/ussr $(NATIVE)/ural $(NATIVE)/moscow_native $(NATIVE)/kal-ssh $(NATIVE)/smtpd
 ifeq ($(call have,$(CMAKE)),yes)
 PROGS += $(NATIVE)/sshd
 else
@@ -369,6 +370,10 @@ $(NATIVE)/libssh-build/src/libssh.a: $(DL)/$(LIBSSH).tar.xz $(DEPS)/lib/libssl.a
 $(NATIVE)/sshd: $(HERE)/daemons/sshd/sshd.c $(NATIVE)/libssh-build/src/libssh.a
 	$(MUSL_GCC) -fPIE -O2 -Wall -Wextra -I$(DEPS)/include -I$(NATIVE)/$(LIBSSH)/include -I$(NATIVE)/libssh-build/include \
 	    $(PIE) -o $@ $^ -L$(DEPS)/lib -lcrypto $(MLIB)/crtn.o
+	strip $@ 2>/dev/null || true
+
+$(NATIVE)/smtpd: $(HERE)/daemons/smtpd/smtpd.c | $(MUSL_GCC)
+	$(MUSL_GCC) -std=c11 -O2 -fPIE -Wall -Wextra $(PIE) -o $@ $< $(MLIB)/crtn.o
 	strip $@ 2>/dev/null || true
 
 $(NATIVE)/kal-ssh: $(ROOT)/src/kaliningrad/kal_ssh.c $(DEPS)/lib/libssh2.a
@@ -488,7 +493,9 @@ $(IMG): $(OUT)/moscow.img $(addprefix $(OUT)/,$(addsuffix .ru,$(BIN_RU))) $(LIBS
 	done
 	if [ -f $(DL)/$(CACERT) ]; then $(BELARUS) put $@ $(DL)/$(CACERT) /etc/ssl/certs.pem; fi
 	for font in $(FONT_FILES); do $(BELARUS) put $@ $$font $(FONT_DIR)/$$(basename $$font) || exit; done
-	if [ -f $(NATIVE)/sshd ]; then $(BELARUS) put $@ $(NATIVE)/sshd /bin/daemons/sshd; fi
+	for f in $(DAEMON_NATIVE); do \
+	    if [ -f $(NATIVE)/$$f ]; then $(BELARUS) put $@ $(NATIVE)/$$f /bin/daemons/$$f || exit; fi; \
+	done
 	$(BELARUS) putlist $@ $(LIST) /src/ussr
 	$(BELARUS) fsck $@
 	@echo "build/moscow/ussr.img: $$(wc -c < $@) bytes"
@@ -517,7 +524,6 @@ $(ISO): $(IMG) $(ISO_EFI) FORCE
 	for f in ussr ural moscow_native kal-ssh; do \
 	    if [ -f $(NATIVE)/$$f ]; then cp $(NATIVE)/$$f $(STAGE)/bin/$$f; fi; \
 	done
-	if [ -f $(NATIVE)/sshd ]; then mkdir -p $(STAGE)/bin/daemons; cp $(NATIVE)/sshd $(STAGE)/bin/daemons/sshd; fi
 	printf '%s' "moscow-install" >$(STAGE)/etc/hostname
 	printf '%s' "$(MOTD)" >$(STAGE)/etc/motd
 	cp $(ROOT)/LICENSE $(STAGE)/etc/LICENSE
@@ -527,6 +533,9 @@ $(ISO): $(IMG) $(ISO_EFI) FORCE
 	cp $(HERE)/daemons/crontab.su $(STAGE)/etc/crontab.su
 	mkdir -p $(STAGE)/bin/daemons
 	for f in $(DAEMON_RU); do cp $(OUT)/$$f.ru $(STAGE)/bin/daemons/$$f.ru || exit; done
+	for f in $(DAEMON_NATIVE); do \
+	    if [ -f $(NATIVE)/$$f ]; then cp $(NATIVE)/$$f $(STAGE)/bin/daemons/$$f || exit; fi; \
+	done
 	if [ -f $(DL)/$(CACERT) ]; then cp $(DL)/$(CACERT) $(STAGE)/etc/ssl/certs.pem; fi
 	if ls $(OUT)/lib/*.so >/dev/null 2>&1; then mkdir -p $(STAGE)/lib && cp $(OUT)/lib/*.so $(STAGE)/lib/; fi
 	mkdir -p $(STAGE)$(FONT_DIR)
@@ -557,7 +566,7 @@ endif
 clean:
 	rm -rf $(OUT)/*.bin $(OUT)/*.ru $(OUT)/*.img $(OUT)/*.iso $(OUT)/iso $(OUT)/lib \
 	    $(OUT)/files.txt $(OUT)/murmansk.rules \
-	    $(NATIVE)/ussr $(NATIVE)/ural $(NATIVE)/moscow_native $(NATIVE)/kal-ssh $(NATIVE)/sshd $(NATIVE)/src
+	    $(NATIVE)/ussr $(NATIVE)/ural $(NATIVE)/moscow_native $(NATIVE)/kal-ssh $(NATIVE)/sshd $(NATIVE)/smtpd $(NATIVE)/src
 
 FORCE:
 .PHONY: all boot img iso clean certs FORCE
