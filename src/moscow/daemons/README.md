@@ -30,13 +30,16 @@ Put schedules in `/etc/crontab.su`. A USSR
 [advanced control block](../../../docs/USSR_USER_MANUAL.md#advanced-control-blocks)
 has two command lists. The first, introduced by `@[`, is the control list.
 Its commands take the second list as their parameter. In a Moscow crontab,
-put one `cron(_): "interval"` command in the control list. It runs the
+put one `cron(_): "interval from anchor"` command in the control list. It runs the
 second list in order when the interval is due. Define helpers above the
 blocks that call them.
 
 ```text
-@[ cron(_): "1d" ]
+@[ cron(_): "1d from 19h0min" ]
 [ brush_teeth(_): ]
+
+@[ cron(_): "1y from 6M0d" ]
+[ print(_): "June 1" ]
 ```
 
 | Suffix | Unit | UTC boundary |
@@ -48,9 +51,19 @@ blocks that call them.
 | `M` | Calendar month | First day at midnight |
 | `y` | Calendar year | January 1 at midnight |
 
-Use a positive integer before the suffix. Multi-unit intervals count
-from January 1, 1970 UTC, with weeks counted from the Monday of that week.
-For example, `15m` fires at minutes 00, 15, 30, and 45.
+Use a positive integer before the suffix. All anchors are UTC:
+
+- For intervals up to and including one day, use `HhMINmin`. The hour is
+  0–23 and the minute is 0–59. `1d from 19h0min` runs every day at 19:00.
+- For longer intervals, use `<month>M<day-offset>d`. January is month 1
+  and the first day of the month has offset 0. `1y from 6M0d` runs every
+  June 1 at midnight. `1y from 6M5d` runs every June 6 at midnight.
+  A calendar occurrence whose day falls past the end of its month runs on
+  the last day of that month.
+
+The anchor sets the phase relative to 1970. Minutes, hours, days, and
+weeks repeat at fixed intervals. Months and years follow the calendar.
+Schedules without `from` still use the UTC boundaries in the table.
 The daemon reads the current crontab at each minute boundary. It runs each
 due block once per scan, even if a forward clock jump crossed several
 boundaries. Downtime is skipped when the daemon starts or restarts.

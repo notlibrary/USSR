@@ -285,8 +285,8 @@ example, `chain` passes each command's output to the next command's input:
 
 In Moscow's `/etc/crontab.su`, `cron` uses the first list to set the
 interval and runs the second list when the schedule is due. For example,
-`@[ cron(_): "1d" ] [ brush_teeth(_): ]` runs the command daily at
-midnight UTC. See [Moscow cron](../src/moscow/daemons/README.md#cron) for
+`@[ cron(_): "1d from 19h0min" ] [ brush_teeth(_): ]` runs the command
+daily at 19:00 UTC. See [Moscow cron](../src/moscow/daemons/README.md#cron) for
 the supported intervals and daemon commands.
 
 ---
