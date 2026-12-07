@@ -3579,6 +3579,104 @@ static int cron_bucket(uint64_t seconds, char unit, uint64_t *bucket)
     }
 }
 
+static int cron_number(const char **text, uint64_t *number)
+{
+    char *end;
+    if (**text < '0' || **text > '9') return -1;
+    errno = 0;
+    *number = strtoull(*text, &end, 10);
+    *text = end;
+    return errno ? -1 : 0;
+}
+
+static unsigned cron_month_days(unsigned year, unsigned month)
+{
+    static const unsigned days[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    return days[month - 1] +
+           (month == 2 && year % 4 == 0 && (year % 100 != 0 || year % 400 == 0));
+}
+
+/* Count calendar occurrences through the UTC instant, including a
+ * possibly shortened month when the requested day doesn't exist. */
+static int cron_calendar_occurrences(uint64_t seconds, uint64_t period,
+                                     unsigned month, unsigned day, uint64_t *out)
+{
+    time_t clock = (time_t)seconds;
+    struct tm *utc = (uint64_t)clock == seconds ? gmtime(&clock) : NULL;
+    if (utc == NULL) return -1;
+    uint64_t index = (uint64_t)(utc->tm_year - 70) * 12 + utc->tm_mon;
+    unsigned last = cron_month_days((unsigned)(utc->tm_year + 1900),
+                                    (unsigned)utc->tm_mon + 1);
+    unsigned due_day = day < last ? day : last;
+    uint64_t start = month - 1;
+    *out = 0;
+    if (index >= start)
+    {
+        *out = (index - start) / period + 1;
+        if ((index - start) % period == 0 && (unsigned)utc->tm_mday < due_day)
+            --*out;
+    }
+    return 0;
+}
+
+static int cron_schedule_due(const char *text)
+{
+    const char *units = "mhdwMy";
+    const uint64_t seconds[] = {60, 3600, 86400, 604800};
+    uint64_t count, before, after, first, second;
+    if (cron_number(&text, &count) < 0 || count == 0 || !*text) return -1;
+    char unit = *text++;
+    const char *kind = strchr(units, unit);
+    if (!kind) return -1;
+    if (!*text)
+    {
+        if (cron_bucket(cron_previous, unit, &before) < 0 ||
+            cron_bucket(cron_current, unit, &after) < 0) return -1;
+        return before / count != after / count;
+    }
+    if (strncmp(text, " from ", 6) != 0) return -1;
+    text += 6;
+    if (cron_number(&text, &first) < 0 || !*text) return -1;
+    char anchor_unit = *text++;
+    if (cron_number(&text, &second) < 0) return -1;
+
+    unsigned index = (unsigned)(kind - units);
+    int time_anchor = index < 3 && count <= 86400 / seconds[index];
+    if (time_anchor)
+    {
+        if (anchor_unit != 'h' || strcmp(text, "min") || first > 23 || second > 59)
+            return -1;
+        first = first * 3600 + second * 60;
+    }
+    else
+    {
+        if (anchor_unit != 'M' || strcmp(text, "d") || first < 1 || first > 12 ||
+            second >= cron_month_days(1972, (unsigned)first))
+            return -1;
+        ++second;
+        if (index >= 4)
+        {
+            uint64_t months = count;
+            if (unit == 'y') months = count > UINT64_MAX / 12 ? UINT64_MAX : count * 12;
+            if (cron_calendar_occurrences(cron_previous, months, (unsigned)first,
+                                          (unsigned)second, &before) < 0 ||
+                cron_calendar_occurrences(cron_current, months, (unsigned)first,
+                                          (unsigned)second, &after) < 0) return -1;
+            return before != after;
+        }
+        uint64_t days = 0;
+        for (unsigned month = 1; month < first; ++month)
+            days += cron_month_days(1970, month);
+        unsigned last = cron_month_days(1970, (unsigned)first);
+        first = (days + (second < last ? second : last) - 1) * 86400;
+    }
+    uint64_t step = seconds[index];
+    uint64_t period = count > UINT64_MAX / step ? UINT64_MAX : count * step;
+    before = cron_previous < first ? 0 : (cron_previous - first) / period + 1;
+    after = cron_current < first ? 0 : (cron_current - first) / period + 1;
+    return before != after;
+}
+
 static int ussr_execute_cron(ussr_command_t *command, ussr_command_list_t *target)
 {
     ussr_value_t interval;
@@ -3593,22 +3691,11 @@ static int ussr_execute_cron(ussr_command_t *command, ussr_command_list_t *targe
         ussr_argument_evaluate(&command->arguments[0], &interval) == 0)
     {
         if (interval.type == USSR_STRING)
-        {
-            const char *text = interval.data.string;
-            char *unit;
-            uint64_t before, after;
-            errno = 0;
-            unsigned long long count = strtoull(text, &unit, 10);
-            if (!errno && *text >= '1' && *text <= '9' && count &&
-                *unit && !unit[1] &&
-                cron_bucket(cron_previous, *unit, &before) == 0 &&
-                cron_bucket(cron_current, *unit, &after) == 0)
-                due = before / count != after / count;
-        }
+            due = cron_schedule_due(interval.data.string);
         ussr_value_free(&interval);
     }
     if (due < 0)
-        fprintf(stderr, "%s:%d: expected @[ cron(_): \"<positive number><m|h|d|w|M|y>\" ]\n",
+        fprintf(stderr, "%s:%d: invalid cron schedule; expected for example \"1d from 19h0min\" or \"1y from 6M0d\"\n",
                 command->source_file ? command->source_file : "<input>",
                 command->source_line);
     else if (due && ussr_execute_list(target) != USSR_EXEC_OK)
