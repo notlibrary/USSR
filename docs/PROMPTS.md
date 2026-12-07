@@ -1285,3 +1285,16 @@ ascii art:
 Time qualifiers are: `m h d w M y` 
 Use advanced control blocs to implement cron task
 Run crond by default using `daemon(_)`
+
+change cron syntax to "each ... from ...
+```plaintext
+cron(_): "1d from 19h0min" 
+cron(_): "1y from 6M0d"
+```
+each day from 19:00
+
+If <=1 day use time
+
+If > 1 day use date
+
+each year from 6 june
