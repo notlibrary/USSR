@@ -1252,6 +1252,7 @@ Make it work both uefi and legacy bios
 bootloader prompt offers some options set timeout select non-default ascii art etc
 ascii art:
 
+```
 
         /\      /\
       <~  ~>  <~  ~>
@@ -1261,9 +1262,9 @@ ascii art:
       / ###\  /`--_\
     ,#     ##.`---__`.
    /  ####    \--__ ~ \
-   #      #####__  ~~~~|
-   \#####     /  ~~~~~/
-    `____#####_~~---_'
+   #      #####__  ~~-~|
+   \#####     /  ~~-~~/
+    ____#####_~~---_'
 
   __  __  _____ _____
  |  \/  |/ ____|  __ \
@@ -1272,3 +1273,15 @@ ascii art:
  | |  | |____) | |__| |
  |_|  |_|_____/|_____/
  
+ ```
+ 
+ 
+ Now let's do moscow cron
+ /etc/crontab.su
+ 
+ @[ cron(_): "1d"]
+ [ brush_teeth(_): ]
+ 
+Time qualifiers are: `m h d w M y` 
+Use advanced control blocs to implement cron task
+Run crond by default using `daemon(_)`
