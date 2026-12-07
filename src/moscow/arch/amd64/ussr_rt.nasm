@@ -4534,7 +4534,14 @@ op_ret:
 
 op_time:
         REGADDR ecx, rcx
-        call rtc_epoch
+        push rcx
+        push rdi
+        push rdx
+        xor edi, edi
+        call n_now
+        pop rdx
+        pop rdi
+        pop rcx
         mov qword [rcx], T_INT
         mov [rcx + 8], rax
         jmp vm_next
@@ -5038,6 +5045,29 @@ bi_k_color:
 
 bi_k_ticks:
         mov rax, [ticks]
+        jmp bi_int_out
+
+; Set the shared wall clock in UTC seconds. Monotonic ticks are unchanged.
+bi_k_clock_set:
+        mov rax, -1
+        cmp r13, [kernel_program]
+        jne bi_int_out
+        cmp esi, 1
+        jne bi_int_out
+        cmp qword [rdi], T_INT
+        jne bi_int_out
+        mov r8, [rdi + 8]
+        test r8, r8
+        js bi_int_out
+        push rdx
+        mov rax, [ticks]
+        xor edx, edx
+        mov ecx, 100
+        div rcx
+        sub r8, rax
+        mov [n_epoch], r8
+        pop rdx
+        xor eax, eax
         jmp bi_int_out
 
 bi_k_mem:
@@ -8113,6 +8143,7 @@ bi_table:
         dq n_k_clear, bi_k_clear
         dq n_k_color, bi_k_color
         dq n_k_ticks, bi_k_ticks
+        dq n_k_clock_set, bi_k_clock_set
         dq n_k_spawn, bi_k_spawn
         dq n_k_tasks, bi_k_tasks
         dq n_k_kill, bi_k_kill
@@ -8308,6 +8339,7 @@ n_k_prompt:     db "k_prompt", 0
 n_k_clear:      db "k_clear", 0
 n_k_color:      db "k_color", 0
 n_k_ticks:      db "k_ticks", 0
+n_k_clock_set:  db "k_clock_set", 0
 n_k_spawn:      db "k_spawn", 0
 n_k_tasks:      db "k_tasks", 0
 n_k_kill:       db "k_kill", 0

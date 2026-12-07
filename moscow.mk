@@ -163,6 +163,7 @@ NATIVE_RU := install stalin belarus kal tula novosibirsk siberia kazan tatarstan
 RUSSIA_RU := Mbl Mbltishi kremlin
 CHINA_RU := china $(basename $(notdir $(wildcard $(CHINA)/*/*.su)))
 BIN_RU := $(NATIVE_RU) $(RUSSIA_RU) $(CHINA_RU)
+DAEMON_RU := crond ntpd
 
 $(OUT)/boot.bin: $(ARCH_SRC)
 	mkdir -p $(OUT)
@@ -187,7 +188,7 @@ $(OUT)/kal.ru: $(ROOT)/src/kaliningrad/kal.su $(USSR)
 	mkdir -p $(OUT)
 	cd $(ROOT)/src/kaliningrad && $(RUN_USSR) -c kal.su $@
 
-$(OUT)/crond.ru: $(HERE)/daemons/crond.su $(USSR)
+$(addprefix $(OUT)/,$(addsuffix .ru,$(DAEMON_RU))): $(OUT)/%.ru: $(HERE)/daemons/%.su $(USSR)
 	mkdir -p $(OUT)
 	$(RUN_USSR) -c $< $@
 
@@ -454,7 +455,7 @@ certs:
 endif
 
 $(IMG): $(OUT)/moscow.img $(addprefix $(OUT)/,$(addsuffix .ru,$(BIN_RU))) $(LIBS) $(PROGS) \
-		$(OUT)/crond.ru $(OUT)/murmansk.rules $(HERE)/daemons/daemons.conf \
+		$(addprefix $(OUT)/,$(addsuffix .ru,$(DAEMON_RU))) $(OUT)/murmansk.rules $(HERE)/daemons/daemons.conf \
 		$(HERE)/daemons/crontab.su $(LIST) $(CERTS) $(FONT_FILES) FORCE
 	rm -f $@
 	$(STALIN) mkimg $@ 64M >/dev/null
@@ -474,7 +475,7 @@ $(IMG): $(OUT)/moscow.img $(addprefix $(OUT)/,$(addsuffix .ru,$(BIN_RU))) $(LIBS
 	$(BELARUS) put $@ $(OUT)/murmansk.rules /etc/murmansk.rules
 	$(BELARUS) put $@ $(HERE)/daemons/daemons.conf /etc/daemons.conf
 	$(BELARUS) put $@ $(HERE)/daemons/crontab.su /etc/crontab.su
-	$(BELARUS) put $@ $(OUT)/crond.ru /bin/daemons/crond.ru
+	for f in $(DAEMON_RU); do $(BELARUS) put $@ $(OUT)/$$f.ru /bin/daemons/$$f.ru || exit; done
 # Petersburg's screen (gui.su); an installed system adds desktop=on
 	$(BELARUS) write $@ /etc/gui.conf "screen=1024x768"
 	for so in $(OUT)/lib/*.so; do \
@@ -525,7 +526,7 @@ $(ISO): $(IMG) $(ISO_EFI) FORCE
 	cp $(HERE)/daemons/daemons.conf $(STAGE)/etc/daemons.conf
 	cp $(HERE)/daemons/crontab.su $(STAGE)/etc/crontab.su
 	mkdir -p $(STAGE)/bin/daemons
-	cp $(OUT)/crond.ru $(STAGE)/bin/daemons/crond.ru
+	for f in $(DAEMON_RU); do cp $(OUT)/$$f.ru $(STAGE)/bin/daemons/$$f.ru || exit; done
 	if [ -f $(DL)/$(CACERT) ]; then cp $(DL)/$(CACERT) $(STAGE)/etc/ssl/certs.pem; fi
 	if ls $(OUT)/lib/*.so >/dev/null 2>&1; then mkdir -p $(STAGE)/lib && cp $(OUT)/lib/*.so $(STAGE)/lib/; fi
 	mkdir -p $(STAGE)$(FONT_DIR)

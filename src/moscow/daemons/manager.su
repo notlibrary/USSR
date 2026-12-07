@@ -1,7 +1,7 @@
 # Moscow service control. The task table is authoritative, so an exited
 # daemon never leaves a stale PID file.
 $once
-global(_): mo_crond_task
+global(_): mo_crond_task mo_ntpd_task mo_ntp_port
 
 mo_daemon_name_ok(r): name [
     re_test(r): "^[a-z][a-z0-9-]{0,15}$" name
@@ -54,6 +54,10 @@ mo_daemon_start(r): name [
     k_spawn(r): bytes args label
     if(_): {r < 0} [ bl_err(_): "daemon: could not create task" ]
     elif(_): {name = "crond"} [ set(mo_crond_task): r ]
+    elif(_): {name = "ntpd"} [
+        ntp_close(_):
+        set(mo_ntpd_task): r
+    ]
 ]
 
 sys_daemon(r): args [
@@ -93,6 +97,10 @@ sys_daemon(r): args [
             k_kill(stopped): id
             if(_): {stopped < 0} [ return(r): r ]
             if(_): {id = mo_crond_task} [ set(mo_crond_task): null ]
+            if(_): {id = mo_ntpd_task} [
+                ntp_close(_):
+                set(mo_ntpd_task): null
+            ]
         ]
         set(id): -1
     ]

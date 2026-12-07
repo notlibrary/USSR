@@ -1,0 +1,12 @@
+init(r): argc argv [
+    set(previous): -2
+    while(_): true [
+        ntp_sync(status):
+        if(_): {status = 0 && previous != 0} [ print(_): "ntpd: clock synchronized" ]
+        elif(_): {status < 0 && previous != status} [ print(_): "ntpd: no usable time sample" ]
+        set(previous): status
+        set(delay): 64000
+        if(_): {status = 0 || status = -2} [ set(delay): 1024000 ]
+        sleep(_): delay
+    ]
+]

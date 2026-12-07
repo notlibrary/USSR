@@ -34,6 +34,7 @@ $include "linux.su"
 $include "china.su"
 $include "accounts.su"
 $include "daemons/manager.su"
+$include "daemons/ntp.su"
 
 global(_): mo_dev mo_base mo_files mo_cwd
 
@@ -1517,6 +1518,7 @@ mo_syscalls(r): [
     k_syscall(_): "spawn" "sys_spawn"
     k_syscall(_): "daemon" "sys_daemon"
     k_syscall(_): "cron_scan" "sys_cron_scan"
+    k_syscall(_): "ntp_sync" "sys_ntp_sync"
     k_syscall(_): "tasks" "sys_tasks"
     k_syscall(_): "kill" "sys_kill"
     k_syscall(_): "wait" "sys_wait"
