@@ -3,6 +3,8 @@ init(r): argc argv [
     while(_): true [
         sleep(_): 1000
         time(current):
+        # Resume after a large backward clock correction, such as a bad RTC.
+        if(_): {current >= 0 && previous - current > 60} [ set(previous): current ]
         if(_): {current >= 0 && current > previous} [
             if(_): {current - previous >= 60 || current % 60 < previous % 60} [
                 cron_scan(status): previous current

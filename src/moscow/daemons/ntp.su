@@ -1,0 +1,106 @@
+# NTPv4 client mode. The daemon is the only caller allowed to set wall time.
+ntp_close(r): [
+    typeof(kind): mo_ntp_port
+    if(_): {kind = "integer"} [ net_udp_close(_): mo_ntp_port ]
+    set(mo_ntp_port): null
+    set(r): 0
+]
+
+ntp_sample(r): packet hi lo elapsed [
+    set(r): -1
+    len(n): packet
+    if(_): {n < 48} [ return(r): r ]
+    at(flags): packet 0
+    set(version): {(flags >> 3) & 7}
+    if(_): {(flags & 7) != 4 || (version != 3 && version != 4)} [ return(r): r ]
+    net_r32(origin_hi): packet 24
+    net_r32(origin_lo): packet 28
+    if(_): {origin_hi != hi || origin_lo != lo} [ return(r): r ]
+    at(stratum): packet 1
+    if(_): {stratum = 0} [ return(r): -2 ]
+    if(_): {(flags >> 6) = 3 || stratum > 15} [ return(r): r ]
+    net_r32(rx): packet 32
+    net_r32(rx_frac): packet 36
+    net_r32(tx): packet 40
+    net_r32(tx_frac): packet 44
+    if(_): {(rx = 0 && rx_frac = 0) || (tx = 0 && tx_frac = 0)} [ return(r): r ]
+    set(server_secs): {(tx - rx) & 4294967295}
+    if(_): {server_secs > 2} [ return(r): r ]
+    set(server_time): {server_secs * 4294967296 + tx_frac - rx_frac}
+    if(_): {server_time < 0} [ return(r): r ]
+    # Approximate the return trip from monotonic RTT minus server time.
+    str_trunc(travel): {elapsed * 4294967296 / 100}
+    if(_): {server_time > travel + 42949673} [ return(r): r ]
+    set(correction): 0
+    if(_): {travel > server_time} [ str_trunc(correction): {(travel - server_time) / 2} ]
+    # Unfold the transmitted timestamp to the NTP era nearest the RTC.
+    time(local):
+    str_trunc(era): {(local + 4356472448 - tx) / 4294967296}
+    str_trunc(round): {(tx_frac + correction + 2147483648) / 4294967296}
+    set(r): {tx + era * 4294967296 - 2208988800 + round}
+]
+
+sys_ntp_sync(r): args [
+    k_task(id):
+    set(r): -1
+    if(_): {id != mo_ntpd_task} [ return(r): r ]
+    set(host): "pool.ntp.org"
+    set(remote_port): 123
+    mo_fs(fs):
+    if(_): {fs != null} [
+        bl_read_text(config): fs "/etc/ntpd.conf"
+        if(_): {config != null} [
+            str_trim(config): config
+            re_find(fields): "^([A-Za-z0-9.-]+)[ \t]+([0-9]{1,5})$" config
+            if(_): {fields != null} [
+                at(host): fields 1
+                at(port_text): fields 2
+                str_to_int(remote_port): port_text 10
+            ]
+            else(_): [
+                re_test(valid): "^[A-Za-z0-9.-]+$" config
+                if(_): {valid = false} [ return(r): r ]
+                set(host): config
+            ]
+        ]
+    ]
+    if(_): {remote_port < 1 || remote_port > 65535} [ return(r): r ]
+    net_resolve(ip): host
+    if(_): {ip <= 0} [ return(r): r ]
+    ntp_close(_):
+    net_udp_open(port): 0
+    if(_): {port < 0} [ return(r): r ]
+    set(mo_ntp_port): port
+    btget(channel): net_udp port
+    btget(queue): channel "q"
+    vec(request): ""
+    push(_): request 35
+    net_zeros(_): request 39
+    random64(token):
+    set(hi): {((token >> 32) & 4294967295) | 1}
+    set(lo): {token & 4294967295}
+    net_p32(_): request hi
+    net_p32(_): request lo
+    net_now(start):
+    net_udp_send_bytes(sent): port ip remote_port request
+    set(next): 0
+    while(_): {sent = 48 && r = -1} [
+        net_poll(_):
+        net_now(now):
+        if(_): {now - start > 200} [ break(_): "" ]
+        len(count): queue
+        while(_): {next < count && r = -1} [
+            at(msg): queue next
+            add(next): next 1
+            at(src): msg 0
+            at(sport): msg 1
+            if(_): {src = ip && sport = remote_port} [
+                at(packet): msg 2
+                ntp_sample(r): packet hi lo {now - start}
+            ]
+        ]
+        if(_): {r = -1} [ sleep(_): 10 ]
+    ]
+    ntp_close(_):
+    if(_): {r >= 0} [ k_clock_set(r): r ]
+]

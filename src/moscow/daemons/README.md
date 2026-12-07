@@ -80,3 +80,24 @@ daemon(_): "crond restart"
 ```
 
 Remove `crond` from `/etc/daemons.conf` to disable startup on boot.
+
+## Network time
+
+`ntpd` is an NTP client daemon. It updates Moscow's UTC wall clock for
+`date(_):`, `time(now):`, native programs, and cron. Synchronization
+steps the in-memory clock at whole-second resolution and leaves the
+hardware RTC and monotonic uptime unchanged.
+
+```text
+daemon(_): "ntpd start"
+date(_):
+daemon(_): "ntpd status"
+daemon(_): "ntpd restart"
+daemon(_): "ntpd stop"
+```
+
+Add `ntpd` to `/etc/daemons.conf` for startup on boot. With no
+`/etc/ntpd.conf`, the daemon queries `pool.ntp.org` on UDP port 123.
+To override it, put a single IPv4 address or hostname in
+`/etc/ntpd.conf`, optionally followed by a UDP port. Use a time
+source you trust. The server exchange uses unauthenticated NTP.
