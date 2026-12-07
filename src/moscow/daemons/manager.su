@@ -2,6 +2,7 @@
 # daemon never leaves a stale PID file.
 $once
 global(_): mo_crond_task mo_ntpd_task mo_ntp_port
+global(_): mo_dnsd_task mo_dnsd_port mo_dnsd_forward
 
 mo_daemon_name_ok(r): name [
     re_test(r): "^[a-z][a-z0-9-]{0,15}$" name
@@ -58,6 +59,10 @@ mo_daemon_start(r): name [
         ntp_close(_):
         set(mo_ntpd_task): r
     ]
+    elif(_): {name = "dnsd"} [
+        dnsd_close(_):
+        set(mo_dnsd_task): r
+    ]
 ]
 
 sys_daemon(r): args [
@@ -100,6 +105,10 @@ sys_daemon(r): args [
             if(_): {id = mo_ntpd_task} [
                 ntp_close(_):
                 set(mo_ntpd_task): null
+            ]
+            if(_): {id = mo_dnsd_task} [
+                dnsd_close(_):
+                set(mo_dnsd_task): null
             ]
         ]
         set(id): -1

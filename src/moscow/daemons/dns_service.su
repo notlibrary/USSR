@@ -1,0 +1,212 @@
+# UDP forwarding service. Keep one upstream query in flight and relay
+# only replies that match its endpoint, transaction ID, and question.
+global(_): mo_dnsd_upstream mo_dnsd_upstream_port
+
+dnsd_close(r): [
+    if(_): {mo_dnsd_port != null} [ net_udp_close(_): mo_dnsd_port ]
+    if(_): {mo_dnsd_forward != null} [ net_udp_close(_): mo_dnsd_forward ]
+    set(mo_dnsd_port): null
+    set(mo_dnsd_forward): null
+    set(r): 0
+]
+
+dnsd_config(r): [
+    set(r): -1
+    set(mo_dnsd_upstream): null
+    set(mo_dnsd_upstream_port): 53
+    mo_fs(fs):
+    if(_): {fs = null} [ return(r): r ]
+    bl_read_text(text): fs "/etc/dnsd.conf"
+    if(_): {text != null} [
+        str_trim(text): text
+        re_find(fields): "^([0-9.]+)([ \t]+([0-9]{1,5}))?$" text
+        if(_): {fields = null} [ return(r): r ]
+        at(address): fields 1
+        net_ip_parse(mo_dnsd_upstream): address
+        if(_): {mo_dnsd_upstream <= 0} [ return(r): r ]
+        at(service): fields 3
+        if(_): {service != null && service != ""} [
+            str_to_int(mo_dnsd_upstream_port): service 10
+        ]
+        if(_): {mo_dnsd_upstream_port < 1 || mo_dnsd_upstream_port > 65535} [ return(r): r ]
+    ]
+    set(r): 0
+]
+
+# Parsed question is [name, type/class, end offset].
+dnsd_question(r): packet [
+    set(r): null
+    len(n): packet
+    if(_): {n < 12} [ return(r): r ]
+    net_r16(count): packet 4
+    if(_): {count != 1} [ return(r): r ]
+    dns_name(name_end): packet 12
+    if(_): {name_end = null} [ return(r): r ]
+    at(off): name_end 1
+    if(_): {off + 4 > n} [ return(r): r ]
+    at(name): name_end 0
+    net_r32(kind): packet off
+    vec(r): ""
+    push(_): r name
+    push(_): r kind
+    push(_): r {off + 4}
+]
+
+# Build a header and optionally copy the one question from the request.
+dnsd_packet(r): query id flags end [
+    vec(r): ""
+    net_p16(_): r id
+    net_p16(_): r flags
+    if(_): {end > 12} [ net_p16(_): r 1 ]
+    else(_): [ net_p16(_): r 0 ]
+    net_zeros(_): r 6
+    set(i): 12
+    while(_): {i < end} [
+        at(b): query i
+        push(_): r b
+        add(i): i 1
+    ]
+]
+
+dnsd_upstream_match(r): reply id question [
+    set(r): false
+    dnsd_question(parsed): reply
+    if(_): {parsed = null} [ return(r): r ]
+    net_r16(received): reply 0
+    net_r16(flags): reply 2
+    if(_): {received != id || (flags & 0xf800) != 0x8000} [ return(r): r ]
+    at(want_name): question 0
+    at(want_type): question 1
+    at(name): parsed 0
+    at(kind): parsed 1
+    set(r): {name = want_name && kind = want_type}
+]
+
+dnsd_forward(r): query question flags server remote_port [
+    set(r): null
+    random64(bits):
+    set(id): {bits & 65535}
+    at(end): question 2
+    dnsd_packet(request): query id {flags & 0x0110} end
+    net_udp_open(port): 0
+    if(_): {port < 0} [ return(r): r ]
+    set(mo_dnsd_forward): port
+    btget(channel): net_udp port
+    btget(queue): channel "q"
+    net_udp_send_bytes(sent): port server remote_port request
+    k_ticks(start):
+    set(next): 0
+    while(_): {r = null && sent >= 0} [
+        net_poll(_):
+        k_ticks(now):
+        if(_): {now - start >= 150} [ break(_): "" ]
+        len(n): queue
+        while(_): {next < n && r = null} [
+            at(msg): queue next
+            add(next): next 1
+            at(src): msg 0
+            at(sport): msg 1
+            if(_): {src = server && sport = remote_port} [
+                at(reply): msg 2
+                dnsd_upstream_match(ok): reply id question
+                if(_): ok [ set(r): reply ]
+            ]
+        ]
+        if(_): {r = null} [ sleep(_): 10 ]
+    ]
+    net_udp_close(_): port
+    set(mo_dnsd_forward): null
+]
+
+dnsd_reply(r): query [
+    set(r): null
+    len(n): query
+    if(_): {n < 12} [ return(r): r ]
+    net_r16(id): query 0
+    net_r16(flags): query 2
+    if(_): {(flags & 0x8000) != 0} [ return(r): r ]
+    set(base): {0x8080 | (flags & 0x7910)}
+    dnsd_question(question): query
+    if(_): {question = null} [
+        dnsd_packet(r): query id {base | 1} 12
+        return(r): r
+    ]
+    at(end): question 2
+    at(kind): question 1
+    set(type): {kind >> 16}
+    net_r16(answers): query 6
+    net_r16(authority): query 8
+    if(_): {(flags & 0x7800) != 0 || (kind & 65535) != 1 || type = 251 || type = 252} [
+        dnsd_packet(r): query id {base | 4} end
+        return(r): r
+    ]
+    if(_): {answers != 0 || authority != 0} [
+        dnsd_packet(r): query id {base | 1} end
+        return(r): r
+    ]
+    if(_): {(flags & 256) = 0} [
+        dnsd_packet(r): query id {base | 5} end
+        return(r): r
+    ]
+    set(server): mo_dnsd_upstream
+    if(_): {server = null} [ set(server): net_dns ]
+    set(reply): null
+    if(_): {server > 0 && server != net_ip && server != 2130706433} [
+        dnsd_forward(reply): query question flags server mo_dnsd_upstream_port
+    ]
+    if(_): {reply = null} [
+        dnsd_packet(r): query id {base | 2} end
+        return(r): r
+    ]
+    len(size): reply
+    if(_): {size > 512} [
+        dnsd_packet(r): query id {base | 512} end
+        return(r): r
+    ]
+    # Preserve upstream record offsets for DNS compression pointers.
+    vec(r): ""
+    net_p16(_): r id
+    set(i): 2
+    while(_): {i < size} [
+        at(b): reply i
+        push(_): r b
+        add(i): i 1
+    ]
+]
+
+sys_dnsd_poll(r): args [
+    k_task(id):
+    if(_): {id != mo_dnsd_task} [ return(r): -2 ]
+    if(_): {mo_dnsd_port = null} [
+        dnsd_config(configured):
+        if(_): {configured < 0} [
+            bl_err(_): "dnsd: invalid /etc/dnsd.conf; expected IPv4 [port]"
+            return(r): -2
+        ]
+        net_udp_open(port): 53
+        if(_): {port < 0} [ return(r): -1 ]
+        set(mo_dnsd_port): port
+        btget(channel): net_udp port
+        btput(_): channel "service" true
+    ]
+    net_poll(_):
+    btget(channel): net_udp mo_dnsd_port
+    btget(queue): channel "q"
+    len(n): queue
+    if(_): {n = 0} [ return(r): 0 ]
+    vec(empty): ""
+    btput(_): channel "q" empty
+    set(i): 0
+    while(_): {i < n} [
+        at(msg): queue i
+        at(src): msg 0
+        at(port): msg 1
+        at(query): msg 2
+        dnsd_reply(reply): query
+        if(_): {reply != null && port > 0} [
+            net_udp_send_bytes(_): mo_dnsd_port src port reply
+        ]
+        add(i): i 1
+    ]
+    set(r): 0
+]
