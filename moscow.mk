@@ -163,7 +163,7 @@ NATIVE_RU := install stalin belarus kal tula novosibirsk siberia kazan tatarstan
 RUSSIA_RU := Mbl Mbltishi kremlin
 CHINA_RU := china $(basename $(notdir $(wildcard $(CHINA)/*/*.su)))
 BIN_RU := $(NATIVE_RU) $(RUSSIA_RU) $(CHINA_RU)
-DAEMON_RU := crond ntpd
+DAEMON_RU := crond ntpd dnsd
 
 $(OUT)/boot.bin: $(ARCH_SRC)
 	mkdir -p $(OUT)

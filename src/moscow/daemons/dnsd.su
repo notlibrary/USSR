@@ -1,0 +1,13 @@
+init(r): argc argv [
+    set(previous): 1
+    while(_): true [
+        dnsd_poll(status):
+        if(_): {status = -2} [ return(r): 1 ]
+        if(_): {status = 0 && previous != 0} [ print(_): "dnsd: listening on UDP 53" ]
+        elif(_): {status < 0 && previous != status} [ print(_): "dnsd: waiting for network or UDP port 53" ]
+        set(previous): status
+        set(delay): 20
+        if(_): {status < 0} [ set(delay): 1000 ]
+        sleep(_): delay
+    ]
+]

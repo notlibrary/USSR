@@ -545,6 +545,8 @@ sys_ping(r): a [
 net_udp_in(r): f off plen src [
     set(r): 0
     if(_): {plen < 8} [ return(r): r ]
+    net_r16(ulen): f {off + 4}
+    if(_): {ulen < 8 || ulen > plen} [ return(r): r ]
     net_r16(dport): f {off + 2}
     if(_): {dport = 68 && net_dhcp_on} [
         vec(net_dhcp): ""
@@ -559,17 +561,22 @@ net_udp_in(r): f off plen src [
         btget(u): net_udp dport
         btget(peers): u "peers"
         bthas(known): peers src
+        btget(service): u "service" false
+        if(_): service [ murmansk_check(known): "in" "udp" src dport ]
         if(_): known [
             net_r16(sport): f off
-            k_bytes_cut(data): f {off + 8} {plen - 8}
+            btget(q): u "q"
+            len(queued): q
+            if(_): {service && (queued >= 16 || ulen > 1240)} [ return(r): r ]
+            k_bytes_cut(data): f {off + 8} {ulen - 8}
             vec(d): ""
             push(_): d src
             push(_): d sport
             push(_): d data
-            btget(q): u "q"
             push(_): q d
             return(r): r
         ]
+        if(_): service [ return(r): r ]
     ]
     # a datagram nobody waits for is only counted when it is denied
     murmansk_check(_): "in" "udp" src dport
@@ -622,7 +629,8 @@ net_udp_send_bytes(r): lport ip port m [
     if(_): {ok = false} [ return(r): r ]
     btget(u): net_udp lport
     btget(peers): u "peers"
-    btput(_): peers ip true
+    btget(service): u "service" false
+    if(_): {service = false} [ btput(_): peers ip true ]
     len(ml): m
     vec(h): ""
     net_p16(_): h lport

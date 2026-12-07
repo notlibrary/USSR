@@ -101,3 +101,29 @@ Add `ntpd` to `/etc/daemons.conf` for startup on boot. With no
 To override it, put a single IPv4 address or hostname in
 `/etc/ntpd.conf`, optionally followed by a UDP port. Use a time
 source you trust. The server exchange uses unauthenticated NTP.
+
+## DNS forwarding
+
+`dnsd` listens on IPv4 UDP port 53 and forwards DNS queries to the
+upstream resolver supplied by DHCP. Set a different upstream by
+putting one IPv4 address in `/etc/dnsd.conf`, optionally followed by
+a UDP port. Restart the daemon after changing that file.
+
+Start the daemon and allow DNS requests from the clients' subnet.
+Replace the example subnet with your LAN's CIDR:
+
+```text
+daemon(_): "dnsd start"
+fw(_): "allow in udp 53 from 192.168.1.0/24"
+fw(_): "save"
+```
+
+Set clients' DNS server to Moscow's IPv4 address. From a client with
+`dig`, run `dig @192.168.1.10 example.org` using Moscow's actual IP.
+Use `daemon(_): "dnsd status"`, `"dnsd stop"`, or `"dnsd restart"`
+to manage the service. Add `dnsd` to `/etc/daemons.conf` for boot startup.
+The stock image keeps it disabled and blocks inbound DNS.
+
+The forwarder relays upstream records and return codes. It handles UDP
+responses up to 512 bytes, signals truncation for larger responses,
+and has no TCP listener, local zones, or cache.
