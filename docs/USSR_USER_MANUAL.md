@@ -239,9 +239,10 @@ exit status 1. A `.ru` file runs with the same arguments, standard input,
 output, and exit status as the source it came from.
 
 Blocks of `if`, `while`, `for` and function definitions are compiled to
-bytecode. A `[ ... ]` block passed as an argument to a command (the two
-blocks of `@` command chaining) is run by the interpreter, so `-c` stores
-it as syntax; it behaves the same from the `.ru` file.
+bytecode. A `[ ... ]` block passed as an argument to a command is run by
+the interpreter. For [advanced control blocks](#advanced-control-blocks),
+`-c` stores both command lists as syntax so the interpreter can run them
+from a `.ru` file.
 
 ---
 
@@ -266,6 +267,27 @@ name(return_variable): argument argument ...
 # a comment
 print(_): "hello, world"
 ```
+
+### Advanced control blocks
+
+The notation `@[ ... ] [ ... ]` takes two USSR command lists. Commands
+in the first list control how the second list is executed. The second
+list is passed to the control commands as a command-list argument. For
+example, `chain` passes each command's output to the next command's input:
+
+```text
+@[ chain(_): ]
+[
+    ps(_): "-aux"
+    grep(_): "ussr"
+]
+```
+
+In Moscow's `/etc/crontab.su`, `cron` uses the first list to set the
+interval and runs the second list when the schedule is due. For example,
+`@[ cron(_): "1d" ] [ brush_teeth(_): ]` runs the command daily at
+midnight UTC. See [Moscow cron](../src/moscow/daemons/README.md#cron) for
+the supported intervals and daemon commands.
 
 ---
 

@@ -696,7 +696,8 @@ ussr_command_is_definition(const ussr_command_t *command)
         ].type != USSR_ARGUMENT_COMMAND_LIST)
         return 0;
 
-    if (strcmp(command->name, "if") == 0 ||
+    if (strcmp(command->name, "@") == 0 ||
+        strcmp(command->name, "if") == 0 ||
         strcmp(command->name, "elif") == 0 ||
         strcmp(command->name, "else") == 0 ||
         strcmp(command->name, "while") == 0 ||
@@ -3533,6 +3534,90 @@ fail:
 }
 
 
+static uint64_t cron_previous, cron_current;
+static int cron_active;
+
+int ussr_cron_window(const char *window)
+{
+    char *end;
+    unsigned long long previous, current;
+
+    errno = 0;
+    if (*window < '0' || *window > '9') return -1;
+    previous = strtoull(window, &end, 10);
+    if (errno || *end != ':') return -1;
+    window = end + 1;
+    if (*window < '0' || *window > '9') return -1;
+    current = strtoull(window, &end, 10);
+    if (errno || *end || previous >= current || current > 253402300799ULL)
+        return -1;
+    cron_previous = previous;
+    cron_current = current;
+    cron_active = 1;
+    return 0;
+}
+
+static int cron_bucket(uint64_t seconds, char unit, uint64_t *bucket)
+{
+    switch (unit)
+    {
+    case 'm': *bucket = seconds / 60; return 0;
+    case 'h': *bucket = seconds / 3600; return 0;
+    case 'd': *bucket = seconds / 86400; return 0;
+    case 'w': *bucket = (seconds + 259200) / 604800; return 0;
+    case 'M':
+    case 'y':
+    {
+        time_t clock = (time_t)seconds;
+        struct tm *utc = (uint64_t)clock == seconds ? gmtime(&clock) : NULL;
+        if (utc == NULL) return -1;
+        *bucket = (uint64_t)(utc->tm_year - 70);
+        if (unit == 'M') *bucket = *bucket * 12 + utc->tm_mon;
+        return 0;
+    }
+    default: return -1;
+    }
+}
+
+static int ussr_execute_cron(ussr_command_t *command, ussr_command_list_t *target)
+{
+    ussr_value_t interval;
+    int due = -1;
+
+    if (!cron_active)
+    {
+        fprintf(stderr, "USSR: cron() requires a crond scan window\n");
+        return USSR_EXEC_ERROR;
+    }
+    if (command->next == NULL && command->argument_count == 1 &&
+        ussr_argument_evaluate(&command->arguments[0], &interval) == 0)
+    {
+        if (interval.type == USSR_STRING)
+        {
+            const char *text = interval.data.string;
+            char *unit;
+            uint64_t before, after;
+            errno = 0;
+            unsigned long long count = strtoull(text, &unit, 10);
+            if (!errno && *text >= '1' && *text <= '9' && count &&
+                *unit && !unit[1] &&
+                cron_bucket(cron_previous, *unit, &before) == 0 &&
+                cron_bucket(cron_current, *unit, &after) == 0)
+                due = before / count != after / count;
+        }
+        ussr_value_free(&interval);
+    }
+    if (due < 0)
+        fprintf(stderr, "%s:%d: expected @[ cron(_): \"<positive number><m|h|d|w|M|y>\" ]\n",
+                command->source_file ? command->source_file : "<input>",
+                command->source_line);
+    else if (due && ussr_execute_list(target) != USSR_EXEC_OK)
+        fprintf(stderr, "%s:%d: cron job failed\n",
+                command->source_file ? command->source_file : "<input>",
+                command->source_line);
+    return USSR_EXEC_OK;
+}
+
 static int ussr_execute_advanced_control(
     const char *return_name,
     ussr_argument_t *arguments,
@@ -3564,6 +3649,8 @@ static int ussr_execute_advanced_control(
 
     control = arguments[0].data.command_list;
     target = arguments[1].data.command_list;
+    if (control->head && strcmp(control->head->name, "cron") == 0)
+        return ussr_execute_cron(control->head, target);
 
     for (control_command = control->head;
          control_command != NULL;
