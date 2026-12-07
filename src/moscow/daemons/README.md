@@ -127,3 +127,39 @@ The stock image keeps it disabled and blocks inbound DNS.
 The forwarder relays upstream records and return codes. It handles UDP
 responses up to 512 bytes, signals truncation for larger responses,
 and has no TCP listener, local zones, or cache.
+
+## SMTP delivery
+
+`smtpd` accepts mail from other machines and delivers it to local
+Maildirs. Mailboxes are defined in `/etc/smtpd.conf` independently of
+Moscow login accounts. The first line is the mail domain and TCP port.
+Each following line names one mailbox. For example:
+
+```text
+mail.example.org 25
+letters
+news
+```
+
+This accepts mail for `letters@mail.example.org` and
+`news@mail.example.org`. Mail for `postmaster` goes to a configured
+`postmaster` mailbox or to the first mailbox in the file.
+
+```text
+daemon(_): "smtpd start"
+daemon(_): "smtpd status"
+daemon(_): "smtpd restart"
+daemon(_): "smtpd stop"
+```
+
+Allow TCP port 25 in Murmansk for the networks that should send mail,
+and add `smtpd` to `/etc/daemons.conf` if it should start at boot.
+An external mail sender needs a reachable IPv4 address for the
+server and the domain's MX record pointing at its hostname.
+
+Delivered messages appear under `/var/mail/<mailbox>/new`.
+`/var/mail` must be private (mode `0700`), and the daemon creates it
+with that mode on a fresh system. It accepts one connection at a time
+and messages up to 256 KiB. This release provides inbound plaintext
+SMTP. Outbound relay, authenticated submission, STARTTLS, and remote
+mailbox access through IMAP or POP are outside its scope.
