@@ -683,7 +683,7 @@ server has a certificate of its own. Lenin asks the models over HTTPS through
 shell line. `run(_): "lenin"` would not do: Moscow's choice of runtime gives
 a `.su` that calls `prompt` to russia.ru, which has no TLS.
 
-What is not there yet: listening sockets, `fork`, signals (they are accepted
+What is not there yet: `fork`, signals (they are accepted
 and never come), threads, IPv6, a raw terminal (`ioctl` says the console is
 no terminal, so programs read it in lines), mapping files. Each gives
 `ENOSYS` or the like. A pipe works inside one program, and from a parent to
@@ -693,6 +693,7 @@ the child it starts before that child runs. File locks always succeed.
 counter and the ticks: the counter is all the entropy Moscow collects so far,
 so keys made soon after boot are weaker than on a host. The kernel's own TLS
 (BearSSL) seeds from the VM's `random64`, which is weaker still.
+Moscow's [SSH server](daemons/sshd/README.md) seeds OpenSSL from CPU RDRAND.
 
 ## The runtime
 

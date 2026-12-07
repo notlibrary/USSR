@@ -20,3 +20,6 @@ List each service to start in `/etc/daemons.conf`, one name per line.
 Blank lines and comments after `#` are accepted. The file is empty of
 enabled services by default. Moscow starts them before console login,
 with autostart skipped in single-user mode.
+
+The Linux image build includes [sshd](sshd/README.md) when CMake is
+available. Configure a host key and operator password before enabling it.
