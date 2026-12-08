@@ -82,7 +82,7 @@ kazan_rows(r): doc text href heading color size [
 kazan_css_add(r): doc source [
     btget(css): doc "css"
     set(pos): 0
-    set(pattern): "(?:^|})[ \\t\\r\\n]*([A-Za-z][A-Za-z0-9]*)[ \\t\\r\\n]*\\{([^}]*)\\}"
+    set(pattern): "[ \\t\\r\\n]*([A-Za-z][A-Za-z0-9]*)[ \\t\\r\\n]*\\{([^}]*)\\}"
     re_find(rule): pattern source pos "i"
     typeof(t): rule
     while(_): {t = "vector"} [
