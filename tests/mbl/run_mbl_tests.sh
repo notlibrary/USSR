@@ -62,6 +62,17 @@ else
     fail=$((fail + 1)); printf 'FAIL write to a Cyrillic file name\n'
 fi
 
+# A dirty :q keeps processing commands. :q! closes without writing.
+case_ dirty_quit_then_save 'saved\n' "iX$ESC:q
+:wq" 'Xsaved\n'
+case_ dirty_forced_quit 'saved\n' "iX$ESC:q
+:q!" 'saved\n'
+if grep -q 'E37: No write since last change' "$TMP/screen"; then
+    pass=$((pass + 1)); printf 'PASS dirty quit reports E37\n'
+else
+    fail=$((fail + 1)); printf 'FAIL dirty quit reports E37\n'
+fi
+
 # Counts and word motions
 case_ count_right 'abcdef\n' "3lx:wq" 'abcef\n'
 case_ count_with_zero 'abcdefghijklm\n' "10lx:wq" 'abcdefghijlm\n'

@@ -1,0 +1,54 @@
+$once
+$include "petersburg.su"
+$include "manual-events.su"
+
+pqc_save(r): button [
+    set(pqc_choice): "save"!
+]
+
+pqc_quit(r): button [
+    set(pqc_choice): "quit"!
+]
+
+pqc_cancel(r): button [
+    set(pqc_choice): "cancel"!
+]
+
+pqc_key(r): window key [
+    if(_): {key = 256} [ set(pqc_choice): "cancel"! ]
+]
+
+# Returns "save", "quit" or "cancel". Closing the dialog cancels.
+savechanges(r): [
+    set(pqc_choice): ""!
+    createwindow(win): "Save Changes" 390 145
+    label(warning): win "!   Save changes before quitting?"
+    grid(_): warning 0 2 true
+    button(save): win "Save"
+    button(quit): win "Quit"
+    button(cancel): win "Cancel"
+    grid(_): save 1 0 false
+    grid(_): quit 1 1 false
+    grid(_): cancel 2 1 false
+    on(_): save "click" "pqc_save"
+    on(_): quit "click" "pqc_quit"
+    on(_): cancel "click" "pqc_cancel"
+    on(_): win "key" "pqc_key"
+    setmodal(_): win true
+    show(_): win
+    run(_):
+    getenv(os): "OS"
+    set(r): ""
+    set(up): true
+    while(_): {r = "" && up} [
+        if(_): {os = "Moscow"} [ petersburg_poll_events(_): ]
+        sleep(_): 20
+        set(r): pqc_choice?
+        alive(up): win
+    ]
+    if(_): up [
+        setmodal(_): win false
+        destroy(_): win
+    ]
+    if(_): {r = ""} [ set(r): "cancel" ]
+]

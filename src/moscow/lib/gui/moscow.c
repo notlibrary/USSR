@@ -227,8 +227,7 @@ long gui_pump(void)
     {
         long closing = 0;
         for (w = petersburg_widgets; w != NULL; w = w->next)
-            if (w->type == PETERSBURG_WINDOW && w->native_window != NULL &&
-                glfwWindowShouldClose(w->native_window))
+            if (w->type == PETERSBURG_WINDOW && petersburg_handle_close(w))
             {
                 closing = w->id;
                 break;

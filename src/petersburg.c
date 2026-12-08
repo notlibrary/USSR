@@ -69,6 +69,7 @@ typedef struct petersburg_widget
     char *key_callback;
     char *keyup_callback;
     char *focus_callback;
+    char *close_callback;
     char *wheel_callback;
     char *menu_callback;
     char *middle_callback;
@@ -2000,6 +2001,25 @@ static int petersburg_input_blocked(GLFWwindow *native)
     return window->id != petersburg_modal_id;
 }
 
+/* Translate a window-manager close into a request for applications
+   that handle it. Destroy remains the unconditional close operation. */
+static int petersburg_handle_close(petersburg_widget_t *window)
+{
+    GLFWwindow *native = window->native_window;
+    int blocked;
+    if (native == NULL || !glfwWindowShouldClose(native))
+        return 0;
+    blocked = petersburg_input_blocked(native);
+    if ((window->close_callback && window->close_callback[0]) || blocked)
+    {
+        glfwSetWindowShouldClose(native, GLFW_FALSE);
+        if (!blocked)
+            petersburg_queue(window, window->close_callback, 0, 0, 0, 0);
+        return 0;
+    }
+    return 1;
+}
+
 /* Publish the most recent motion once per event collection. */
 static void petersburg_flush_motion(void)
 {
@@ -2965,6 +2985,7 @@ static void petersburg_free_widget(petersburg_widget_t *widget)
     free(widget->key_callback);
     free(widget->keyup_callback);
     free(widget->focus_callback);
+    free(widget->close_callback);
     free(widget->wheel_callback);
     free(widget->menu_callback);
     free(widget->middle_callback);
@@ -3246,13 +3267,16 @@ static int petersburg_set_callback(
     else if (strcmp(event_name, "focus") == 0 &&
              widget->type == PETERSBURG_WINDOW)
         slot = &widget->focus_callback;
+    else if (strcmp(event_name, "close") == 0 &&
+             widget->type == PETERSBURG_WINDOW)
+        slot = &widget->close_callback;
     else if (strcmp(event_name, "char") == 0 &&
              widget->type == PETERSBURG_WINDOW)
         slot = &widget->char_callback;
     else
     {
         fprintf(stderr,
-                "USSR: Petersburg event must be click/change on a widget, pointer on an image or canvas, wheel/menu/double on a canvas, or key/keyup/focus/char on a window\n");
+                "USSR: Petersburg event must be click/change on a widget, pointer on an image or canvas, wheel/menu/double on a canvas, or key/keyup/focus/char/close on a window\n");
         return -1;
     }
     copy = petersburg_strdup(callback);
@@ -3526,7 +3550,10 @@ static int petersburg_inject(
                 "USSR: petersburg_inject expects widget, event, and three integers\n");
         return -1;
     }
-    if ((strcmp(event_name, "key") == 0 ||
+    if (strcmp(event_name, "close") == 0 &&
+        widget->type == PETERSBURG_WINDOW)
+        glfwSetWindowShouldClose(widget->native_window, GLFW_TRUE);
+    else if ((strcmp(event_name, "key") == 0 ||
          strcmp(event_name, "keyup") == 0 ||
          strcmp(event_name, "keyrepeat") == 0) &&
         widget->type == PETERSBURG_WINDOW)
@@ -4668,7 +4695,7 @@ int ussr_petersburg_pump(
         long closing_id = 0;
         for (widget = petersburg_widgets; widget != NULL; widget = widget->next)
             if (widget->type == PETERSBURG_WINDOW &&
-                glfwWindowShouldClose(widget->native_window))
+                petersburg_handle_close(widget))
             {
                 closing_id = widget->id;
                 break;
