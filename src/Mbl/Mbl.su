@@ -638,9 +638,14 @@ Mbl_save(r): [
         if(_): {Mblw_ok != 0} [
             writefile(Mblw_ok): Mbl_file Mbl_payload
         ]
+        if(_): {Mblw_ok != 0} [
+            set(Mbl_msg): "write failed"
+            return(r): r
+        ]
         set(Mbl_saved_ver): Mbl_ver
         set(Mbl_dirty): 0
         set(Mbl_msg): "written"
+        set(r): 1
     ]
 ]
 
@@ -1131,7 +1136,10 @@ Mbl_runcmd(r): cmd [
     set(Mblrc_ok): 0
     if(_): {cmd = "q"} [
         set(Mblrc_ok): 1
-        set(Mbl_running): 0
+        if(_): {Mbl_dirty = 1} [
+            set(Mbl_msg): "E37: No write since last change (use :q! to quit)"
+        ]
+        else(_): [ set(Mbl_running): 0 ]
     ]
     if(_): {cmd = "q!"} [
         set(Mblrc_ok): 1
@@ -1143,8 +1151,8 @@ Mbl_runcmd(r): cmd [
     ]
     if(_): {cmd = "wq"} [
         set(Mblrc_ok): 1
-        Mbl_save(_): 
-        set(Mbl_running): 0
+        Mbl_save(saved):
+        if(_): {saved = 1} [ set(Mbl_running): 0 ]
     ]
     len(Mblrc_n): cmd
     if(_): {Mblrc_n > 2} [

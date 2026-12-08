@@ -33,6 +33,7 @@
 $once
 $include "../petersburg/petersburg.su"
 $include "../petersburg/filedialog.su"
+$include "../petersburg/savechanges.su"
 $include "../petersburg/recent.su"
 $include "../petersburg/scrollbar.su"
 $include "../libs/strings.su"
@@ -335,6 +336,7 @@ tula_redraw(r): [
 tulainitialize(canvas): window status filename [
     tsc_state(_):
     set(tula_window): window!
+    set(tula_quitting): false!
     set(tula_filemenu): 0!
     # canvaspen draws line weights; tula_scope_on turns it on where the
     # runtime has it
@@ -382,6 +384,7 @@ tulainitialize(canvas): window status filename [
     set(tula_buttons): _ti_buttons!
     vec(_ti_names): ""
     set(tula_button_names): _ti_names!
+    tula_mark_saved(_):
     tula_redraw(_):
     tula_set_status(_): "Choose a tool; cursor snapping is off"
 ]
@@ -1441,8 +1444,27 @@ tula_tb_save_file(result): widget [
     set(box): tula_path?
     gettext(name): box
     str_trim(name): name
-    if(_): {name = ""} [ tula_tb_save_as(_): widget ]
-    else(_): [ tulasave(_): ]
+    if(_): {name = ""} [ tula_tb_save_as(result): widget ]
+    else(_): [ tulasave(result): ]
+]
+
+tula_quit(r): window [
+    set(r): 0
+    set(busy): tula_quitting?
+    if(_): {busy = true} [ return(r): r ]
+    set(tula_quitting): true!
+    uilock(_):
+    tula_drawing_text(current):
+    set(saved): tula_saved_drawing?
+    uiunlock(_):
+    set(choice): "quit"
+    if(_): {current != saved} [ savechanges(choice): ]
+    if(_): {choice = "save"} [
+        tula_tb_save_file(written): window
+        if(_): {written = 0} [ set(choice): "quit" ]
+    ]
+    if(_): {choice = "quit"} [ destroy(_): window ]
+    set(tula_quitting): false!
 ]
 
 # --- the File menu: New, Open..., Save, Save As..., the last 5 drawings,
@@ -1470,6 +1492,7 @@ tula_file_new(r): [
     set(tula_anchor): _tfn_anchor!
     set(box): tula_path?
     settext(_): box ""
+    tula_mark_saved(_):
     tula_fit_body(_):
     tula_set_status(_): "New drawing"
     uiunlock(_):
@@ -1524,20 +1547,21 @@ tula_file_select(result): menu index [
     ]
     elif(_): {action = "exit"} [
         set(w): tula_window?
-        destroy(_): w
+        tula_quit(_): w
         return(_): result
     ]
     tula_menu_refresh(_):
 ]
 
 tula_tb_save_as(result): widget [
+    set(result): 1
     uilock(_):
     tula_pick(p): "save" "Save the drawing as"
     uiunlock(_):
     if(_): {p != ""} [
         set(box): tula_path?
         settext(_): box p
-        tulasave(_):
+        tulasave(result):
     ]
 ]
 
@@ -1847,8 +1871,22 @@ tula_dxf_text(r): entities [
     concat(r): _tdx_t "0\nENDSEC\n0\nEOF\n"
 ]
 
-tula_save_body(r): [
+tula_drawing_text(r): [
+    set(entities): tula_entities?
+    tl_gui_doc(doc):
+    tl_plain(plain): doc
+    if(_): plain [ tula_dxf_text(r): entities ]
+    else(_): [ tl_dxf(r): doc "2000" ]
+]
+
+tula_mark_saved(r): [
+    tula_drawing_text(text):
+    set(tula_saved_drawing): text!
     set(r): 0
+]
+
+tula_save_body(r): [
+    set(r): 1
     set(_tsv_box): tula_path?
     gettext(_tsv_path): _tsv_box
     if(_): {_tsv_path = ""} [
@@ -1856,10 +1894,7 @@ tula_save_body(r): [
         return(_): r
     ]
     set(_tsv_entities): tula_entities?
-    tl_gui_doc(_tsv_doc):
-    tl_plain(_tsv_plain): _tsv_doc
-    if(_): _tsv_plain [ tula_dxf_text(_tsv_text): _tsv_entities ]
-    else(_): [ tl_dxf(_tsv_text): _tsv_doc "2000" ]
+    tula_drawing_text(_tsv_text):
     open_file(_tsv_h): _tsv_path "wb"
     if(_): {_tsv_h < 0} [
         concat(_tsv_msg): "Cannot save DXF: " _tsv_path
@@ -1867,9 +1902,9 @@ tula_save_body(r): [
         return(_): r
     ]
     write_file(_tsv_written): _tsv_h _tsv_text
-    close_file(_): _tsv_h
+    close_file(_tsv_closed): _tsv_h
     len(_tsv_length): _tsv_text
-    if(_): {_tsv_written != _tsv_length} [
+    if(_): {_tsv_written != _tsv_length || _tsv_closed != 0} [
         tula_set_status(_): "DXF write failed"
         return(_): r
     ]
@@ -1877,6 +1912,8 @@ tula_save_body(r): [
     str_from_int(_tsv_ns): _tsv_n
     concat(_tsv_msg): "Saved " _tsv_ns " object(s) to " _tsv_path
     tula_set_status(_): _tsv_msg
+    set(tula_saved_drawing): _tsv_text!
+    set(r): 0
 ]
 
 tulasave(result): [
@@ -1884,8 +1921,7 @@ tulasave(result): [
     tula_save_body(result):
     set(_tsr_box): tula_path?
     gettext(_tsr_path): _tsr_box
-    file_exists(_tsr_there): _tsr_path
-    if(_): {_tsr_path != "" && _tsr_there} [ tl_recent_add(_): _tsr_path ]
+    if(_): {result = 0} [ tl_recent_add(_): _tsr_path ]
     uiunlock(_):
     tula_menu_refresh(_):
 ]
@@ -2264,6 +2300,7 @@ tula_load_body(r): [
         return(_): r
     ]
     set(tula_entities): _tlb_entities!
+    tula_mark_saved(_):
     vec(_tlb_none): ""
     set(tula_anchor): _tlb_none!
     tula_fit_body(_):
@@ -2372,6 +2409,7 @@ init(result): arg_count arg_values [
     on(_): window "key" "tula_app_key"
     on(_): window "keyup" "tula_app_keyup"
     on(_): window "focus" "tula_app_focus"
+    on(_): window "close" "tula_quit"
     try(_): "tula_scope_on" canvas
     set(_tla_fast): tula_fast?
     if(_): {_tla_fast = false} [

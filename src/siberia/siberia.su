@@ -25,6 +25,7 @@
 $once
 $include "../petersburg/petersburg.su"
 $include "../petersburg/filedialog.su"
+$include "../petersburg/savechanges.su"
 $include "../petersburg/manual-events.su"
 $include "../petersburg/recent.su"
 $include "../petersburg/scrollbar.su"
@@ -95,6 +96,7 @@ sbstate(r): [
     set(sb_mode): "sheet"!
     set(sb_path): ""!
     set(sb_dirty): false!
+    set(sb_quitting): false!
     set(sb_message): ""!
     set(sb_status_left): ""!
     set(sb_dialog): ""!
@@ -2396,12 +2398,39 @@ sb_is_dirty(r): [
     if(_): {r != true} [ set(r): false ]
 ]
 
+sb_quit(r): window [
+    set(r): 0
+    set(busy): sb_quitting?
+    if(_): {busy = true} [ return(r): r ]
+    set(sb_quitting): true!
+    uilock(_):
+    set(mode): sb_mode?
+    if(_): {mode != "pad"} [ sb_sheet_commit(_): ]
+    sb_is_dirty(dirty):
+    uiunlock(_):
+    set(choice): "quit"
+    if(_): dirty [ savechanges(choice): ]
+    if(_): {choice = "save"} [
+        set(path): sb_path?
+        if(_): {path = ""} [ sb_pick(path): "save" ]
+        if(_): {path != ""} [
+            uilock(_):
+            sb_save(saved): path
+            sb_redraw(_):
+            uiunlock(_):
+            if(_): saved [ set(choice): "quit" ]
+        ]
+    ]
+    if(_): {choice = "quit"} [ destroy(_): window ]
+    set(sb_quitting): false!
+]
+
 # New, open, save and save as, asking first when changes would be lost.
 sb_action(r): action [
     set(r): 0
     sb_status(_): ""
     sb_is_dirty(dirty):
-    if(_): {(action = "new" || action = "open" || action = "pick-open" || action = "recent" || action = "exit") && dirty} [
+    if(_): {(action = "new" || action = "open" || action = "pick-open" || action = "recent") && dirty} [
         set(sb_dlg_next): action!
         set(sb_dialog): "discard"!
         return(_): r
@@ -2430,10 +2459,6 @@ sb_action(r): action [
     elif(_): {action = "recent"} [
         set(p): sb_recent_pick?
         sb_open(_): p
-    ]
-    elif(_): {action = "exit"} [
-        set(w): sb_window?
-        destroy(_): w
     ]
 ]
 
@@ -2484,6 +2509,10 @@ sbmenu(r): index [
     ]
     elif(_): {what = "exit"} [ set(action): "exit" ]
     if(_): {action = ""} [ return(_): r ]
+    if(_): {action = "exit"} [
+        sb_quit(r): sb_window?
+        return(r): r
+    ]
     uilock(_):
     set(dialog): sb_dialog?
     if(_): {dialog = ""} [
@@ -3890,6 +3919,7 @@ sb_app_main(result): mode title usage arg_count arg_values [
     on(_): window "keyup" "sb_app_keyup"
     on(_): window "char" "sb_app_char"
     on(_): window "focus" "sb_app_focus"
+    on(_): window "close" "sb_quit"
     show(_): window
     run(_):
     sleep(_): 150
