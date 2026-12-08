@@ -2093,9 +2093,16 @@ sbm_sort(r): r1 c1 r2 c2 keys [
         while(_): {col <= c2} [
             sbm_text_at(t): row col
             push(_): texts t
+            set(col): {col + 1}
+        ]
+        len(nk): keys
+        set(k): 0
+        while(_): {k < nk} [
+            at(key): keys k
+            at(col): key 0
             sb_value(v): {row * SB_COLS + col}
             push(_): vals v
-            set(col): {col + 1}
+            add(k): k 1
         ]
         vec(e): ""
         push(_): e texts
@@ -2103,36 +2110,8 @@ sbm_sort(r): r1 c1 r2 c2 keys [
         push(_): rows e
         set(row): {row + 1}
     ]
-    # insertion sort: stable, keys in order
     len(n): rows
-    vec(out): ""
-    set(i): 0
-    while(_): {i < n} [
-        at(e): rows i
-        len(no): out
-        set(place): no
-        set(j): 0
-        while(_): {j < no} [
-            at(o): out j
-            sbm_row_less(lt): e o keys c1
-            if(_): lt [
-                set(place): j
-                set(j): no
-            ]
-            set(j): {j + 1}
-        ]
-        vec(nw): ""
-        set(j): 0
-        while(_): {j < no} [
-            if(_): {j = place} [ push(_): nw e ]
-            at(o): out j
-            push(_): nw o
-            set(j): {j + 1}
-        ]
-        if(_): {place = no} [ push(_): nw e ]
-        set(out): nw
-        set(i): {i + 1}
-    ]
+    sbm_sort_merge(out): rows keys
     set(i): 0
     while(_): {i < n} [
         at(e): out i
@@ -2148,7 +2127,46 @@ sbm_sort(r): r1 c1 r2 c2 keys [
     set(r): n
 ]
 
-sbm_row_less(r): a b keys c1 [
+# Stable bottom-up merge. Take the left row when both keys compare equal.
+sbm_sort_merge(r): rows keys [
+    len(n): rows
+    set(width): 1
+    while(_): {width < n} [
+        vec(out): ""
+        set(start): 0
+        while(_): {start < n} [
+            set(mid): {start + width}
+            set(end): {mid + width}
+            if(_): {mid > n} [ set(mid): n ]
+            if(_): {end > n} [ set(end): n ]
+            set(left): start
+            set(right): mid
+            while(_): {left < mid || right < end} [
+                set(take_right): {left >= mid}
+                if(_): {left < mid && right < end} [
+                    at(a): rows left
+                    at(b): rows right
+                    sbm_row_less(take_right): b a keys
+                ]
+                if(_): take_right [
+                    at(e): rows right
+                    add(right): right 1
+                ]
+                else(_): [
+                    at(e): rows left
+                    add(left): left 1
+                ]
+                push(_): out e
+            ]
+            set(start): end
+        ]
+        set(rows): out
+        set(width): {width * 2}
+    ]
+    set(r): rows
+]
+
+sbm_row_less(r): a b keys [
     set(r): false
     at(va): a 1
     at(vb): b 1
@@ -2156,10 +2174,9 @@ sbm_row_less(r): a b keys c1 [
     set(k): 0
     while(_): {k < nk} [
         at(key): keys k
-        at(col): key 0
         at(asc): key 1
-        at(x): va {col - c1}
-        at(y): vb {col - c1}
+        at(x): va k
+        at(y): vb k
         typeof(tx): x
         typeof(ty): y
         # blanks last either way

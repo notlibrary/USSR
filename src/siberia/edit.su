@@ -310,6 +310,44 @@ sbe_clear(r): [
     set(sb_dirty): true!
 ]
 
+# Sort whole data rows by the active column, keeping cells in the same
+# row together. A multi-row selection scopes the sort to those rows.
+sbe_sort_column(r): ascending [
+    set(r): 0
+    set(col): sb_col?
+    set(last_col): sb_maxcol?
+    set(last_row): sb_maxrow?
+    if(_): {col > last_col || last_row < 1} [
+        set(sb_message): "Select a column with data to sort"!
+        return(r): r
+    ]
+    sbe_bounds(bounds):
+    at(first): bounds 0
+    at(last): bounds 2
+    if(_): {first = last} [
+        set(first): 0
+        set(last): last_row
+    ]
+    elif(_): {last > last_row} [ set(last): last_row ]
+    if(_): {first >= last} [
+        set(sb_message): "Select at least two rows to sort"!
+        return(r): r
+    ]
+    vec(key): ""
+    push(_): key col
+    push(_): key ascending
+    vec(keys): ""
+    push(_): keys key
+    set(history): sb_undo?
+    len(before): history
+    sbm_sort(r): first 0 last last_col keys
+    set(history): sb_undo?
+    len(after): history
+    if(_): {after > before + 1} [ set(sb_dirty): true! ]
+    if(_): ascending [ set(sb_message): "Sorted A-Z"! ]
+    else(_): [ set(sb_message): "Sorted Z-A"! ]
+]
+
 # --- AutoSum
 
 sbe_is_num_cell(r): row col [

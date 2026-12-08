@@ -50,6 +50,11 @@ by side. Use **TOOLS** to show or hide either one; hover over a button for its
 name, or drag a dotted grip horizontally to reorder and vertically to move a
 toolbar to another row.
 
+The **Σ** button inserts an AutoSum formula. To sort, click a column
+heading or select a cell in the column, then click **AZ** or **ZA**.
+Siberia moves the rows together so neighboring cells stay with their
+sort key. Select several rows to sort only those rows. Ctrl+Z undoes a sort.
+
 ## Sheets
 
 A workbook has one or more sheets, shown as tabs under the grid.
