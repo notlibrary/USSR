@@ -54,7 +54,7 @@ kazan_entities(r): text [
     concat(r): r tail
 ]
 
-kazan_rows(r): doc text href heading [
+kazan_rows(r): doc text href heading color size [
     str_trim(text): text
     if(_): {text = ""} [ return(r): 0 ]
     btget(rows): doc "rows"
@@ -68,7 +68,84 @@ kazan_rows(r): doc text href heading [
         btget(links): doc "links"
         btput(_): links key href
     ]
+    if(_): {color != null} [
+        btget(colors): doc "colors"
+        btput(_): colors key color
+    ]
+    if(_): {size > 0} [
+        btget(sizes): doc "sizes"
+        btput(_): sizes key size
+    ]
     push(_): rows text
+]
+
+kazan_css_add(r): doc source [
+    btget(css): doc "css"
+    set(pos): 0
+    set(pattern): "(?:^|})[ \\t\\r\\n]*([A-Za-z][A-Za-z0-9]*)[ \\t\\r\\n]*\\{([^}]*)\\}"
+    re_find(rule): pattern source pos "i"
+    typeof(t): rule
+    while(_): {t = "vector"} [
+        at(selector): rule 1
+        at(declarations): rule 2
+        str_lower(selector): selector
+        btput(_): css selector declarations
+        re_pos(span): pattern source pos "i"
+        at(pos): span 1
+        re_find(rule): pattern source pos "i"
+        typeof(t): rule
+    ]
+]
+
+kazan_css_value(r): declarations property [
+    set(r): null
+    concat(pattern): "(?:^|;)[ \\t\\r\\n]*" property "[ \\t\\r\\n]*:[ \\t\\r\\n]*([^;]+)"
+    re_find(value): pattern declarations 0 "i"
+    typeof(t): value
+    if(_): {t = "vector"} [
+        at(r): value 1
+        str_trim(r): r
+    ]
+]
+
+kazan_css_get(r): doc tag token property [
+    kazan_attr_value(inline): token "style"
+    kazan_css_value(r): inline property
+    typeof(t): r
+    if(_): {t = "string"} [ return(r): r ]
+    btget(css): doc "css"
+    btget(declarations): css tag ""
+    kazan_css_value(r): declarations property
+]
+
+kazan_css_color(r): value [
+    set(r): null
+    str_lower(value): value
+    len(n): value
+    str_starts(hash): value "#"
+    if(_): {hash && n = 7} [
+        slice(digits): value 1 6
+        re_test(valid): "^[0-9a-f]{6}$" digits "i"
+        if(_): valid [ str_to_int(r): digits 16 ]
+    ]
+    elif(_): {hash && n = 4} [
+        slice(a): value 1 1
+        slice(b): value 2 1
+        slice(c): value 3 1
+        re_test(valid): "^[0-9a-f]{3}$" value "i"
+        if(_): valid [
+            str_to_int(a): a 16
+            str_to_int(b): b 16
+            str_to_int(c): c 16
+            set(r): {a * 17 * 65536 + b * 17 * 256 + c * 17}
+        ]
+    ]
+    elif(_): {value = "black"} [ set(r): 0 ]
+    elif(_): {value = "white"} [ set(r): 16777215 ]
+    elif(_): {value = "red"} [ set(r): 16711680 ]
+    elif(_): {value = "green"} [ set(r): 32768 ]
+    elif(_): {value = "blue"} [ set(r): 255 ]
+    elif(_): {value = "gray" || value = "grey"} [ set(r): 8421504 ]
 ]
 
 kazan_attribute(r): tag name [
@@ -120,6 +197,12 @@ kazan_document(r): source html [
     btree(links):
     btput(_): r "rows" rows
     btput(_): r "links" links
+    btree(colors):
+    btput(_): r "colors" colors
+    btree(sizes):
+    btput(_): r "sizes" sizes
+    btree(css):
+    btput(_): r "css" css
     btree(headings):
     btput(_): r "headings" headings
     btree(forms):
@@ -127,6 +210,7 @@ kazan_document(r): source html [
     btput(_): r "plain" {html = false}
     btput(_): r "base" ""
     btput(_): r "title" ""
+    btput(_): r "columns" 1
     len(size): source
     set(limit): 524288
     if(_): {size > limit} [
@@ -161,6 +245,9 @@ kazan_html(r): doc source [
     set(text): ""
     set(href): ""
     set(heading): 0
+    set(style_color): null
+    set(style_size): 15
+    set(body_color): null
     set(form): null
     re_find(m): pattern source pos
     typeof(t): m
@@ -184,6 +271,11 @@ kazan_html(r): doc source [
                     len(pos): source
                 ]
                 else(_): [
+                    if(_): {name = "style"} [
+                        at(stop): end 0
+                        slice(css_source): source pos {stop - pos}
+                        kazan_css_add(_): doc css_source
+                    ]
                     if(_): {name = "title"} [
                         at(stop): end 0
                         slice(title): source pos {stop - pos}
@@ -202,8 +294,28 @@ kazan_html(r): doc source [
                     btput(_): doc "base" base
                 ]
             ]
+            elif(_): {name = "body" && close = ""} [
+                kazan_rows(_): doc text href heading style_color style_size
+                set(text): ""
+                kazan_css_get(value): doc name token "color"
+                if(_): {value != null} [
+                    kazan_css_color(color): value
+                    if(_): {color != null} [
+                        set(body_color): color
+                        set(style_color): color
+                    ]
+                ]
+                kazan_css_get(value): doc name token "column-count"
+                if(_): {value != null} [
+                    re_test(valid): "^[1-4]$" value
+                    if(_): valid [
+                        str_to_int(columns): value 10
+                        btput(_): doc "columns" columns
+                    ]
+                ]
+            ]
             elif(_): {name = "form"} [
-                kazan_rows(_): doc text href heading
+                kazan_rows(_): doc text href heading style_color style_size
                 set(text): ""
                 if(_): {close = "" && form = null} [ kazan_new_form(form): doc token ]
                 elif(_): {close != ""} [ set(form): null ]
@@ -240,7 +352,7 @@ kazan_html(r): doc source [
                 btput(_): form "unsupported" true
             ]
             elif(_): {block || name = "a"} [
-                kazan_rows(_): doc text href heading
+                kazan_rows(_): doc text href heading style_color style_size
                 set(text): ""
                 if(_): {name = "a"} [
                     set(href): ""
@@ -255,6 +367,25 @@ kazan_html(r): doc source [
                         if(_): {close = ""} [
                             slice(level): name 1 1
                             str_to_int(heading): level 10
+                        ]
+                    ]
+                    set(style_color): body_color
+                    set(style_size): 15
+                    if(_): {heading > 0} [ set(style_size): {23 - heading} ]
+                    if(_): {close = ""} [
+                        kazan_css_get(value): doc name token "color"
+                        if(_): {value != null} [
+                            kazan_css_color(color): value
+                            if(_): {color != null} [ set(style_color): color ]
+                        ]
+                        kazan_css_get(value): doc name token "font-size"
+                        if(_): {value != null} [
+                            re_test(valid): "^[0-9]{1,2}(px)?$" value "i"
+                            if(_): valid [
+                                re_replace(value): "[^0-9].*$" value ""
+                                str_to_int(size): value 10
+                                if(_): {size >= 8 && size <= 48} [ set(style_size): size ]
+                            ]
                         ]
                     ]
                 ]
@@ -278,7 +409,7 @@ kazan_html(r): doc source [
         re_find(m): pattern source pos
         typeof(t): m
     ]
-    kazan_rows(_): doc text href heading
+    kazan_rows(_): doc text href heading style_color style_size
 ]
 
 kazan_new_form(r): doc tag [

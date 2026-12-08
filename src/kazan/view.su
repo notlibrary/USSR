@@ -31,25 +31,34 @@ kazan_reflow(r): state columns [
     btget(blocks): doc "rows"
     btget(links): doc "links"
     btget(headings): doc "headings"
+    btget(colors): doc "colors"
+    btget(sizes): doc "sizes"
+    btget(column_count): doc "columns" 1
     btget(forms): doc "form_rows"
     btget(plain): doc "plain"
     vec(visual): ""
     len(n): blocks
     set(i): 0
     set(widest): columns
+    set(base_cell): kazan_cell?
+    if(_): {column_count < 1 || column_count > 4} [ set(column_count): 1 ]
+    set(gap): 16
+    set(column_width): {columns * base_cell}
     while(_): {i < n} [
         at(text): blocks i
         str_from_int(key): i
         btget(link): links key ""
         btget(form): forms key null
         btget(level): headings key 0
+        btget(color): colors key 2503226
         set(size): 15
         if(_): {level > 0} [ set(size): {23 - level} ]
-        set(base_cell): kazan_cell?
+        btget(css_size): sizes key 0
+        if(_): {css_size > 0} [ set(size): css_size ]
         set(font): kazan_font?
         set(cell): base_cell
         if(_): {font > 0} [ set(cell): {base_cell * size / 15} ]
-        str_trunc(wrap): {columns * base_cell / cell}
+        str_trunc(wrap): {column_width * base_cell / cell}
         if(_): plain [
             vec(lines): ""
             push(_): lines text
@@ -70,6 +79,7 @@ kazan_reflow(r): state columns [
             push(_): row chars
             push(_): row size
             push(_): row cell
+            push(_): row color
             push(_): visual row
             set(j): {j + 1}
         ]
@@ -78,6 +88,7 @@ kazan_reflow(r): state columns [
     btput(_): state "visual" visual
     btput(_): state "widest" widest
     btput(_): state "columns" columns
+    btput(_): state "column_count" column_count
     btput(_): state "anchor" null
     btput(_): state "end" null
 ]
@@ -116,7 +127,12 @@ kazan_draw(r): [
     set(cell): kazan_cell?
     set(bx): {w - PSB_THICK}
     set(by): {h - PSB_THICK}
-    str_trunc(cols): {(bx - 2 * KAZAN_MARGIN) / cell}
+    btget(doc): state "doc"
+    btget(column_count): doc "columns" 1
+    if(_): {column_count < 1 || column_count > 4} [ set(column_count): 1 ]
+    set(gap): 16
+    set(column_width): {(bx - 2 * KAZAN_MARGIN - gap * (column_count - 1)) / column_count}
+    str_trunc(cols): {column_width / cell}
     set(wrap): cols
     if(_): {wrap < 28} [ set(wrap): 28 ]
     btget(old): state "columns" 0
@@ -125,10 +141,11 @@ kazan_draw(r): [
     len(total): rows
     str_trunc(visible): {(by - 2 * KAZAN_MARGIN) / KAZAN_LINE}
     kazan_clamp(visible): visible 1 100000
+    str_trunc(per_column): {(total + column_count - 1) / column_count}
     btget(widest): state "widest"
     btget(top): state "top"
     btget(left): state "left"
-    set(max_top): {total - visible}
+    set(max_top): {per_column - visible}
     set(max_left): {widest - cols}
     if(_): {max_top < 0} [ set(max_top): 0 ]
     if(_): {max_left < 0} [ set(max_left): 0 ]
@@ -138,6 +155,9 @@ kazan_draw(r): [
     btput(_): state "left" left
     btput(_): state "visible" visible
     btput(_): state "cols" cols
+    btput(_): state "column_count" column_count
+    btput(_): state "per_column" per_column
+    btput(_): state "column_width" column_width
     canvasclear(_): c 16448250
     kazan_selection(sel): state
     set(first_row): {0 - 1}
@@ -150,21 +170,26 @@ kazan_draw(r): [
         at(first_col): first 1
         at(last_col): last 1
     ]
-    set(i): top
-    while(_): {i < total && i < top + visible} [
+    set(i): 0
+    while(_): {i < total} [
+        str_trunc(column): {i / per_column}
+        str_trunc(column_row): {i % per_column}
+        if(_): {column_row >= top && column_row < top + visible} [
         at(row): rows i
         at(line): row 0
         at(link): row 1
         at(form): row 2
-        set(y): {KAZAN_MARGIN + (i - top) * KAZAN_LINE}
+        set(y): {KAZAN_MARGIN + (column_row - top) * KAZAN_LINE}
         at(n): row 3
         at(size): row 4
         at(row_cell): row 5
-        str_trunc(row_cols): {cols * cell / row_cell}
+        at(color): row 6
+        set(x): {KAZAN_MARGIN + column * (column_width + gap)}
+        str_trunc(row_cols): {column_width / row_cell}
         kazan_clamp(from): left 0 n
         kazan_clamp(to): {left + row_cols} from n
         if(_): {form != null} [
-            canvasfill(_): c KAZAN_MARGIN y {cols * cell} {KAZAN_LINE - 2} 15199735
+            canvasfill(_): c x y column_width {KAZAN_LINE - 2} 15199735
         ]
         if(_): {i >= first_row && i <= last_row} [
             set(a): from
@@ -172,23 +197,23 @@ kazan_draw(r): [
             if(_): {i = first_row} [ kazan_clamp(a): first_col from to ]
             if(_): {i = last_row} [ kazan_clamp(b): last_col a to ]
             if(_): {b > a} [
-                canvasfill(_): c {KAZAN_MARGIN + (a - left) * row_cell} y {(b - a) * row_cell} KAZAN_LINE 12047615
+                canvasfill(_): c {x + (a - left) * row_cell} y {(b - a) * row_cell} KAZAN_LINE 12047615
             ]
         ]
         if(_): {to > from} [
             utf8_index(start): line from
             utf8_index(end): line to
             slice(piece): line start {end - start}
-            set(color): 2503226
             if(_): {link != "" || form != null} [ set(color): 1529513 ]
-            kazan_paint_text(_): c KAZAN_MARGIN y piece color size
+            kazan_paint_text(_): c x y piece color size
             if(_): {link != ""} [
-                canvasline(_): c KAZAN_MARGIN {y + size + 1} {KAZAN_MARGIN + (to - from) * row_cell} {y + size + 1} color
+                canvasline(_): c x {y + size + 1} {x + (to - from) * row_cell} {y + size + 1} color
             ]
+        ]
         ]
         set(i): {i + 1}
     ]
-    psb_draw(_): c bx 0 by true top visible total
+    psb_draw(_): c bx 0 by true top visible per_column
     psb_draw(_): c 0 by bx false left cols widest
 ]
 
@@ -230,13 +255,19 @@ kazan_position(r): state x y [
     btget(top): state "top"
     btget(left): state "left"
     btget(visible): state "visible" 1
+    btget(column_count): state "column_count" 1
+    btget(per_column): state "per_column" n
+    btget(column_width): state "column_width" 1
+    set(gap): 16
+    str_trunc(column): {(x - KAZAN_MARGIN) / (column_width + gap)}
+    kazan_clamp(column): column 0 {column_count - 1}
     str_trunc(i): {(y - KAZAN_MARGIN) / KAZAN_LINE}
     kazan_clamp(i): i 0 {visible - 1}
-    kazan_clamp(i): {top + i} 0 {n - 1}
+    kazan_clamp(i): {column * per_column + top + i} 0 {n - 1}
     at(row): rows i
     at(chars): row 3
     at(cell): row 5
-    str_trunc(j): {(x - KAZAN_MARGIN + cell / 2) / cell}
+    str_trunc(j): {(x - KAZAN_MARGIN - column * (column_width + gap) + cell / 2) / cell}
     kazan_clamp(j): {left + j} 0 chars
     vec(r): ""
     push(_): r i
@@ -266,6 +297,8 @@ kazan_press(r): c x y [
     btget(widest): state "widest" 1
     btget(rows): state "visual"
     len(total): rows
+    btget(column_count): state "column_count" 1
+    str_trunc(total): {(total + column_count - 1) / column_count}
     set(bx): {w - PSB_THICK}
     set(by): {h - PSB_THICK}
     psb_hit(hit): bx 0 by true top visible total x y
@@ -314,6 +347,8 @@ kazan_motion(r): c x y [
         btget(vis): state "visible"
         btget(rows): state "visual"
         len(total): rows
+        btget(column_count): state "column_count" 1
+        str_trunc(total): {(total + column_count - 1) / column_count}
         psb_first_at(first): {h - PSB_THICK} vis total {y - offset}
         str_trunc(first): first
         btput(_): state "top" first
@@ -375,11 +410,10 @@ kazan_open_at(r): c x y [
     if(_): {x < KAZAN_MARGIN || y < KAZAN_MARGIN || x >= w - PSB_THICK || y >= h - PSB_THICK - KAZAN_MARGIN} [
         return(r): 0
     ]
-    btget(top): state "top"
+    kazan_position(pos): state x y
+    at(i): pos 0
     btget(rows): state "visual"
     len(total): rows
-    str_trunc(i): {(y - KAZAN_MARGIN) / KAZAN_LINE}
-    set(i): {i + top}
     if(_): {i >= total} [ return(r): 0 ]
     at(row): rows i
     at(link): row 1
