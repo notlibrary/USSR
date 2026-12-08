@@ -99,6 +99,8 @@ kazan_css_add(r): doc source [
 
 kazan_css_value(r): declarations property [
     set(r): null
+    typeof(t): declarations
+    if(_): {t != "string"} [ return(r): r ]
     concat(pattern): "(?:^|;)[ \\t\\r\\n]*" property "[ \\t\\r\\n]*:[ \\t\\r\\n]*([^;]+)"
     re_find(value): pattern declarations 0 "i"
     typeof(t): value

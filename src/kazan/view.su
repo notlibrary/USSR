@@ -42,7 +42,6 @@ kazan_reflow(r): state columns [
     set(widest): columns
     set(base_cell): kazan_cell?
     if(_): {column_count < 1 || column_count > 4} [ set(column_count): 1 ]
-    set(gap): 16
     set(column_width): {columns * base_cell}
     while(_): {i < n} [
         at(text): blocks i
