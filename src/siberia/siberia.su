@@ -3766,12 +3766,14 @@ $else
     sb_sheet_new(_):
 $endif
     if(_): {mode != "pad"} [
-        sb_add_button(sum): bar "M" "AutoSum" "sum"
-        buttonicon(_): sum "sigma"
+        # An older Petersburg runtime treats an unknown built-in icon as
+        # a filename. Keep the toolbar usable with its text labels.
+        sb_add_button(sum): bar "SUM" "AutoSum" "sum"
+        try(_): "buttonicon" sum "sigma"
         sb_add_button(az): bar "AZ" "Sort A-Z by selected column" "sort-az"
-        buttonicon(_): az "sort-az"
+        try(_): "buttonicon" az "sort-az"
         sb_add_button(za): bar "ZA" "Sort Z-A by selected column" "sort-za"
-        buttonicon(_): za "sort-za"
+        try(_): "buttonicon" za "sort-za"
         button(_): bar "|"
     ]
     sb_add_button(_): bar "?" "Help" "help"
