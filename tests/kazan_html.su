@@ -34,18 +34,7 @@ init(r): argc argv [
     btget(color): colors "0"
     btget(size): sizes "0"
     if(_): {text != "Inline style"} [ fail(_): "Kazan inline CSS text was not preserved" ]
-    if(_): {color != 255} [
-        kazan_attribute(inline): "<p style='color: #00f; font-size: 18px'>" "style"
-        kazan_css_value(raw): inline "color"
-        typeof(actual_type): color
-        kazan_css_color(parsed): "#00f"
-        typeof(parsed_type): parsed
-        print(_): inline
-        print(_): raw
-        print(_): actual_type
-        print(_): parsed_type
-        fail(_): "Kazan inline CSS color was not applied"
-    ]
+    if(_): {color != 255} [ fail(_): "Kazan inline CSS color was not applied" ]
     if(_): {size != 18} [ fail(_): "Kazan inline CSS font size was not applied" ]
     kazan_document(doc): "Text <b>stays literal</b>\nSecond line" false
     btget(rows): doc "rows"
