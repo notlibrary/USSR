@@ -132,6 +132,8 @@ USSR is a neuroslopware it's created entirely by prompting an AI with beforehand
 
 USSR is vibe coded meaning the current development vector uncontrollably jumps from one subproject to another
 
+Have you ever tried to edit 100 interconnected programs with AI and not get mad? This is it
+
 <img width="1536" height="1024" alt="USSR Compilation Pipeline Infographic" src="https://github.com/user-attachments/assets/bd7b768f-d02b-4fc3-bde6-009b68e75875" />
 
 Desktop applications run straight from their sources with a GLFW-enabled
