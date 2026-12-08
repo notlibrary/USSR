@@ -131,10 +131,11 @@ kazan_css_color(r): value [
         if(_): valid [ str_to_int(r): digits 16 ]
     ]
     elif(_): {hash && n = 4} [
+        slice(digits): value 1 3
         slice(a): value 1 1
         slice(b): value 2 1
         slice(c): value 3 1
-        re_test(valid): "^[0-9a-f]{3}$" value "i"
+        re_test(valid): "^[0-9a-f]{3}$" digits "i"
         if(_): valid [
             str_to_int(a): a 16
             str_to_int(b): b 16
