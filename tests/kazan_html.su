@@ -36,12 +36,14 @@ init(r): argc argv [
     if(_): {text != "Inline style"} [ fail(_): "Kazan inline CSS text was not preserved" ]
     if(_): {color != 255} [
         kazan_attribute(inline): "<p style='color: #00f; font-size: 18px'>" "style"
-        str_from_int(actual): color
+        kazan_css_value(raw): inline "color"
+        typeof(actual_type): color
         kazan_css_color(parsed): "#00f"
-        str_from_int(converted): parsed
+        typeof(parsed_type): parsed
         print(_): inline
-        print(_): actual
-        print(_): converted
+        print(_): raw
+        print(_): actual_type
+        print(_): parsed_type
         fail(_): "Kazan inline CSS color was not applied"
     ]
     if(_): {size != 18} [ fail(_): "Kazan inline CSS font size was not applied" ]
