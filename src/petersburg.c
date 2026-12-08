@@ -1258,8 +1258,7 @@ static void petersburg_render_tooltip(petersburg_widget_t *window)
                     width - 12);
 }
 
-/* The built-in pictures, 18 x 18 RGBA: "folder" and "disk". NULL for
-   another name. */
+/* Built-in 18 x 18 RGBA toolbar pictures. */
 static unsigned char *petersburg_builtin_icon(const char *name, int *width,
                                               int *height)
 {
@@ -1270,6 +1269,16 @@ static unsigned char *petersburg_builtin_icon(const char *name, int *width,
     int folder = strcmp(name, "folder") == 0;
     int disk = strcmp(name, "disk") == 0;
     int pointer = strcmp(name, "pointer") == 0;
+    int sigma = strcmp(name, "sigma") == 0;
+    int az = strcmp(name, "sort-az") == 0;
+    int za = strcmp(name, "sort-za") == 0;
+    static const char *const sigma_shape[7] = {
+        "XXXXXXX", "XX     ", " XX    ", "  XX   ",
+        " XX    ", "XX     ", "XXXXXXX"};
+    static const char *const a_shape[7] = {
+        " XXX ", "XX XX", "XX XX", "XXXXX", "XX XX", "XX XX", "XX XX"};
+    static const char *const z_shape[7] = {
+        "XXXXX", "   XX", "  XX ", " XX  ", "XX   ", "XX   ", "XXXXX"};
     /* the mouse pointer: X its black edge, . its white inside */
     static const char *const arrow[17] = {
         "X           ",
@@ -1290,7 +1299,7 @@ static unsigned char *petersburg_builtin_icon(const char *name, int *width,
         "     X..X   ",
         "      XX    "};
 
-    if (!folder && !disk && !pointer)
+    if (!folder && !disk && !pointer && !sigma && !az && !za)
         return NULL;
     p = calloc(W * H, 4);
     if (p == NULL)
@@ -1300,7 +1309,24 @@ static unsigned char *petersburg_builtin_icon(const char *name, int *width,
         {
             unsigned char *q = p + (y * W + x) * 4;
             unsigned r = 0, g = 0, b = 0, a = 0;
-            if (pointer)
+            if (sigma || az || za)
+            {
+                /* A neutral tile keeps the black glyph readable on blue. */
+                int ink = 0;
+                if (y >= 2 && y < 16)
+                {
+                    int row = (y - 2) / 2;
+                    if (sigma && x >= 2 && x < 16)
+                        ink = sigma_shape[row][(x - 2) / 2] == 'X';
+                    else if (!sigma && x >= 3 && x < 8)
+                        ink = (az ? a_shape : z_shape)[row][x - 3] == 'X';
+                    else if (!sigma && x >= 10 && x < 15)
+                        ink = (az ? z_shape : a_shape)[row][x - 10] == 'X';
+                }
+                r = g = b = ink ? 0 : 244;
+                a = 255;
+            }
+            else if (pointer)
             {
                 int ax = x - 5;
                 if (y < 17 && ax >= 0 && ax < 12)
@@ -4467,7 +4493,7 @@ int ussr_petersburg_dispatch(
         unsigned char *pixels;
         int w = 0;
         int h = 0;
-        /* buttonicon(button, "folder" | "disk" | "picture.ppm") */
+        /* buttonicon(button, builtin name or "picture.ppm") */
         if (!petersburg_arity(name, value_count, 2) ||
             !petersburg_expect_integer(values, 0, &id) ||
             !petersburg_expect_string(values, 1, &text) ||

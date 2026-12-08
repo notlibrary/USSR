@@ -3416,13 +3416,23 @@ sb_sheet_click(r): x y double [
     if(_): {y >= ch - SB_FOOTH} [ return(_): r ]
     sb_sheet_bar_press(onbar): x y
     if(_): onbar [ return(_): r ]
-    if(_): {x < SB_HEADW || y < gy} [ return(_): r ]
+    if(_): {x < SB_HEADW || y < SB_BARH} [ return(_): r ]
     str_trunc(c): {(x - SB_HEADW) / SB_COLW}
     str_trunc(k): {(y - gy) / SB_ROWH}
     set(row): {top + k}
     set(col): {left + c}
     if(_): {row >= SB_ROWS || col >= SB_COLS} [ return(_): r ]
     sb_sheet_commit(_):
+    if(_): {y < gy} [
+        set(last): sb_maxrow?
+        if(_): {last < 0} [ set(last): 0 ]
+        set(sb_col): col!
+        set(sb_row): 0!
+        set(sb_acol): col!
+        set(sb_arow): last!
+        set(sb_drag): false!
+        return(r): r
+    ]
     set(shift): sb_shift?
     sbe_anchor(_): shift
     set(sb_row): row!
@@ -3665,6 +3675,9 @@ sbtool(r): button [
         if(_): {action = "new" || action = "open" || action = "save" || action = "saveas" || action = "pick-open" || action = "pick-save" || action = "pick-saveas"} [ sb_action(_): action ]
         elif(_): {action = "help"} [ sb_help(_): ]
         elif(_): {action = "sum"} [ sbe_autosum(_): ]
+        elif(_): {action = "sort-az" || action = "sort-za"} [
+            sbe_sort_column(_): {action = "sort-az"}
+        ]
 $ifdef SB_PAD
         elif(_): {mode = "pad"} [ sb_pad_tool(_): action ]
 $endif
@@ -3753,7 +3766,12 @@ $else
     sb_sheet_new(_):
 $endif
     if(_): {mode != "pad"} [
-        sb_add_button(_): bar "M" "Sum" "sum"
+        sb_add_button(sum): bar "M" "AutoSum" "sum"
+        buttonicon(_): sum "sigma"
+        sb_add_button(az): bar "AZ" "Sort A-Z by selected column" "sort-az"
+        buttonicon(_): az "sort-az"
+        sb_add_button(za): bar "ZA" "Sort Z-A by selected column" "sort-za"
+        buttonicon(_): za "sort-za"
         button(_): bar "|"
     ]
     sb_add_button(_): bar "?" "Help" "help"
