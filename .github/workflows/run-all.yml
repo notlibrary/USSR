@@ -129,7 +129,7 @@ jobs:
       - name: Install build dependencies and QEMU
         run: |
           sudo apt-get update
-          sudo apt-get install -y flex bison nasm clang lld qemu-system-x86 qemu-utils xorriso
+          sudo apt-get install -y flex bison cmake nasm clang lld qemu-system-x86 qemu-utils xorriso
 
       - name: Build
         run: make -f ussr-ubuntu.mk -j"$(nproc)" ussr
