@@ -358,6 +358,26 @@ init(result): arg_count arg_values [
     sbget(a1): "A1"
     sbget(a2): "A2"
     check(_): "sort touches only the selected rows" {a1 = "second" && a2 = "first"} true
+    # --- cell formatting survives undo and an ODF round trip
+    set(sb_row): 0!
+    set(sb_col): 0!
+    sbe_anchor(_): false
+    tool(_): "bold"
+    tool(_): "italic"
+    sbf_apply(_): "fill" 16711680
+    sbf_apply(_): "ink" 255
+    sb_cell(cell): 0
+    getf(style): cell "style"
+    check(_): "bold and italic toolbar actions combine" {style & 3} 3
+    ctrl(_): 90
+    getf(undone): cell "style"
+    check(_): "one undo removes the last color" {(undone >> 2) & 33554431} 0
+    ctrl(_): 89
+    sbsheetfods(text):
+    sbsheetload(error): text "fods"
+    sb_cell(cell): 0
+    getf(reloaded): cell "style"
+    check(_): "FODS retains the cell format" reloaded style
     # --- help
     key(_): SB_KEY_F1
     set(d): sb_dialog?

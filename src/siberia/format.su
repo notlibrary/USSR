@@ -1,0 +1,360 @@
+# Style word: bold and italic, then two 25-bit colors (zero means default).
+$once
+$define SBF_COLOR_MASK 33554431
+
+sbf_store(r): index style [
+    sb_cell_for_write(cell): index
+    setf(_): cell "style" style
+    if(_): {index < SB_CELLS && style != 0} [
+        set(col): {index % SB_COLS}
+        str_trunc(row): {(index - col) / SB_COLS}
+        set(mr): sb_maxrow?
+        set(mc): sb_maxcol?
+        if(_): {row > mr} [ set(sb_maxrow): row! ]
+        if(_): {col > mc} [ set(sb_maxcol): col! ]
+    ]
+    set(r): 0
+]
+
+sbf_apply(r): change color [
+    set(r): 0
+    set(active_row): sb_row?
+    set(active_col): sb_col?
+    set(index): {active_row * SB_COLS + active_col}
+    sb_cell(cell): index
+    getf(old): cell "style"
+    set(mask): 1
+    set(bits): 1
+    if(_): {change = "italic"} [ set(mask): 2 set(bits): 2 ]
+    elif(_): {change = "ink"} [
+        set(mask): {SBF_COLOR_MASK << 2}
+        set(bits): {(color + 1) << 2}
+    ]
+    elif(_): {change = "fill"} [
+        set(mask): {SBF_COLOR_MASK << 27}
+        set(bits): {(color + 1) << 27}
+    ]
+    if(_): {(change = "bold" || change = "italic") && (old & mask) != 0} [ set(bits): 0 ]
+    sbe_bounds(bounds):
+    at(row): bounds 0
+    at(first): bounds 1
+    at(last): bounds 2
+    at(end): bounds 3
+    sbm_mark(_):
+    while(_): {row <= last} [
+        set(col): first
+        while(_): {col <= end} [
+            set(index): {row * SB_COLS + col}
+            sb_cell(cell): index
+            getf(old): cell "style"
+            set(style): {(old & (0 - mask - 1)) | bits}
+            if(_): {old != style} [
+                sbm_record(_): row col old style
+                sbf_store(_): index style
+                set(sb_dirty): true!
+            ]
+            add(col): col 1
+        ]
+        add(row): row 1
+    ]
+]
+
+sbf_restore(r): index value [
+    typeof(kind): value
+    if(_): {kind = "integer"} [ sbf_store(r): index value ]
+    else(_): [ sb_set_index(r): index value ]
+]
+
+sbf_hex(r): color [
+    str_from_int_base(digits): color 16
+    len(n): digits
+    str_repeat(pad): "0" {6 - n}
+    concat(r): pad digits
+]
+
+sbf_color(r): text [
+    set(r): 0
+    typeof(kind): text
+    if(_): {kind != "string"} [ return(r): r ]
+    re_test(ok): "^#[0-9A-Fa-f]{6}$" text
+    if(_): ok [
+        slice(hex): text 1 6
+        str_to_int(n): hex 16
+        set(r): {n + 1}
+    ]
+]
+
+sbf_odf_attr(r): styles style [
+    set(r): ""
+    if(_): {style = 0} [ return(r): r ]
+    str_from_int_base(id): style 16
+    concat(id): "sb" id
+    concat(r): " table:style-name=\"" id "\""
+    bthas(known): styles id
+    if(_): known [ return(r): r ]
+    concat(xml): "<style:style style:name=\"" id "\" style:family=\"table-cell\">"
+    set(fill): {(style >> 27) & SBF_COLOR_MASK}
+    if(_): {fill > 0} [
+        sbf_hex(hex): {fill - 1}
+        concat(xml): xml "<style:table-cell-properties fo:background-color=\"#" hex "\"/>"
+    ]
+    concat(xml): xml "<style:text-properties"
+    if(_): {(style & 1) != 0} [ concat(xml): xml " fo:font-weight=\"bold\"" ]
+    if(_): {(style & 2) != 0} [ concat(xml): xml " fo:font-style=\"italic\"" ]
+    set(ink): {(style >> 2) & SBF_COLOR_MASK}
+    if(_): {ink > 0} [
+        sbf_hex(hex): {ink - 1}
+        concat(xml): xml " fo:color=\"#" hex "\""
+    ]
+    concat(xml): xml "/></style:style>\n"
+    btput(_): styles id xml
+]
+
+sbf_read_styles(r): text limit [
+    btree(r):
+    str_find(i): text "<style:style " 0
+    while(_): {i >= 0 && i < limit} [
+        sb_xml_tag(tag): text i
+        at(kind): tag 0
+        at(a): tag 2
+        at(next): tag 3
+        sb_xml_attr(id): a "style:name"
+        sb_xml_attr(family): a "style:family"
+        if(_): {family = "table-cell" && id != null && kind = "open"} [
+            set(style): 0
+            set(pos): next
+            str_find(end): text "</style:style>" pos
+            while(_): {pos >= 0 && end >= 0 && pos < end && end < limit} [
+                str_find(pos): text "<" pos
+                if(_): {pos >= 0 && pos < end} [
+                    sb_xml_tag(prop): text pos
+                    at(name): prop 1
+                    at(a): prop 2
+                    at(pos): prop 3
+                    if(_): {name = "style:text-properties"} [
+                        sb_xml_attr(weight): a "fo:font-weight"
+                        sb_xml_attr(face): a "fo:font-style"
+                        sb_xml_attr(fg): a "fo:color"
+                        sbf_color(ink): fg
+                        set(style): {style | (ink << 2)}
+                        if(_): {weight = "bold"} [ set(style): {style | 1} ]
+                        if(_): {face = "italic" || face = "oblique"} [ set(style): {style | 2} ]
+                    ]
+                    elif(_): {name = "style:table-cell-properties"} [
+                        sb_xml_attr(bg): a "fo:background-color"
+                        sbf_color(fill): bg
+                        set(style): {style | (fill << 27)}
+                    ]
+                ]
+            ]
+            if(_): {style != 0} [ btput(_): r id style ]
+        ]
+        str_find(i): text "<style:style " next
+    ]
+]
+
+sbf_font(r): face [
+    set(r): 0
+    at(unix): face 0
+    at(windows): face 1
+    vec(paths): ""
+    getenv(win): "WINDIR"
+    if(_): {win != null} [
+        concat(path): win "/Fonts/" windows
+        push(_): paths path
+    ]
+    concat(path): "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-" unix ".ttf"
+    push(_): paths path
+    concat(path): "/usr/share/fonts/TTF/DejaVuSansMono-" unix ".ttf"
+    push(_): paths path
+    concat(path): "/System/Library/Fonts/Supplemental/" windows
+    push(_): paths path
+    len(n): paths
+    set(i): 0
+    while(_): {i < n && r = 0} [
+        at(p): paths i
+        file_exists(exists): p
+        if(_): exists [ loadfont(r): p ]
+        add(i): i 1
+    ]
+]
+
+sbf_fonts(r): [
+    vec(r): ""
+    push(_): r 0
+    vec(face): ""
+    push(_): face "Bold"
+    push(_): face "arialbd.ttf"
+    sbf_font(f): face
+    push(_): r f
+    vec(face): ""
+    push(_): face "Oblique"
+    push(_): face "ariali.ttf"
+    sbf_font(f): face
+    push(_): r f
+    vec(face): ""
+    push(_): face "BoldOblique"
+    push(_): face "arialbi.ttf"
+    sbf_font(f): face
+    push(_): r f
+]
+
+sbf_draw_text(r): x y text color style numeric [
+    set(fonts): sb_cell_fonts?
+    at(font): fonts {style & 3}
+    if(_): {font = 0} [ set(font): sb_uifont? ]
+    if(_): {font > 0} [
+        set(canvas): sb_canvas?
+        fontwidth(width): font SB_UIPX text
+        len(n): text
+        while(_): {n > 0 && width > SB_COLW - 8} [
+            utf8_prev(n): text n
+            slice(text): text 0 n
+            fontwidth(width): font SB_UIPX text
+        ]
+        if(_): numeric [ set(x): {x + SB_COLW - 8 - width} ]
+        canvasfonttext(r): canvas x y text color font SB_UIPX
+    ]
+    else(_): [
+        sb_fit(text): text {SB_COLW - 8}
+        if(_): numeric [
+            sb_ui_width(width): text
+            set(x): {x + SB_COLW - 8 - width}
+        ]
+        sb_ui_text(r): x y text color
+    ]
+]
+
+sbf_rgb_accept(r): widget [
+    set(state): sb_rgb_dialog?
+    btget(fields): state "fields"
+    set(i): 0
+    set(rgb): 0
+    while(_): {i < 3} [
+        at(field): fields i
+        gettext(text): field
+        str_trim(text): text
+        re_test(valid): "^[0-9]{1,3}$" text
+        set(value): 256
+        if(_): valid [ str_to_int(value): text 10 ]
+        if(_): {value > 255} [
+            btget(status): state "status"
+            settext(_): status "Enter 0-255 in each RGB box."
+            setfocus(_): field
+            return(r): 0
+        ]
+        set(rgb): {(rgb << 8) | value}
+        add(i): i 1
+    ]
+    btput(_): state "value" rgb
+    btput(_): state "done" true
+    set(r): 0
+]
+
+sbf_rgb_cancel(r): widget [
+    set(state): sb_rgb_dialog?
+    btput(_): state "done" true
+    set(r): 0
+]
+
+sbf_rgb_key(r): window key [
+    if(_): {key = 256} [ sbf_rgb_cancel(_): window ]
+    elif(_): {key = 257 || key = 335} [ sbf_rgb_accept(_): window ]
+    set(r): 0
+]
+
+sbf_rgb(r): kind start [
+    set(title): "Cell Fill Color"
+    if(_): {kind = "ink"} [ set(title): "Cell Font Color" ]
+    createwindow(win): title 390 260
+    button(red): win "R"
+    button(green): win "G"
+    button(blue): win "B"
+    try(legacy): "grid" red 0 3 false
+    set(status_row): 2
+    if(_): {legacy != 0} [
+        grid(_): red 0 0 false
+        grid(_): green 1 0 false
+        grid(_): blue 2 0 false
+        set(status_row): 3
+    ]
+    else(_): [
+        grid(_): green 0 4 false
+        grid(_): blue 0 5 false
+    ]
+    try(_): "buttonicon" red "swatch:ff0000"
+    try(_): "buttonicon" green "swatch:00ff00"
+    try(_): "buttonicon" blue "swatch:0000ff"
+    btree(state):
+    set(sb_rgb_dialog): state!
+    btput(_): state "done" false
+    btput(_): state "value" -1
+    vec(fields): ""
+    set(i): 0
+    while(_): {i < 3} [
+        str_from_int(text): {(start >> ((2 - i) * 8)) & 255}
+        textbox(field): win text
+        if(_): {legacy != 0} [ grid(_): field i 1 false ]
+        else(_): [ grid(_): field 1 {i + 3} false ]
+        push(_): fields field
+        add(i): i 1
+    ]
+    btput(_): state "fields" fields
+    label(status): win "RGB values range from 0 to 255."
+    grid(_): status status_row 2 false
+    btput(_): state "status" status
+    button(ok): win "Apply"
+    grid(_): ok {status_row + 1} 0 false
+    button(cancel): win "Cancel"
+    grid(_): cancel {status_row + 1} 1 false
+    on(_): ok "click" "sbf_rgb_accept"
+    on(_): cancel "click" "sbf_rgb_cancel"
+    on(_): win "key" "sbf_rgb_key"
+    at(first): fields 0
+    setfocus(_): first
+    setmodal(_): win true
+    show(_): win
+    run(_):
+    getenv(os): "OS"
+    set(done): false
+    set(up): true
+    while(_): {done = false && up} [
+        if(_): {os = "Moscow"} [ petersburg_poll_events(_): ]
+        sleep(_): 20
+        btget(done): state "done"
+        alive(up): win
+    ]
+    if(_): up [
+        setmodal(_): win false
+        destroy(_): win
+    ]
+    btget(r): state "value"
+]
+
+sbf_choose(r): kind button [
+    set(r): 0
+    set(busy): sb_rgb_busy?
+    if(_): busy [ return(r): r ]
+    set(sb_rgb_busy): true!
+    set(row): sb_row?
+    set(col): sb_col?
+    sb_cell(cell): {row * SB_COLS + col}
+    getf(style): cell "style"
+    set(color): {(style >> 2) & SBF_COLOR_MASK}
+    if(_): {kind = "fill"} [ set(color): {(style >> 27) & SBF_COLOR_MASK} ]
+    if(_): {color > 0} [ set(color): {color - 1} ]
+    elif(_): {kind = "fill"} [ set(color): 16777215 ]
+    sbf_rgb(chosen): kind color
+    if(_): {chosen >= 0} [
+        uilock(_):
+        sbf_apply(_): kind chosen
+        if(_): {kind = "ink"} [
+            sbf_hex(hex): chosen
+            concat(icon): "font-color:" hex
+            try(_): "buttonicon" button icon
+        ]
+        sb_redraw(_):
+        uiunlock(_):
+    ]
+    set(sb_rgb_busy): false!
+]
