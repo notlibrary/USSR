@@ -46,9 +46,13 @@ Required file inputs, select menus, and JavaScript-driven controls are
 outside this version's scope.
 
 Kazan displays static UTF-8 HTML, XHTML, and plain text. HTML wraps to
-the canvas width and long plain-text lines can scroll horizontally.
-CSS, inline images, and fragment scrolling are outside this version's
-scope. Document previews stop after 512 KiB of source.
+the canvas width and long plain-text lines can scroll horizontally. Basic
+embedded CSS supports simple block-element selectors and inline
+`color`/`font-size` declarations, plus `body` `column-count` values from
+one to four. JavaScript and WebAssembly are not executed, and images are
+shown as their `alt` text.
+Fragment scrolling is outside this version's scope. Document previews stop
+after 512 KiB of source.
 
 ## Downloads
 
