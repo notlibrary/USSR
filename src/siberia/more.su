@@ -1864,7 +1864,7 @@ sbm_undo(r): [
                 pop(e): u
                 at(i): e 0
                 at(old): e 1
-                sb_set_index(_): i old
+                sbf_restore(_): i old
                 push(_): rd e
                 set(r): {r + 1}
             ]
@@ -1894,7 +1894,7 @@ sbm_redo(r): [
                 set(started): true
                 at(i): e 0
                 at(nw): e 2
-                sb_set_index(_): i nw
+                sbf_restore(_): i nw
                 push(_): u e
                 set(r): {r + 1}
             ]
@@ -2089,10 +2089,14 @@ sbm_sort(r): r1 c1 r2 c2 keys [
     while(_): {row <= r2} [
         vec(texts): ""
         vec(vals): ""
+        vec(styles): ""
         set(col): c1
         while(_): {col <= c2} [
             sbm_text_at(t): row col
             push(_): texts t
+            sb_cell(cell): {row * SB_COLS + col}
+            getf(style): cell "style"
+            push(_): styles style
             set(col): {col + 1}
         ]
         len(nk): keys
@@ -2107,6 +2111,7 @@ sbm_sort(r): r1 c1 r2 c2 keys [
         vec(e): ""
         push(_): e texts
         push(_): e vals
+        push(_): e styles
         push(_): rows e
         set(row): {row + 1}
     ]
@@ -2116,10 +2121,19 @@ sbm_sort(r): r1 c1 r2 c2 keys [
     while(_): {i < n} [
         at(e): out i
         at(texts): e 0
+        at(styles): e 2
         set(col): c1
         while(_): {col <= c2} [
             at(t): texts {col - c1}
             sbm_put(_): {r1 + i} col t
+            set(index): {(r1 + i) * SB_COLS + col}
+            sb_cell(cell): index
+            getf(old): cell "style"
+            at(style): styles {col - c1}
+            if(_): {old != style} [
+                sbm_record(_): {r1 + i} col old style
+                sbf_store(_): index style
+            ]
             set(col): {col + 1}
         ]
         set(i): {i + 1}

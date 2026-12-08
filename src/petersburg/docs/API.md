@@ -21,7 +21,7 @@ a diagnostic.
 | `image(window, path)` | Window handle, P6 PPM path | Image handle |
 | `reloadimage(widget, path)` | Image handle, P6 PPM path | Zero; replaces the displayed image |
 | `pack(widget, expand)` | Handle, boolean | Zero; expands vertically when true |
-| `grid(widget, row, column, expand)` | Handle, non-negative row, column 0, 1 or 2 (both columns), boolean | Zero; responsive two-column placement |
+| `grid(widget, row, column, expand)` | Handle, non-negative row, column 0 or 1 for halves, 2 for full width, or 3–5 for thirds, boolean | Zero |
 | `settext(widget, text)` / `gettext(widget)` | Handle and optional string | Zero / current string |
 | `getselection(widget)` | List or combo-box handle | Current selected item |
 | `getindex(widget)` / `setindex(widget, index)` | List or combo-box handle and optional row index | Current / updated zero-based row |

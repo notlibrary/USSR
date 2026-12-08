@@ -837,8 +837,13 @@ static void petersburg_layout_flow(petersburg_widget_t *window, int top)
                 if (grid_rows[count] != row)
                     continue;
                 widget = grid_widgets[count];
-                column_width = (window->width - margin * 2 - gap) / 2;
-                widget->x = margin + widget->grid_column *
+                int column = widget->grid_column;
+                int columns = column >= 3 ? 3 : 2;
+                if (column >= 3)
+                    column -= 3;
+                column_width = (window->width - margin * 2 - gap * (columns - 1)) /
+                               columns;
+                widget->x = margin + column *
                                       (column_width + gap);
                 widget->y = y;
                 widget->width = column_width;
@@ -1272,6 +1277,26 @@ static unsigned char *petersburg_builtin_icon(const char *name, int *width,
     int sigma = strcmp(name, "sigma") == 0;
     int az = strcmp(name, "sort-az") == 0;
     int za = strcmp(name, "sort-za") == 0;
+    int bold = strcmp(name, "cell-bold") == 0;
+    int italic = strcmp(name, "cell-italic") == 0;
+    int fill = strcmp(name, "cell-fill") == 0;
+    int ink_icon = strncmp(name, "font-color:", 11) == 0 && strlen(name) == 17;
+    int swatch = strncmp(name, "swatch:", 7) == 0 && strlen(name) == 13;
+    unsigned ink_rgb = 0;
+    static const char *const b_shape[7] = {
+        "XXXX ", "XX XX", "XX XX", "XXXX ", "XX XX", "XX XX", "XXXX "};
+    static const char *const i_shape[7] = {
+        "  XXXX", "   XX ", "   XX ", "  XX  ", "  XX  ", " XX   ", "XXXX  "};
+    static const char *const pot[14] = {
+        "   ####       ", "  #    #      ", "  #    #      ", " ##    ##     ",
+        "#@@@@@@@@#    ", "#@@@@@@@@#    ", "#@@@@@@@@#    ", "#@@@@@@@@# @  ",
+        "#@@@@@@@@# @  ", "#@@@@@@@@#@@@ ", "#@@@@@@@@#@@@ ", "#@@@@@@@@# @@ ",
+        " ######## @@@ ", "          @@@ "};
+    static const char *const brush[14] = {
+        "            ##", "           ## ", "          ##  ", "         ##   ",
+        "        ##    ", "       ##     ", " ##   ##      ", "#  # ###      ",
+        "#  # ##       ", "####  #       ", "#  #          ", "#  #          ",
+        "#  #          ", "              "};
     static const char *const sigma_shape[7] = {
         "XXXXXXX", "XX     ", " XX    ", "  XX   ",
         " XX    ", "XX     ", "XXXXXXX"};
@@ -1299,7 +1324,22 @@ static unsigned char *petersburg_builtin_icon(const char *name, int *width,
         "     X..X   ",
         "      XX    "};
 
-    if (!folder && !disk && !pointer && !sigma && !az && !za)
+    if (ink_icon || swatch)
+    {
+        int offset = swatch ? 7 : 11;
+        for (x = offset; x < offset + 6; ++x)
+        {
+            unsigned char ch = (unsigned char)name[x];
+            if (ch >= '0' && ch <= '9')
+                ink_rgb = (ink_rgb << 4) | (unsigned)(ch - '0');
+            else if (ch >= 'a' && ch <= 'f')
+                ink_rgb = (ink_rgb << 4) | (unsigned)(ch - 'a' + 10);
+            else
+                return NULL;
+        }
+    }
+    if (!folder && !disk && !pointer && !sigma && !az && !za &&
+        !bold && !italic && !fill && !ink_icon && !swatch)
         return NULL;
     p = calloc(W * H, 4);
     if (p == NULL)
@@ -1309,7 +1349,32 @@ static unsigned char *petersburg_builtin_icon(const char *name, int *width,
         {
             unsigned char *q = p + (y * W + x) * 4;
             unsigned r = 0, g = 0, b = 0, a = 0;
-            if (sigma || az || za)
+            if (bold || italic || fill || ink_icon || swatch)
+            {
+                unsigned rgb = swatch ? ink_rgb : 0xf4f4f4;
+                if (y >= 2 && y < 16)
+                {
+                    if (bold && x >= 4 && x < 14 &&
+                        b_shape[(y - 2) / 2][(x - 4) / 2] == 'X')
+                        rgb = 0;
+                    if (italic && x >= 3 && x < 15 &&
+                        i_shape[(y - 2) / 2][(x - 3) / 2] == 'X')
+                        rgb = 0;
+                    if (fill && x >= 2 && x < 16)
+                    {
+                        char c = pot[y - 2][x - 2];
+                        if (c == '#') rgb = 0x3f3230;
+                        if (c == '@') rgb = 0xe9a622;
+                    }
+                    if (ink_icon && x >= 2 && x < 16 && brush[y - 2][x - 2] == '#')
+                        rgb = ink_rgb;
+                }
+                r = (rgb >> 16) & 255;
+                g = (rgb >> 8) & 255;
+                b = rgb & 255;
+                a = 255;
+            }
+            else if (sigma || az || za)
             {
                 /* A neutral tile keeps the black glyph readable on blue. */
                 int ink = 0;
@@ -3865,7 +3930,7 @@ int ussr_petersburg_dispatch(
             !petersburg_expect_integer(values, 2, &column) ||
             (values[3].type != USSR_INTEGER &&
              values[3].type != USSR_BOOLEAN) ||
-            row < 0 || row >= 256 || column < 0 || column > 2 ||
+            row < 0 || row >= 256 || column < 0 || column > 5 ||
             (values[3].type == USSR_INTEGER &&
              values[3].data.integer != 0 &&
              values[3].data.integer != 1) ||

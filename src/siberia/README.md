@@ -55,6 +55,11 @@ heading or select a cell in the column, then click **AZ** or **ZA**.
 Siberia moves the rows together so neighboring cells stay with their
 sort key. Select several rows to sort only those rows. Ctrl+Z undoes a sort.
 
+Use **B**, **I**, the paint pot, or the colored brush and **A** to format
+the current cell or selection. The color dialog takes red, green, and blue
+values from 0 to 255. Ctrl+Z undoes a formatting change. ODS and FODS
+retain these styles. CSV stores cell contents only.
+
 ## Sheets
 
 A workbook has one or more sheets, shown as tabs under the grid.

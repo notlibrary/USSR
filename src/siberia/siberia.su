@@ -68,6 +68,7 @@ $define SB_KEY_KP_ENTER 335
 
 $include "more.su"
 $include "edit.su"
+$include "format.su"
 $include "sheets.su"
 
 # --- small helpers ----------------------------------------------------------
@@ -75,7 +76,7 @@ $include "sheets.su"
 # Declares the types and gives every piece of state its starting value;
 # call it once before anything else.
 sbsetup(r): [
-    struct(SbCell): "text:string" "value:any" "gen:number"
+    struct(SbCell): "text:string" "value:any" "gen:number" "style:number"
 $ifdef SB_PAD
     struct(SbFamily): "name:string" "key:string" "regular:string" "bold:string" "italic:string" "bolditalic:string"
     struct(SbPara): "text:string"
@@ -89,7 +90,7 @@ $endif
 # Every piece of state back to its starting value (an empty sheet, with
 # Novosibirsk an empty document, no file).
 sbstate(r): [
-    new(blank): "SbCell" "" null 0
+    new(blank): "SbCell" "" null 0 0
     set(sb_blank): blank!
     set(sb_window): 0!
     set(sb_canvas): 0!
@@ -106,6 +107,13 @@ sbstate(r): [
     set(sb_ctrl): false!
     set(sb_alt): false!
     set(sb_uifont): 0!
+    vec(cell_fonts): ""
+    push(_): cell_fonts 0
+    push(_): cell_fonts 0
+    push(_): cell_fonts 0
+    push(_): cell_fonts 0
+    set(sb_cell_fonts): cell_fonts!
+    set(sb_rgb_busy): false!
     set(sb_filemenu): 0!
     set(sb_drag): false!
     # a scrollbar thumb being dragged: "v", "h" (the sheet), "p" (the
@@ -579,7 +587,7 @@ sb_cell_for_write(r): index [
     if(_): {n = 0} [
         set(i): 0
         while(_): {i < SB_COLS} [
-            new(c): "SbCell" "" null 0
+            new(c): "SbCell" "" null 0 0
             push(_): cells c
             set(i): {i + 1}
         ]
@@ -1821,7 +1829,7 @@ sb_xml_number(r): x [
     ]
 ]
 
-sb_fods_cell(r): index [
+sb_fods_cell(r): index styles [
     sb_cell(c): index
     getf(text): c "text"
     sb_value(v): index
@@ -1830,6 +1838,13 @@ sb_fods_cell(r): index [
     sb_show_value(shown): v
     sb_odf_text(p): shown
     set(r): "<table:table-cell"
+    getf(style): c "style"
+    sbf_odf_attr(attr): styles style
+    concat(r): r attr
+    if(_): {text = ""} [
+        concat(r): r "/>"
+        return(r): r
+    ]
     byte(b0): text 0
     if(_): {b0 = 61} [
         len(tl): text
@@ -1862,7 +1877,8 @@ sb_repeat_attr(r): name count [
 
 # The workbook as .fods text: each sheet a table:table, in order.
 sbsheetfods(r): [
-    concat(r): SB_ODF_HEAD "office:mimetype=\"application/vnd.oasis.opendocument.spreadsheet\">\n<office:body>\n<office:spreadsheet>\n"
+    btree(styles):
+    set(body): ""
     sbs_save(_):
     set(cur): sb_sheet?
     sbsheetcount(n):
@@ -1870,16 +1886,30 @@ sbsheetfods(r): [
     while(_): {i < n} [
         sbs_load(_): i
         sbsheetname(name): i
-        sb_fods_table(t): name
-        concat(r): r t
+        sb_fods_table(t): name styles
+        concat(body): body t
         set(i): {i + 1}
     ]
     sbs_load(_): cur
-    concat(r): r "</office:spreadsheet>\n</office:body>\n</office:document>\n"
+    concat(r): SB_ODF_HEAD "office:mimetype=\"application/vnd.oasis.opendocument.spreadsheet\">\n"
+    btkeys(ids): styles
+    len(count): ids
+    if(_): {count > 0} [
+        concat(r): r "<office:automatic-styles>\n"
+        set(i): 0
+        while(_): {i < count} [
+            at(id): ids i
+            btget(xml): styles id
+            concat(r): r xml
+            add(i): i 1
+        ]
+        concat(r): r "</office:automatic-styles>\n"
+    ]
+    concat(r): r "<office:body>\n<office:spreadsheet>\n" body "</office:spreadsheet>\n</office:body>\n</office:document>\n"
 ]
 
 # The current sheet as a table:table named name.
-sb_fods_table(r): name [
+sb_fods_table(r): name styles [
     set(maxrow): sb_maxrow?
     set(maxcol): sb_maxcol?
     set(cells): {maxcol + 1}
@@ -1898,14 +1928,15 @@ sb_fods_table(r): name [
             set(index): {row * SB_COLS + col}
             sb_cell(c): index
             getf(text): c "text"
-            if(_): {text = ""} [ set(empty): {empty + 1} ]
+            getf(style): c "style"
+            if(_): {text = "" && style = 0} [ set(empty): {empty + 1} ]
             else(_): [
                 if(_): {empty > 0} [
                     sb_repeat_attr(ra): "table:number-columns-repeated" empty
                     concat(line): line "<table:table-cell" ra "/>"
                     set(empty): 0
                 ]
-                sb_fods_cell(cell): index
+                sb_fods_cell(cell): index styles
                 concat(line): line cell
                 set(used): true
             ]
@@ -2042,6 +2073,7 @@ sb_load_fods(r): s [
     if(_): {start < 0} [ return(_): r ]
     set(r): ""
     set(first): true
+    sbf_read_styles(styles): s start
     while(_): {start >= 0} [
         sb_xml_tag(tag): s start
         at(attrs): tag 2
@@ -2058,14 +2090,14 @@ sb_load_fods(r): s [
             sbsheetswitch(_): si
         ]
         set(first): false
-        sb_load_table(end): s start
+        sb_load_table(end): s start styles
         sb_next_table(start): s end
     ]
     sbsheetswitch(_): 0
 ]
 
 # One table:table from start into the current sheet; where it ends.
-sb_load_table(r): s start [
+sb_load_table(r): s start styles [
     len(n): s
     set(i): start
     set(row): 0
@@ -2078,6 +2110,7 @@ sb_load_table(r): s start [
     set(value): null
     set(bvalue): null
     set(text): ""
+    set(style): 0
     set(paras): 0
     set(in_p): false
     set(hidden): 0
@@ -2116,7 +2149,9 @@ sb_load_table(r): s start [
                             at(entry): rowbuf m
                             at(ec): entry 0
                             at(et): entry 1
+                            at(es): entry 2
                             sb_set_index(_): {(row + k) * SB_COLS + ec} et
+                            if(_): {es != 0} [ sbf_store(_): {(row + k) * SB_COLS + ec} es ]
                             set(m): {m + 1}
                         ]
                         set(k): {k + 1}
@@ -2127,6 +2162,9 @@ sb_load_table(r): s start [
             elif(_): {(name = "table:table-cell" || name = "table:covered-table-cell") && (kind = "open" || kind = "empty")} [
                 sb_attr_int(cols_rep): attrs "table:number-columns-repeated" 1
                 sb_xml_attr(formula): attrs "table:formula"
+                sb_xml_attr(style_id): attrs "table:style-name"
+                set(style): 0
+                if(_): {style_id != null} [ btget(style): styles style_id 0 ]
                 sb_xml_attr(vtype): attrs "office:value-type"
                 typeof(tv): vtype
                 if(_): {tv = "null"} [ set(vtype): "" ]
@@ -2172,12 +2210,13 @@ sb_load_table(r): s start [
                     set(stored): "FALSE"
                     if(_): {bvalue = "true"} [ set(stored): "TRUE" ]
                 ]
-                if(_): {stored != ""} [
+                if(_): {stored != "" || style != 0} [
                     set(k): 0
                     while(_): {k < cols_rep && col + k < SB_COLS} [
                         vec(entry): ""
                         push(_): entry {col + k}
                         push(_): entry stored
+                        push(_): entry style
                         push(_): rowbuf entry
                         set(k): {k + 1}
                     ]
@@ -3040,20 +3079,22 @@ sb_sheet_draw(r): [
             set(ci): {(top + k) * SB_COLS + left + c}
             sb_cell(cell): ci
             getf(text): cell "text"
+            getf(style): cell "style"
+            set(fill): {(style >> 27) & SBF_COLOR_MASK}
+            if(_): {fill > 0} [
+                canvasfill(_): canvas {SB_HEADW + c * SB_COLW + 1} {gy + k * SB_ROWH + 1} {SB_COLW - 1} {SB_ROWH - 1} {fill - 1}
+            ]
             if(_): {text != "" && (ci != index || editing != true)} [
                 sb_value(v): ci
                 sb_show_value(s): v
-                sb_fit(s): s {SB_COLW - 8}
                 sb_is_number(isn): v
                 sb_is_err(ise): v
                 set(color): 0
                 if(_): ise [ set(color): 12592896 ]
+                set(ink): {(style >> 2) & SBF_COLOR_MASK}
+                if(_): {ink > 0} [ set(color): {ink - 1} ]
                 set(x): {SB_HEADW + c * SB_COLW + 4}
-                if(_): isn [
-                    sb_ui_width(sw): s
-                    set(x): {SB_HEADW + (c + 1) * SB_COLW - 4 - sw}
-                ]
-                sb_ui_text(_): x {gy + k * SB_ROWH + 3} s color
+                sbf_draw_text(_): x {gy + k * SB_ROWH + 3} s color style isn
             ]
             set(c): {c + 1}
         ]
@@ -3678,6 +3719,12 @@ sbtool(r): button [
         elif(_): {action = "sort-az" || action = "sort-za"} [
             sbe_sort_column(_): {action = "sort-az"}
         ]
+        elif(_): {action = "bold" || action = "italic"} [ sbf_apply(_): action 0 ]
+        elif(_): {action = "fill" || action = "ink"} [
+            uiunlock(_):
+            sbf_choose(r): action button
+            return(r): r
+        ]
 $ifdef SB_PAD
         elif(_): {mode = "pad"} [ sb_pad_tool(_): action ]
 $endif
@@ -3768,12 +3815,23 @@ $endif
     if(_): {mode != "pad"} [
         # An older Petersburg runtime treats an unknown built-in icon as
         # a filename. Keep the toolbar usable with its text labels.
+        sbf_fonts(fonts):
+        set(sb_cell_fonts): fonts!
         sb_add_button(sum): bar "SUM" "AutoSum" "sum"
         try(_): "buttonicon" sum "sigma"
         sb_add_button(az): bar "AZ" "Sort A-Z by selected column" "sort-az"
         try(_): "buttonicon" az "sort-az"
         sb_add_button(za): bar "ZA" "Sort Z-A by selected column" "sort-za"
         try(_): "buttonicon" za "sort-za"
+        button(_): bar "|"
+        sb_add_button(bold): bar "B" "Bold" "bold"
+        try(_): "buttonicon" bold "cell-bold"
+        sb_add_button(italic): bar "I" "Italic" "italic"
+        try(_): "buttonicon" italic "cell-italic"
+        sb_add_button(fill): bar "Fill" "Cell fill color" "fill"
+        try(_): "buttonicon" fill "cell-fill"
+        sb_add_button(ink): bar "A" "Cell font color" "ink"
+        try(_): "buttonicon" ink "font-color:0048ad"
         button(_): bar "|"
     ]
     sb_add_button(_): bar "?" "Help" "help"
