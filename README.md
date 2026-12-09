@@ -367,64 +367,68 @@ It's AI not artificial spread idiot effect
 ## Stats
 
 ```
-    1082 text files.
-     627 unique files.
-     465 files ignored.
+    1189 text files.
+     654 unique files.
+     597 files ignored.
 
-github.com/AlDanial/cloc v 2.06  T=1.82 s (344.6 files/s, 70992.9 lines/s)
+github.com/AlDanial/cloc v 2.06  T=2.41 s (271.1 files/s, 59137.1 lines/s)
 ---------------------------------------------------------------------------------------
 Language                             files          blank        comment           code
 ---------------------------------------------------------------------------------------
-C                                       57           6136           2577          50167
-Markdown                               273           4152              0          21433
-PHP                                     14            322              0          11073
-Assembly                                 3            323            436           7924
-Text                                   130            485              0           6541
-C/C++ Header                            71            632           1155           4455
-Python                                  11            297            310           2889
-Bourne Shell                            17            150            237           1432
-make                                     6            148            115            894
-Fortran 77                               3             12              0            802
+C                                       63           7014           3302          57179
+Markdown                               279           4346              0          22316
+PHP                                     14            328              0          11270
+Assembly                                 3            345            481           9127
+Text                                   134            492              0           6627
+C/C++ Header                            73            669           1191           4704
+Python                                  14            350            311           3532
+Fortran 77                               7             45              8           1868
+Bourne Shell                            17            150            237           1444
+make                                     6            163            119           1007
 yacc                                     1            101             32            790
 YAML                                     4             57             44            375
-JavaScript                               2             45             38            343
+JavaScript                               2             42             33            304
 CSS                                      1             10              1            222
 lex                                      1             54              4            218
 JSON                                    14              0              0            212
 XML                                      2              0              3             74
+DOS Batch                                4              6             18             68
 m4                                       1              1              0             64
 vim script                               2             16             46             63
-DOS Batch                                3              6             18             57
 CMake                                    1             11              1             53
 Scheme                                   4              8              5             51
 Pascal                                   1             40            879             47
 SQL                                      1              6              0             39
 WiX source                               1              6              0             38
+Linker Script                            1              0              2             12
 Windows Module Definition                1              0              0              4
 Windows Resource File                    2              0              0              3
 ---------------------------------------------------------------------------------------
-SUM:                                   627          13018           5901         110263
+SUM:                                   654          14260           6717         121711
 ---------------------------------------------------------------------------------------
 
-    1082 text files.
-     936 unique files.
-     783 files ignored.
 
-github.com/AlDanial/cloc v 2.06  T=0.94 s (329.8 files/s, 156014.6 lines/s)
+    1189 text files.
+    1037 unique files.
+     868 files ignored.
+
+github.com/AlDanial/cloc v 2.06  T=1.06 s (362.5 files/s, 147767.7 lines/s)
 -------------------------------------------------------------------------------
 Language                     files          blank        comment           code
 -------------------------------------------------------------------------------
-USSR                           309           5867           7973         132324
+USSR                           383           6273           8255         141602
 -------------------------------------------------------------------------------
-SUM:                           309           5867           7973         132324
+SUM:                           383           6273           8255         141602
 -------------------------------------------------------------------------------
-
 ```
 
 It's clean repository checkout
 
 On building machine counting intermediate library code build artifacts it's over 
 **~3 million lines** Claude is unstoppable Timestamp: 2026-11-19
+
+What it tell us? Owning the single command control language is not enough
+to build real ultra monolith you should else do C Assembler and a bit of script
 
 [USSR.iso with Moscow kernel now runs in VBox QEMU bochs and bare metal too](https://www.youtube.com/watch?v=lWRSnVPCL1c)
 
