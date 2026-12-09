@@ -66,4 +66,14 @@ kal(): "192.0.2.10" "operator" 8080 "HOST_KEY_SHA256_HEX"
 The remote prompt accepts one line of USSR code at a time, for example
 `print(_): 42`. Type `exit` or Ctrl+D at an empty prompt to disconnect.
 The console starts a fresh USSR runtime for each line, so variables and
-functions last for that line only. It serves one connection at a time.
+functions last for that line only. SSH `exec` requests are also supported:
+each request runs its command as USSR source, returns the interpreter's exit
+status, and does not invoke a system shell. A single authenticated SSH
+connection can open successive shell or exec channels; the daemon handles
+these channels sequentially. It serves one connection at a time.
+
+For example, from a client with the server's host key trusted:
+
+```sh
+ssh -p 8080 operator@192.0.2.10 'print(_): "Hello, world!"'
+```
