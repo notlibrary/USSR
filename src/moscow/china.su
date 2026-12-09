@@ -1,4 +1,16 @@
 # Filesystem operations for China's native utilities.
+sys_china_run(r): args [
+    mo_arg(argv): args 0 null
+    typeof(kind): argv
+    if(_): {kind != "vector"} [ return(r): 127 ]
+    len(n): argv
+    if(_): {n = 0} [ return(r): 127 ]
+    at(name): argv 0
+    typeof(kind): name
+    if(_): {kind != "string"} [ return(r): 127 ]
+    mo_run_args(r): argv false
+]
+
 sys_china_path(r): args [
     mo_arg(path): args 0 ""
     set(first): 0

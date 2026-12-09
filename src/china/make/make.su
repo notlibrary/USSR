@@ -1,0 +1,385 @@
+$include "../common.su"
+$include "../../libs/strings.su"
+
+mk_words(r): text [
+    vec(r): ""
+    str_trim(text): text
+    while(_): {text != ""} [
+        re_find(m): "^(\"[^\"]*\"|'[^']*'|>>?|[^ \t>]+)" text
+        at(word): m 1
+        len(n): word
+        slice(q): word 0 1
+        if(_): {q = "\"" || q = "'"} [ slice(word): word 1 {n - 2} ]
+        push(_): r word
+        len(size): text
+        slice(text): text n {size - n}
+        str_trim(text): text
+    ]
+]
+
+mk_expand(r): vars text depth [
+    set(r): ""
+    if(_): {depth >= 32} [ return(r): null ]
+    len(n): text
+    set(i): 0
+    while(_): {i < n} [
+        slice(ch): text i 1
+        add(i): i 1
+        if(_): {ch = "$" && i < n} [
+            slice(ch): text i 1
+            add(i): i 1
+            if(_): {ch != "$"} [
+                set(name): ch
+                if(_): {ch = "(" || ch = "{"} [
+                    set(close): ")"
+                    if(_): {ch = "{"} [ set(close): "}" ]
+                    str_find(end): text close i
+                    if(_): {end < 0} [ return(r): null ]
+                    slice(name): text i {end - i}
+                    set(i): {end + 1}
+                ]
+                btget(value): vars name ""
+                mk_expand(ch): vars value {depth + 1}
+                if(_): {ch = null} [ return(r): null ]
+            ]
+        ]
+        concat(r): r ch
+    ]
+]
+
+mk_parse(r): source rules vars phony [
+    set(r): 0
+    str_replace(source): source "\r\n" "\n"
+    str_replace(source): source "\\\n" " "
+    str_split(lines): source "\n"
+    vec(current): ""
+    len(n): lines
+    set(i): 0
+    while(_): {i < n} [
+        at(line): lines i
+        add(i): i 1
+        str_starts(recipe): line "\t"
+        if(_): recipe [
+            len(count): current
+            if(_): {count = 0} [ china_error(r): "make: recipe before a rule" return(r): 2 ]
+            str_trim(line): line
+            set(j): 0
+            while(_): {j < count} [
+                at(name): current j
+                btget(rule): rules name
+                at(commands): rule 1
+                push(_): commands line
+                add(j): j 1
+            ]
+            continue(_):
+        ]
+        re_replace(line): "#.*$" line ""
+        str_trim(line): line
+        if(_): {line = ""} [ continue(_): ]
+        vec(current): ""
+        re_find(assignment): "^([A-Za-z0-9_.-]+)[ \t]*([:+?]?=)[ \t]*(.*)$" line
+        if(_): {assignment != null} [
+            at(name): assignment 1
+            at(op): assignment 2
+            at(value): assignment 3
+            if(_): {op = ":="} [
+                mk_expand(value): vars value 0
+                if(_): {value = null} [ return(r): 2 ]
+                str_replace(value): value "$" "$$"
+            ]
+            if(_): {op = "+="} [
+                btget(old): vars name ""
+                concat(value): old " " value
+            ]
+            bthas(defined): vars name
+            if(_): {op != "?=" || defined = false} [ btput(_): vars name value ]
+            continue(_):
+        ]
+        str_find(semi): line ";" 0
+        set(inline): ""
+        if(_): {semi >= 0} [
+            len(size): line
+            slice(inline): line {semi + 1} {size - semi - 1}
+            slice(line): line 0 semi
+            str_trim(inline): inline
+        ]
+        mk_expand(line): vars line 0
+        if(_): {line = null} [ china_error(r): "make: invalid variable expansion" return(r): 2 ]
+        str_find(colon): line ":" 0
+        if(_): {colon <= 0} [ china_error(r): "make: expected a target rule" return(r): 2 ]
+        len(size): line
+        slice(targets): line 0 colon
+        slice(rest): line {colon + 1} {size - colon - 1}
+        mk_words(deps): rest
+        mk_words(names): targets
+        len(count): names
+        len(nd): deps
+        set(j): 0
+        while(_): {j < count} [
+            at(name): names j
+            add(j): j 1
+            if(_): {name = ".PHONY"} [
+                set(k): 0
+                while(_): {k < nd} [
+                    at(dep): deps k
+                    btput(_): phony dep true
+                    add(k): k 1
+                ]
+            ]
+            else(_): [
+                btget(rule): rules name
+                if(_): {rule = null} [
+                    vec(rule): ""
+                    vec(previous): ""
+                    vec(commands): ""
+                    push(_): rule previous
+                    push(_): rule commands
+                    btput(_): rules name rule
+                ]
+                at(previous): rule 0
+                at(commands): rule 1
+                set(k): 0
+                while(_): {k < nd} [
+                    at(dep): deps k
+                    push(_): previous dep
+                    add(k): k 1
+                ]
+                if(_): {inline != ""} [ push(_): commands inline ]
+                push(_): current name
+            ]
+        ]
+    ]
+]
+
+mk_mtime(r): file [
+    china_path(path): file
+    china_stat(info): path
+    set(r): -1
+    if(_): {info != null} [ at(r): info 2 ]
+]
+
+mk_recipe(r): vars line [
+    set(quiet): false
+    set(ignore): false
+    str_trim(line): line
+    while(_): {line != ""} [
+        slice(flag): line 0 1
+        if(_): {flag != "@" && flag != "-" && flag != "+"} [ break(_): "" ]
+        if(_): {flag = "@"} [ set(quiet): true ]
+        if(_): {flag = "-"} [ set(ignore): true ]
+        len(n): line
+        slice(line): line 1 {n - 1}
+        str_trim(line): line
+    ]
+    mk_expand(command): vars line 0
+    if(_): {command = null} [ china_error(r): "make: invalid recipe expansion" return(r): 2 ]
+    if(_): {command = ""} [ return(r): 0 ]
+    if(_): {quiet = false} [ print(_): command ]
+    china_path(shell): "/bin/sh"
+    china_stat(info): shell
+    if(_): {info != null} [
+        run(r): shell "-c" command
+    ]
+    else(_): [
+        mk_words(args): command
+        mk_local_recipe(r): args
+    ]
+    if(_): ignore [ set(r): 0 ]
+]
+
+mk_local_recipe(r): args [
+    len(n): args
+    at(name): args 0
+    if(_): {name = "echo" && n >= 3} [
+        at(op): args {n - 2}
+        if(_): {op = ">" || op = ">>"} [
+            at(dest): args {n - 1}
+            china_path(path): dest
+            set(out): ""
+            if(_): {op = ">>"} [
+                file_exists(exists): path
+                if(_): exists [
+                    readfile(out): path
+                    if(_): {out = null} [ return(r): 1 ]
+                ]
+            ]
+            set(i): 1
+            while(_): {i < n - 2} [
+                if(_): {i > 1} [ concat(out): out " " ]
+                at(word): args i
+                concat(out): out word
+                add(i): i 1
+            ]
+            concat(out): out "\n"
+            writefile(r): path out
+            return(r): r
+        ]
+    ]
+    if(_): {name = "true" || name = ":"} [ return(r): 0 ]
+    if(_): {name = "false"} [ return(r): 1 ]
+    china_run(r): args
+]
+
+# Return 0 for unchanged, 1 for remade, or 2 on failure.
+mk_pattern(r): rules target [
+    set(r): null
+    btkeys(keys): rules
+    len(n): keys
+    len(size): target
+    set(i): 0
+    while(_): {i < n} [
+        at(name): keys i
+        add(i): i 1
+        str_find(pct): name "%" 0
+        if(_): {pct < 0} [ continue(_): ]
+        len(length): name
+        set(tail): {length - pct - 1}
+        if(_): {size <= pct + tail} [ continue(_): ]
+        slice(front): name 0 pct
+        slice(back): name {pct + 1} tail
+        str_starts(ok1): target front
+        str_ends(ok2): target back
+        if(_): {ok1 = false || ok2 = false} [ continue(_): ]
+        slice(stem): target pct {size - pct - tail}
+        btget(rule): rules name
+        at(deps): rule 0
+        at(recipes): rule 1
+        vec(expanded): ""
+        len(count): deps
+        set(j): 0
+        while(_): {j < count} [
+            at(dep): deps j
+            str_replace(dep): dep "%" stem
+            push(_): expanded dep
+            add(j): j 1
+        ]
+        vec(r): ""
+        push(_): r expanded
+        push(_): r recipes
+        push(_): r stem
+        return(r): r
+    ]
+]
+
+mk_build(r): target rules vars phony state depth [
+    btget(mark): state target 0
+    if(_): {mark = 1 || depth > 128} [
+        concat(msg): "make: dependency cycle or excessive depth at " target
+        china_error(_): msg
+        return(r): 2
+    ]
+    if(_): {mark > 1} [ return(r): {mark - 2} ]
+    btput(_): state target 1
+    btget(rule): rules target
+    bthas(force): phony target
+    set(stem): ""
+    if(_): {rule = null && force = false} [
+        mk_pattern(rule): rules target
+        if(_): {rule != null} [ at(stem): rule 2 ]
+    ]
+    mk_mtime(stamp): target
+    if(_): {rule = null && force = false} [
+        if(_): {stamp >= 0} [
+            btput(_): state target 2
+            return(r): 0
+        ]
+        concat(msg): "make: no rule to make target '" target "'"
+        china_error(_): msg
+        return(r): 2
+    ]
+    if(_): {rule = null} [
+        btput(_): state target 3
+        return(r): 1
+    ]
+    at(deps): rule 0
+    at(recipes): rule 1
+    set(rebuild): {stamp < 0 || force}
+    vec(normal): ""
+    vec(newer): ""
+    vec(order): ""
+    btree(seen):
+    set(first): ""
+    set(order_only): false
+    len(n): deps
+    set(i): 0
+    while(_): {i < n} [
+        at(dep): deps i
+        add(i): i 1
+        if(_): {dep = "|"} [ set(order_only): true continue(_): ]
+        if(_): {first = "" && order_only = false} [ set(first): dep ]
+        mk_build(status): dep rules vars phony state {depth + 1}
+        if(_): {status = 2} [ return(r): 2 ]
+        if(_): order_only [ push(_): order dep ]
+        else(_): [
+            bthas(saved): seen dep
+            if(_): {saved = false} [
+                btput(_): seen dep true
+                push(_): normal dep
+                mk_mtime(mt): dep
+                if(_): {status = 1 || mt > stamp} [
+                    set(rebuild): true
+                    push(_): newer dep
+                ]
+            ]
+        ]
+    ]
+    if(_): {rebuild = false} [
+        btput(_): state target 2
+        return(r): 0
+    ]
+    btput(_): vars "@" target
+    btput(_): vars "<" first
+    btput(_): vars "*" stem
+    str_join(value): normal " "
+    btput(_): vars "^" value
+    str_join(value): newer " "
+    btput(_): vars "?" value
+    str_join(value): order " "
+    btput(_): vars "|" value
+    len(n): recipes
+    set(i): 0
+    while(_): {i < n} [
+        at(line): recipes i
+        mk_recipe(status): vars line
+        if(_): {status != 0} [
+            concat(msg): "make: recipe failed for '" target "'"
+            china_error(_): msg
+            return(r): 2
+        ]
+        add(i): i 1
+    ]
+    btput(_): state target 3
+    set(r): 1
+]
+
+init(r): argc argv [
+    set(file): "Makefile"
+    set(target): "all"
+    vec(args): ""
+    if(_): {argc = 1} [
+        at(line): argv 0
+        mk_words(args): line
+    ]
+    elif(_): {argc = 2} [ set(args): argv ]
+    elif(_): {argc > 2} [ china_error(_): "usage: make(): \"[FILE] [TARGET]\"" return(r): 2 ]
+    len(n): args
+    if(_): {n = 1} [ at(target): args 0 ]
+    elif(_): {n = 2} [ at(file): args 0 at(target): args 1 ]
+    elif(_): {n > 2} [ china_error(_): "usage: make(): \"[FILE] [TARGET]\"" return(r): 2 ]
+    china_path(path): file
+    readfile(source): path
+    if(_): {source = null} [
+        concat(msg): "make: cannot read " file
+        china_error(_): msg
+        return(r): 2
+    ]
+    btree(rules):
+    btree(vars):
+    btree(phony):
+    btree(state):
+    mk_parse(status): source rules vars phony
+    if(_): {status != 0} [ return(r): status ]
+    mk_build(status): target rules vars phony state 0
+    set(r): 0
+    if(_): {status = 2} [ set(r): 2 ]
+]

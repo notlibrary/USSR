@@ -212,6 +212,8 @@ $(addprefix $(OUT)/,$(addsuffix .ru,$(filter-out china,$(CHINA_RU)))): $(OUT)/%.
 	mkdir -p $(OUT)
 	cd $(CHINA)/$* && $(RUN_USSR) -c $*.su $@
 
+$(OUT)/make.ru: $(ROOT)/src/libs/strings.su
+
 $(OUT)/moscow.img: $(ARCH_SRC) $(OUT)/boot.bin $(addprefix $(OUT)/,$(BOOT_FILES))
 	$(NASM) -f bin -i $(OUT)/ -i $(ARCH)/ $(ARCH)/image.nasm -o $@
 	@size=$$(wc -c < $@); echo "build/moscow/moscow.img: $$size bytes"; \
