@@ -109,15 +109,24 @@ static void send_text(ssh_channel channel, const char *text)
     send_bytes(channel, text, strlen(text));
 }
 
-static void execute(ssh_channel channel, char *line)
+static int execute(ssh_channel channel, char *line)
 {
     int output[2];
     if (pipe(output) < 0) {
         send_text(channel, "sshd: cannot open command output\r\n");
-        return;
+        return 1;
     }
+    if (fcntl(output[0], F_SETFD, FD_CLOEXEC) < 0 ||
+        fcntl(output[1], F_SETFD, FD_CLOEXEC) < 0) {
+        close(output[0]);
+        close(output[1]);
+        send_text(channel, "sshd: cannot prepare command output\r\n");
+        return 1;
+    }
+
     posix_spawn_file_actions_t actions;
     int error = posix_spawn_file_actions_init(&actions);
+    pid_t child = -1;
     if (!error) {
         error = posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0);
         if (!error) error = posix_spawn_file_actions_adddup2(&actions, output[1], 1);
@@ -126,49 +135,70 @@ static void execute(ssh_channel channel, char *line)
         if (!error) error = posix_spawn_file_actions_addclose(&actions, output[0]);
         if (!error) {
             char *const argv[] = {"/bin/ussr", "-e", line, NULL};
-            pid_t child;
             error = posix_spawn(&child, argv[0], &actions, NULL, argv, environ);
-            if (!error && waitpid(child, NULL, 0) < 0) error = errno;
         }
         posix_spawn_file_actions_destroy(&actions);
     }
-    if (error) send_text(channel, "sshd: could not run /bin/ussr\r\n");
     close(output[1]);
+
+    if (error) send_text(channel, "sshd: could not run /bin/ussr\r\n");
     char buf[2048], terminal[2 * sizeof buf], previous = '\0';
-    ssize_t n;
-    while ((n = read(output[0], buf, sizeof buf)) > 0) {
+    int output_error = 0;
+    for (;;) {
+        ssize_t n = read(output[0], buf, sizeof buf);
+        if (n == 0) break;
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            output_error = 1;
+            break;
+        }
         size_t size = 0;
         for (ssize_t i = 0; i < n; ++i) {
             if (buf[i] == '\n' && previous != '\r') terminal[size++] = '\r';
             terminal[size++] = buf[i];
             previous = buf[i];
         }
-        if (send_bytes(channel, terminal, size) < 0) break;
+        if (send_bytes(channel, terminal, size) < 0) output_error = 1;
     }
     close(output[0]);
+
+    if (error) return 1;
+    int status;
+    while (waitpid(child, &status, 0) < 0) {
+        if (errno != EINTR) {
+            send_text(channel, "sshd: could not wait for command\r\n");
+            return 1;
+        }
+    }
+    if (output_error || !WIFEXITED(status)) return 1;
+    return WEXITSTATUS(status);
 }
 
-static void console(ssh_channel channel)
+static int console(ssh_channel channel)
 {
     char line[4096], input[256];
     size_t used = 0;
-    int overflow = 0, after_cr = 0;
+    int overflow = 0, after_cr = 0, status = 0;
     send_text(channel, "Moscow USSR command console\r\nussr> ");
     for (;;) {
         int n = ssh_channel_read_timeout(channel, input, sizeof input, 0, 300000);
-        if (n <= 0) return;
+        if (n <= 0) return status;
         for (int i = 0; i < n; ++i) {
             unsigned char ch = (unsigned char)input[i];
             int skip_lf = after_cr && ch == '\n';
             after_cr = ch == '\r';
             if (skip_lf) continue;
-            if (ch == 4 && used == 0) return;
+            if (ch == 4 && used == 0) return status;
             if (ch == '\r' || ch == '\n') {
                 line[used] = '\0';
                 send_text(channel, "\r\n");
-                if (!overflow && strcmp(line, "exit") == 0) return;
-                if (overflow) send_text(channel, "sshd: command too long\r\n");
-                else if (used) execute(channel, line);
+                if (!overflow && strcmp(line, "exit") == 0) return status;
+                if (overflow) {
+                    send_text(channel, "sshd: command too long\r\n");
+                    status = 2;
+                } else if (used) {
+                    status = execute(channel, line);
+                }
                 used = 0;
                 overflow = 0;
                 send_text(channel, "ussr> ");
@@ -184,11 +214,19 @@ static void console(ssh_channel channel)
             } else if (ch >= 32) {
                 if (used < sizeof line - 1) {
                     line[used++] = (char)ch;
-                    if (send_bytes(channel, &input[i], 1) < 0) return;
+                    if (send_bytes(channel, &input[i], 1) < 0) return 1;
                 } else overflow = 1;
             }
         }
     }
+}
+
+static void close_channel(ssh_channel channel, int status)
+{
+    ssh_channel_request_send_exit_status(channel, status);
+    ssh_channel_send_eof(channel);
+    ssh_channel_close(channel);
+    ssh_channel_free(channel);
 }
 
 static void serve(ssh_session session, const struct config *cfg)
@@ -213,30 +251,53 @@ static void serve(ssh_session session, const struct config *cfg)
     if (!authenticated) return;
 
     ssh_channel channel = NULL;
-    for (int requests = 0; requests < 12; ++requests) {
+    for (;;) {
         ssh_message msg = ssh_message_get(session);
         if (!msg) break;
         int type = ssh_message_type(msg), subtype = ssh_message_subtype(msg);
-        if (!channel && type == SSH_REQUEST_CHANNEL_OPEN && subtype == SSH_CHANNEL_SESSION)
+        if (!channel && type == SSH_REQUEST_CHANNEL_OPEN && subtype == SSH_CHANNEL_SESSION) {
             channel = ssh_message_channel_request_open_reply_accept(msg);
-        else if (channel && type == SSH_REQUEST_CHANNEL &&
-                 ssh_message_channel_request_channel(msg) == channel &&
-                 (subtype == SSH_CHANNEL_REQUEST_PTY || subtype == SSH_CHANNEL_REQUEST_SHELL)) {
+            if (!channel) ssh_message_reply_default(msg);
+        } else if (channel && type == SSH_REQUEST_CHANNEL &&
+                   ssh_message_channel_request_channel(msg) == channel &&
+                   subtype == SSH_CHANNEL_REQUEST_PTY) {
             ssh_message_channel_request_reply_success(msg);
-            if (subtype == SSH_CHANNEL_REQUEST_SHELL) {
+        } else if (channel && type == SSH_REQUEST_CHANNEL &&
+                   ssh_message_channel_request_channel(msg) == channel &&
+                   subtype == SSH_CHANNEL_REQUEST_SHELL) {
+            ssh_message_channel_request_reply_success(msg);
+            ssh_message_free(msg);
+            int status = console(channel);
+            close_channel(channel, status);
+            channel = NULL;
+            continue;
+        } else if (channel && type == SSH_REQUEST_CHANNEL &&
+                   ssh_message_channel_request_channel(msg) == channel &&
+                   subtype == SSH_CHANNEL_REQUEST_EXEC) {
+            const char *request = ssh_message_channel_request_command(msg);
+            char command[4096];
+            size_t length = request ? strnlen(request, sizeof command) : sizeof command;
+            if (length == sizeof command || length == 0) {
+                ssh_message_reply_default(msg);
                 ssh_message_free(msg);
-                console(channel);
-                break;
+                close_channel(channel, 2);
+                channel = NULL;
+                continue;
             }
-        } else ssh_message_reply_default(msg);
+            memcpy(command, request, length);
+            command[length] = '\0';
+            ssh_message_channel_request_reply_success(msg);
+            ssh_message_free(msg);
+            int status = execute(channel, command);
+            close_channel(channel, status);
+            channel = NULL;
+            continue;
+        } else {
+            ssh_message_reply_default(msg);
+        }
         ssh_message_free(msg);
     }
-    if (channel) {
-        ssh_channel_request_send_exit_status(channel, 0);
-        ssh_channel_send_eof(channel);
-        ssh_channel_close(channel);
-        ssh_channel_free(channel);
-    }
+    if (channel) close_channel(channel, 1);
 }
 
 int main(void)
