@@ -1491,6 +1491,7 @@ mo_syscalls(r): [
     k_syscall(_): "whoami" "sys_whoami"
     k_syscall(_): "account_register" "sys_account_register"
     k_syscall(_): "china_path" "sys_china_path"
+    k_syscall(_): "china_run" "sys_china_run"
     k_syscall(_): "china_chdir" "sys_cd"
     k_syscall(_): "china_stat" "sys_china_stat"
     k_syscall(_): "china_read" "sys_china_read"

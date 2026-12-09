@@ -41,6 +41,25 @@ current Belarus directory unless they start with `/`.
 | `echo` | Print arguments separated by spaces |
 | `touch` | `FILE`, create an empty file if absent and preserve an existing file |
 | `wc` | `FILE`, count text lines (including a final unterminated line) and bytes |
+| `make` | `[TARGET]` or `FILE TARGET` in one string. Defaults to `Makefile` and `all`. |
+
+### Make
+
+    make(_):
+    make(_): "clean"
+    make(_): "rules.mk all"
+
+China's Make is written in USSR. It reads GNU Make-style target rules
+with tab-indented recipes, variable assignments, `.PHONY`, order-only
+prerequisites, and single-percent pattern rules. It uses the Belarus
+timestamps to skip up-to-date targets. Recipes can use `$@`, `$<`,
+`$^`, `$?`, `$|`, and `$*`.
+
+With `/bin/sh` installed, recipes run through `sh -c`. Otherwise they
+invoke single Moscow commands directly, with basic `echo >` and
+`echo >>` redirects. GNU Make functions, include directives, built-in
+rules, parallel jobs, and full shell syntax on a stock Moscow image
+are outside this implementation.
 
 The text commands take file operands and expect text without NUL bytes.
 The live ISO mounts its Belarus root in RAM, so edits last until reboot.
