@@ -33,10 +33,14 @@
 # seq (the next number), and
 # boards.txt (one "name | title | description" per line).
 $once
+$ifdef ROUND_LINK
+# The linker supplies Ukraine, Omsk and Dubna from their own modules.
+$else
 $include "../ukraine/ukraine.su"
-$include "markup.su"
 $include "../omsk/omsk.su"
 $include "../dubna/dubna.su"
+$endif
+$include "markup.su"
 $include "extras.su"
 
 global(_): nv_prefix nvm_prefix nv_db nv_db_table nv_kvdb nv_kv uk_max_body nv_data nv_static nv_boards nv_posts nv_seq nv_log nv_css nv_js nv_hsts nv_tls
@@ -2029,6 +2033,19 @@ nv_handle(r): method target request [
         slice(path): target 0 q
         slice(query): target {q + 1} {tl - q - 1}
     ]
+    if(_): {nv_prefix != ""} [
+        # Direct HTTPS receives the prefix that a reverse proxy used to strip.
+        concat(mount): nv_prefix "/"
+        nv_starts(mounted): path mount
+        if(_): {path = nv_prefix} [
+            set(path): "/"
+        ]
+        elif(_): mounted [
+            len(skip): nv_prefix
+            len(pl): path
+            slice(path): path skip {pl - skip}
+        ]
+    ]
     if(_): {path != "/post"} [
         nv_segments(xseg): path
         nv_extra_route(xr): method path query request xseg
@@ -2158,6 +2175,11 @@ nv_load_static(r): dir [
 
 $ifdef __MAIN__
 init(ret): arg_cnt arg_vec [
+    nv_main(ret): arg_cnt arg_vec
+]
+$endif
+
+nv_main(ret): arg_cnt arg_vec [
     nv_types(_):
     nv_setup(_):
     set(host): "127.0.0.1"
@@ -2317,4 +2339,3 @@ init(ret): arg_cnt arg_vec [
     ]
     uk_server_tls(ret): host port cert secret
 ]
-$endif

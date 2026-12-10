@@ -3,7 +3,7 @@
 **Today:** image thumbnails in pure USSR. It reads PNG (every colour type
 and bit depth, not interlaced) and sequential Huffman JPEG (greyscale and
 YCbCr, 1x/2x/4x sampling, restart intervals). It writes a baseline JPEG
-at quality 85 fitted into a square box. It uses scaled IDCT decoding
+at quality 70 fitted into a square box. It uses scaled IDCT decoding
 (1/8, 1/4, 1/2), row-by-row PNG inflate, base64 both ways and a pixel
 limit. A 2048x1536 JPEG takes about 4 s and a PNG of that size about
 12 s.

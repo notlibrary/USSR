@@ -1,0 +1,8 @@
+output_name(_): "ROUND.ru"
+add_entry(_): "ukraine.ru init"
+add_binary(_): "ukraine.ru"
+add_binary(_): "ryazan.ru"
+add_binary(_): "novgorod.ru"
+add_binary(_): "dubna.ru"
+add_binary(_): "omsk.ru"
+link(_):

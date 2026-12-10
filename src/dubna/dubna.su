@@ -36,7 +36,11 @@
 # range, commit. See its header.
 $once
 $include "../libs/strings.su"
+$ifdef ROUND_LINK
+# The linker supplies Ryazan from its own module.
+$else
 $include "../ryazan/ryazan.su"
+$endif
 # Dubna KV: the store in a file of its own, B+ tree pages like LMDB's
 $include "kv.su"
 

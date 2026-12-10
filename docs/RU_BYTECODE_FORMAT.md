@@ -171,3 +171,27 @@ rejected; rebuild them with `-c`. Format 3 stores blocks given to
 commands (before, `-c` refused programs using `@` chaining). ABI 3: integers are 64-bit on every
 platform (integer constants are read as full 64-bit values on Windows
 too) and `+ - *` wrap around on overflow.
+
+## Linking compiled programs
+
+Run `ussr --link script.su` with a script such as:
+
+```text
+output_name(_): "round.ru"
+add_entry(_): "app.ru init"
+add_binary(_): "app.ru"
+add_binary(_): "library.ru"
+link(_)
+```
+
+Input and output paths are relative to the script's directory unless
+absolute. The selected entry must take two parameters for the argument count
+and vector. The output is an ordinary standalone `.ru` file that needs only
+the USSR runtime. The linker runs no module code. The selected entry owns
+startup, including any initialization it needs from other modules.
+
+Direct cross-module calls bind to a uniquely named function with matching
+arity. Calls compiled within a module keep their local targets. Duplicate
+function names are private to their modules and cannot be looked up across
+modules by name. Calls to runtime commands and external executables remain
+runtime calls.

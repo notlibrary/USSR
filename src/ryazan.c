@@ -388,25 +388,24 @@ long ryazan_tls_recv(int socket, void *buffer, size_t capacity)
     for (;;)
     {
         long got;
+        int step;
 
         if (conn->plain.length > conn->plain_read)
             return rz_take_plain(conn, buffer, capacity);
         if (conn->closed)
             return 0;
-        if (conn->in.length > 0)
-        {
-            int step = rz_be_decrypt(conn);
-
-            if (step == RZ_FAIL)
-                return RYAZAN_ERROR;
-            if (step == RZ_CLOSED)
-                conn->closed = 1;
-            /* post-handshake messages may have queued a reply */
-            if (rz_flush(conn) == RYAZAN_ERROR)
-                return RYAZAN_ERROR;
-            if (conn->plain.length > conn->plain_read || conn->closed)
-                continue;
-        }
+        /* The handshake may have moved the first application record into
+         * the backend's input buffer along with the peer's final flight. */
+        step = rz_be_decrypt(conn);
+        if (step == RZ_FAIL)
+            return RYAZAN_ERROR;
+        if (step == RZ_CLOSED)
+            conn->closed = 1;
+        /* post-handshake messages may have queued a reply */
+        if (rz_flush(conn) == RYAZAN_ERROR)
+            return RYAZAN_ERROR;
+        if (conn->plain.length > conn->plain_read || conn->closed)
+            continue;
         got = rz_fill(conn);
         if (got == -2)
             return RYAZAN_RECV_WANT_READ;

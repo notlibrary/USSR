@@ -3687,14 +3687,208 @@ usage(char* prog_name)
 {
 	fprintf(stderr,
 	        "Usage: %s [-v] [-e code] script.su|program.ru [args...]\n"
-	        "       %s -c script.su [program.ru]\n", prog_name, prog_name);
+	        "       %s -c script.su [program.ru]\n"
+	        "       %s --link script.su\n", prog_name, prog_name, prog_name);
 	exit(EXIT_SUCCESS);
 	return;
 }
 
+/* Resolve all script paths relative to the linker script. */
+static char *link_path(const char *script, const char *name)
+{
+    const char *base = script;
+    const char *p;
+    size_t prefix = 0;
+    size_t length = strlen(name);
+    char *path;
+    if (name[0] != '/' && name[0] != '\\' &&
+        !(length > 1 && name[1] == ':'))
+    {
+        for (p = script; *p; ++p)
+            if (*p == '/' || *p == '\\') base = p + 1;
+        prefix = (size_t)(base - script);
+    }
+    path = malloc(prefix + length + 1);
+    if (path != NULL)
+    {
+        memcpy(path, script, prefix);
+        memcpy(path + prefix, name, length + 1);
+    }
+    return path;
+}
+
+/* Accept the link(_) spelling as well as the usual no-argument colon. */
+static char *link_source(const char *source)
+{
+    size_t length = strlen(source);
+    char *text = length <= (SIZE_MAX - 2) / 2 ? malloc(length * 2 + 2) : NULL;
+    char *out = text;
+    if (text == NULL) return NULL;
+    while (*source)
+    {
+        const char *line = source;
+        while (*line == ' ' || *line == '\t') ++line;
+        if (!strncmp(line, "link(_)", 7))
+        {
+            const char *tail = line + 7;
+            while (*tail == ' ' || *tail == '\t' || *tail == '\r') ++tail;
+            if (*tail == '\n' || *tail == '#' || !*tail)
+            {
+                size_t n = (size_t)(line + 7 - source);
+                memcpy(out, source, n);
+                out += n;
+                *out++ = ':';
+                source += n;
+            }
+        }
+        while (*source && *source != '\n') *out++ = *source++;
+        if (*source) *out++ = *source++;
+    }
+    *out++ = '\n';
+    *out = '\0';
+    return text;
+}
+
+static int link_file(const char *script)
+{
+    ussr_preprocessor_t pp;
+    ussr_command_list_t *commands = NULL;
+    ussr_command_t *command;
+    const char **inputs = NULL;
+    char *output = NULL, *entry_path = NULL, *entry_text = NULL, *text = NULL;
+    const char *entry = NULL;
+    size_t count = 0, capacity = 0, i;
+    int result = EXIT_FAILURE, ended = 0;
+
+    if (ussr_pp_init(&pp) != 0) return result;
+    if (ussr_pp_process_file(&pp, script) == 0)
+    {
+        const char *source = ussr_pp_output(&pp);
+        YY_BUFFER_STATE buffer;
+        text = link_source(source ? source : "");
+        if (!text) goto done;
+        ussr_parse_begin(script, ussr_pp_locate, &pp);
+        ussr_parsed_program = NULL;
+        buffer = yy_scan_string(text);
+        if (buffer != NULL)
+        {
+            int parsed = yyparse();
+            yy_delete_buffer(buffer);
+            if (parsed == 0) commands = ussr_parsed_program;
+            else ussr_command_list_free(ussr_parsed_program);
+        }
+        ussr_parsed_program = NULL;
+        ussr_parse_end();
+    }
+    if (!commands) goto done;
+    for (command = commands->head; command; command = command->next)
+        ++capacity;
+    inputs = calloc(capacity ? capacity : 1, sizeof(*inputs));
+    if (!inputs) goto done;
+    for (command = commands->head; command; command = command->next)
+    {
+        const char *arg;
+        if (ended || command->path || strcmp(command->return_name, "_"))
+            goto invalid;
+        if (!strcmp(command->name, "link") && command->argument_count == 0)
+        {
+            ended = 1;
+            continue;
+        }
+        if (command->argument_count != 1 ||
+            command->arguments[0].type != USSR_ARGUMENT_VALUE ||
+            command->arguments[0].assignment ||
+            command->arguments[0].data.value.type != USSR_STRING)
+            goto invalid;
+        arg = command->arguments[0].data.value.data.string;
+        if (!*arg) goto invalid;
+        if (!strcmp(command->name, "output_name") && !output)
+        {
+            output = link_path(script, arg);
+            if (!output) goto done;
+        }
+        else if (!strcmp(command->name, "add_binary"))
+        {
+            char *path = link_path(script, arg);
+            if (!path) goto done;
+            for (i = 0; i < count; ++i)
+                if (!strcmp(inputs[i], path) || ussr_same_file(inputs[i], path)) break;
+            if (i != count)
+            {
+                free(path);
+                goto invalid;
+            }
+            inputs[count++] = path;
+        }
+        else if (!strcmp(command->name, "add_entry") && !entry_text)
+        {
+            char *end, *split;
+            entry_text = malloc(strlen(arg) + 1);
+            if (!entry_text) goto done;
+            strcpy(entry_text, arg);
+            end = entry_text + strlen(entry_text);
+            while (end > entry_text && (end[-1] == ' ' || end[-1] == '\t')) --end;
+            *end = '\0';
+            split = end;
+            while (split > entry_text && split[-1] != ' ' && split[-1] != '\t') --split;
+            if (split == entry_text || !*split) goto invalid;
+            entry = split;
+            while (split > entry_text && (split[-1] == ' ' || split[-1] == '\t')) --split;
+            if (split == entry_text) goto invalid;
+            *split = '\0';
+            entry_path = link_path(script, entry_text);
+            if (!entry_path) goto done;
+        }
+        else goto invalid;
+    }
+    if (!ended || !output || !entry_path || count == 0)
+    {
+        fprintf(stderr, "%s: expected output_name, add_entry, add_binary, and final link(_)\n", script);
+        goto done;
+    }
+    for (i = 0; i < count; ++i)
+        if (!strcmp(inputs[i], entry_path) || ussr_same_file(inputs[i], entry_path)) break;
+    if (i == count)
+    {
+        fprintf(stderr, "%s: entry binary '%s' is missing from add_binary\n", script, entry_path);
+        goto done;
+    }
+    {
+        const size_t entry_module = i;
+        if (!strcmp(output, script) || ussr_same_file(output, script))
+        {
+            fprintf(stderr, "USSR link: output is the linker script: '%s'\n", output);
+            goto done;
+        }
+        for (i = 0; i < count; ++i)
+            if (!strcmp(output, inputs[i]) || ussr_same_file(output, inputs[i]))
+            {
+                fprintf(stderr, "USSR link: output is also an input: '%s'\n", output);
+                goto done;
+            }
+        if (ussr_ru_link_files(output, inputs, count, entry_module, entry) == 0)
+            result = EXIT_SUCCESS;
+    }
+    goto done;
+
+invalid:
+    fprintf(stderr, "%s:%d: invalid or repeated linker directive '%s'\n",
+            script, command->source_line, command->name);
+done:
+    for (i = 0; i < count; ++i) free((void *)inputs[i]);
+    free(inputs);
+    free(entry_path);
+    free(entry_text);
+    free(output);
+    free(text);
+    ussr_command_list_free(commands);
+    ussr_pp_cleanup(&pp);
+    return result;
+}
+
 int main(int argc, char **argv)
 {
-    enum { OPT_CRON_WINDOW = 256 };
+    enum { OPT_CRON_WINDOW = 256, OPT_LINK };
     /*
      * --version and -v deliberately map to two different internal
      * codes ('V' vs 'v') even though both are "the version flag" --
@@ -3708,6 +3902,7 @@ int main(int argc, char **argv)
         { "version", no_argument, NULL, 'V' },
         { "eval", required_argument, NULL, 'e' },
         { "compile", no_argument, NULL, 'c' },
+        { "link", required_argument, NULL, OPT_LINK },
         { "cron-window", required_argument, NULL, OPT_CRON_WINDOW },
         { NULL, 0, NULL, 0 }
     };
@@ -3716,6 +3911,7 @@ int main(int argc, char **argv)
     int opt;
     const char *eval_source = NULL;
     const char *cron_window = NULL;
+    const char *link_script = NULL;
     int compile_only = 0;
 	
 	srand(time(NULL));
@@ -3743,6 +3939,10 @@ int main(int argc, char **argv)
             compile_only = 1;
             break;
 
+        case OPT_LINK:
+            link_script = optarg;
+            break;
+
         case OPT_CRON_WINDOW:
             cron_window = optarg;
             break;
@@ -3753,6 +3953,19 @@ int main(int argc, char **argv)
 		default:
 		break;
         }
+    }
+
+    if (link_script != NULL)
+    {
+        if (compile_only || eval_source || cron_window || optind != argc)
+        {
+            fprintf(stderr, "Usage: %s --link script.su\n", argv[0]);
+            return EXIT_FAILURE;
+        }
+        ussr_init();
+        result = link_file(link_script);
+        ussr_cleanup();
+        return result;
     }
 
     if (cron_window != NULL)
