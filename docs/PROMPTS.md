@@ -1308,12 +1308,12 @@ link.su is linker script it specifies .ru binaries entry point and output binary
 linker scriptexample 
 ```
 output_name(_): "round.ru"
-add_entry(_): "ukraine.su init"
-add_binary(_): "ukraine.su"
-add_binary(_): "ryazan.su"
-add_binary(_): "novgorod.su"
-add_binary(_): "dubna.su"
-add_binary(_): "omsk.su"
+add_entry(_): "ukraine.ru init"
+add_binary(_): "ukraine.ru"
+add_binary(_): "ryazan.ru"
+add_binary(_): "novgorod.ru"
+add_binary(_): "dubna.ru"
+add_binary(_): "omsk.ru"
 link(_)
 ```
 
