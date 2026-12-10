@@ -1298,3 +1298,29 @@ If <=1 day use time
 If > 1 day use date
 
 each year from 6 june
+
+Add linker to USSR 
+Invocation
+
+ussr --link script.su
+
+link.su is linker script it specifies .ru binaries entry point and output binary name
+linker scriptexample 
+```
+output_name(_): "round.ru"
+add_entry(_): "ukraine.su init"
+add_binary(_): "ryazan.su"
+add_binary(_): "ukraine.su"
+add_binary(_): "omsk.su"
+add_binary(_): "novgorod.su"
+add_binary(_): "dubna.su"
+link(_)
+```
+
+Now edit novgorod deploy script so it builds ROUND.ru as in linker script example
+It must also get SSL certs they are in the directory where certbot put it by default
+in ubuntu apache installation
+Also make omsk do slightly low quality JPEG thumbnails 70% by default
+Also deploy script should not make postgres role if it is already created
+We must do full stack here without apache help
+The systemd service name should be round not novgorod
