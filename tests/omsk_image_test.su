@@ -77,9 +77,9 @@ len(n20): j20
 assert_true(_): "jpeg quality changes the tables" {n95 != n20}
 at(dqt): j20 25
 assert_true(_): "jpeg q20 coarser" {dqt > 20}
-omsk_save(j85): card "jpeg" null
-at(dqt85): j85 25
-assert_eq(_): "default quality restored" dqt85 5
+omsk_save(j70): card "jpeg" null
+at(dqt70): j70 25
+assert_eq(_): "quality 70 restored" dqt70 10
 
 # sniffing and refusals
 text_bytes(gif): "GIF89a......"

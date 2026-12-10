@@ -21,7 +21,7 @@
 #                                        1..100), "png" (stored deflate,
 #                                        lossless), "qoi", "bmp", "ppm", "pgm"
 #   omsk_jpeg_quality(_): q           -> quality for omsk_encode and
-#                                        omsk_thumb (85 by default)
+#                                        omsk_thumb (70 by default)
 # Geometry
 #   omsk_resize(img): img w h mode filter
 #                                     -> mode "stretch", "fit" (inside w x h,
@@ -945,7 +945,7 @@ omsk_save(r): img fmt opts [
     if(_): {fmt = "jpeg" || fmt = "jpg"} [
         global(_): omsk_quality
         typeof(qt): omsk_quality
-        set(old): 85
+        set(old): 70
         if(_): {qt = "integer"} [
             set(old): omsk_quality
         ]

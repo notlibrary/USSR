@@ -58,7 +58,7 @@ thumbnails; `omsk_decode_fit` decodes PNG and JPEG straight to a box.
 That covers everything a browser's canvas produces, which is what Novgorod
 receives. The thumbnail keeps the picture's proportions and fits the box
 (a 2048x1536 picture becomes 200x150); a smaller picture keeps its size.
-It is always a baseline JPEG, quality 85, without chroma subsampling.
+It is always a baseline JPEG, quality 70, without chroma subsampling.
 
 ## How it works in an interpreter
 

@@ -41,16 +41,16 @@ ussr src/novgorod/novgorod.su --host 0.0.0.0 --port 443 --cert forum.p12 --secre
 | `--static DIR` | found | folder with `novgorod.css` and `novgorod.js` (looks in `src/novgorod/static`, `static`, `DIR/static`) |
 | `--cert FILE` `--secret PASS` | test certificate | PKCS#12 certificate and its password (OpenSSL: PEM chain and key file too) |
 | `--http` | off | plain HTTP, for a TLS-terminating proxy in front |
-| `--prefix /board` | none | serve under a path: a reverse proxy strips it, Novgorod writes it into links and redirects |
+| `--prefix /board` | none | serve under a path: Novgorod accepts the prefix on incoming requests and writes it into links and redirects |
 | `--hsts` | off | send `Strict-Transport-Security` |
 | `--db CONNINFO` | files | keep posts in PostgreSQL through Dubna: `host=... dbname=... user=... password=...` or `postgres://user:pass@host/db?sslmode=require` |
 | `--kvdb FILE` | files | keep posts in a Dubna KV store: one file of B+ tree pages, in the manner of LMDB |
 
-## Behind Apache at /board
+## Deploying ROUND at /board
 
-[deploy/](deploy/) installs a board with PostgreSQL storage on an Ubuntu
-server that already runs Apache: one script, see
-[deploy/README.md](deploy/README.md).
+[deploy/](deploy/) builds `ROUND.ru` and installs `round.service` with
+PostgreSQL storage and direct HTTPS using existing Certbot certificates.
+See [deploy/README.md](deploy/README.md).
 
 ## Boards
 

@@ -12,7 +12,7 @@ PASS ascii ppm with maxval
 PASS jpeg q95 close
 PASS jpeg quality changes the tables
 PASS jpeg q20 coarser
-PASS default quality restored
+PASS quality 70 restored
 PASS gif refused
 PASS heic refused
 PASS png accepted

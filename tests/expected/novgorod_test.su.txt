@@ -70,7 +70,9 @@ PASS rate limit
 PASS prefix nav
 PASS prefix assets
 PASS prefix form
+PASS direct prefix board
 PASS prefix post link
+PASS direct prefix index
 PASS prefix redirect
 PASS prefix board redirect
 PASS prefix markup

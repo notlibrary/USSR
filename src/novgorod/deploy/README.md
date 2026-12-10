@@ -1,86 +1,81 @@
-# Deploying Novgorod behind Apache
+# Deploying ROUND
 
-`install.sh` puts a Novgorod board with PostgreSQL storage at
-`https://<your host>/board/` on an Ubuntu or Debian server that already runs
-Apache for other sites. Apache keeps its certificate and its other sites;
-Novgorod listens on `127.0.0.1:8480` only, and Apache passes `/board/` to it.
+Run the installer from the USSR checkout as the user who will own the
+board data. It uses `sudo` for system packages, PostgreSQL setup and
+service installation.
 
-## Run it
-
-As the user who will own the board (not root; it asks sudo for the system
-parts):
-
-```bash
-cd ~ && { [ -d USSR ] || git clone https://github.com/notlibrary/USSR.git; } && cd USSR && git checkout main && git pull --ff-only && sh src/novgorod/deploy/install.sh
+```sh
+DOMAIN=forum.example.org sh src/novgorod/deploy/install.sh
 ```
 
-It takes a few minutes the first time. What it does:
+The installer builds the OpenSSL-enabled USSR runtime, compiles Ukraine,
+Ryazan, Novgorod, Dubna and Omsk separately, and links them into
+`build/novgorod/ROUND.ru`. Ukraine's `init` starts the Novgorod board.
+The `round.service` unit runs the linked program and serves HTTPS directly
+on port 443. During migration, the installer disables the old
+`novgorod.service` and stops and disables `apache2.service` before
+starting ROUND. Sites that Apache previously served go offline.
 
-1. Installs the build tools, OpenSSL headers, PostgreSQL and curl with apt.
-2. Updates the checkout to `main` (`BRANCH=...` for another branch, or
-   `BRANCH=` to leave it alone), builds `ussr` with TLS and runs Dubna's and
-   Novgorod's tests. It precompiles Novgorod and the Omsk code it includes
-   into `build/novgorod/novgorod.ru`.
-3. Creates the PostgreSQL role `novgorod` with a random password, kept in
-   `~/.novgorod/db.env` (mode 600), and the database `novgorod` that it owns.
-   Running the script again keeps both.
-4. Installs and starts the systemd service `novgorod`:
-   `ussr build/novgorod/novgorod.ru --trust-proxy --http --host 127.0.0.1 --port 8480
-   --prefix /board --data ~/novgorod-data --db "host=127.0.0.1 ..."`, with the
-   password passed in the environment rather than on the command line.
-5. Enables `mod_proxy`, `mod_proxy_http`, and `mod_headers`, writes
-   `/etc/apache2/conf-available/novgorod.conf`, enables it, checks the
-   configuration and reloads Apache.
+## Certificates
+
+The installer reads the existing Certbot certificate and key from
+`/etc/letsencrypt/live/<certificate-name>/fullchain.pem` and `privkey.pem`.
+It checks the hostname, expiry and key before stopping Apache. Systemd
+loads the files as private service credentials and the installer adds a
+Certbot deployment hook that restarts ROUND after the selected
+certificate renews.
+
+If the certificate was set up to renew through Apache, switch it to a
+Certbot authenticator that can run independently. For ordinary HTTP-01
+validation with public port 80 available, Certbot 2.3 or newer supports
+reconfiguring the existing certificate. Use the name shown by
+`sudo certbot certificates`.
+
+```sh
+sudo certbot reconfigure --cert-name forum.example.org --standalone
+```
+
+Use a DNS authenticator for wildcard certificates. ROUND listens for
+HTTPS only.
+
+## PostgreSQL
+
+By default the installer provisions a PostgreSQL role and database both
+named `novgorod`. If the role already exists, the installer uses its
+existing password and leaves the role untouched. Set `PGPASSWORD` for
+the first install when using an existing role, or set it in
+`~/.novgorod/db.env`. The file is private and retained across updates.
+The role needs permission to create Novgorod's tables in the database.
 
 ## Settings
 
-Environment variables for `install.sh`: `PREFIX` (`/board`), `PORT`
-(`8480`), `DATA` (`~/novgorod-data`), `DB_NAME` and `DB_USER`
-(`novgorod`), `BRANCH` (`main`), `SKIP_APACHE=1` (configure Apache
-yourself from `apache-novgorod.conf`), `NO_SYSTEMD=1` (start it in the
-background instead of as a service).
+| Variable | Default |
+| --- | --- |
+| `DOMAIN` | The Certbot certificate name. Set it explicitly if the name differs from the public hostname. |
+| `CERT_NAME` | `DOMAIN`, or the sole certificate under `/etc/letsencrypt/live` if neither variable is set. |
+| `HOST` | `0.0.0.0` (all IPv4 interfaces) |
+| `PORT` | `443` |
+| `PREFIX` | `/board` |
+| `DATA` | `~/novgorod-data` |
+| `DB_USER`, `DB_NAME` | `novgorod` |
+| `BRANCH` | `main`. Use `BRANCH=` to build the current checkout. |
+| `NO_SYSTEMD` | Set to `1` to run in the background on port `8443` by default. This mode makes private certificate copies in `~/.novgorod` and requires restarting the process with fresh copies after renewal. |
 
-Boards are in `~/novgorod-data/boards.txt`; edit it and
-`sudo systemctl restart novgorod`.
-
-## Moderation
+## Moderation and updates
 
 Add `NOVGOROD_ADMIN_HASH` to `~/.novgorod/db.env` with the hex SHA-256
-of your moderator password, then restart `novgorod`. Open
-`https://<your host>/board/mod` directly. The board navigation has no
-moderator link. Use **Delete post** or **Delete post and ban**.
+of the moderator password. Restart ROUND with `sudo systemctl restart
+round` and open `https://forum.example.org/board/mod` for **Delete post**
+and **Delete post and ban**. ROUND uses the connecting client's IP.
+Keep `NOVGOROD_BAN_KEY` across updates to preserve existing bans.
 
-For bans, Apache replaces the client address header before forwarding
-to the loopback listener. Novgorod stores a keyed identifier in
-`mod.log`. Keep the generated `NOVGOROD_BAN_KEY` in `db.env` across
-updates. Posts created before address recording was enabled can be
-deleted. Delete-and-ban requires a recorded client. Clients that share
-an IP address share the ban.
-
-With `SKIP_APACHE=1`, the deploy script leaves proxy trust disabled.
-Only enable `--trust-proxy` behind a trusted proxy that overwrites
-`X-Novgorod-Client`.
-
-## When it does not come up
-
-- `journalctl -u novgorod -e` shows Novgorod's own messages, such as a
-  database error.
-- If one of your sites proxies all of `/` to another service
-  (`ProxyPass / http://...`), the script prints a note. Add
-  `ProxyPass /board/ !` before that line in the site's configuration, so
-  `/board/` reaches the board's `<Location>`, then
-  `sudo systemctl reload apache2`.
-- `curl -i http://127.0.0.1:8480/` asks Novgorod directly;
-  `curl -i https://<your host>/board/` goes through Apache.
-
-## Update
-
-Run the same command again. It pulls, rebuilds, tests and restarts. Posts
-stay in PostgreSQL and images in `~/novgorod-data/img`.
+Rerun the installer with the same settings to update. Boards are in
+`~/novgorod-data/boards.txt`, images in `~/novgorod-data/img`, and posts
+in PostgreSQL. Use `journalctl -u round -e` for service logs.
 
 ## Backups
 
-```bash
-pg_dump -h 127.0.0.1 -U novgorod novgorod > novgorod.sql    # password: ~/.novgorod/db.env
+```sh
+pg_dump -h 127.0.0.1 -U novgorod novgorod > novgorod.sql
 tar czf novgorod-data.tgz -C ~ novgorod-data
 ```

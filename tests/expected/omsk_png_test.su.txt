@@ -1,8 +1,8 @@
-pngrgba 200: 16x12 -> 16x12, 782 bytes, crc 2926499325, reads back
-pngrgba 8: 16x12 -> 8x6, 675 bytes, crc 3938549649, reads back
-pngpal 200: 16x12 -> 16x12, 874 bytes, crc 356278668, reads back
-pngpal 8: 16x12 -> 8x6, 701 bytes, crc 2068199982, reads back
-pnggray16 200: 16x12 -> 16x12, 634 bytes, crc 3203553802, reads back
+pngrgba 200: 16x12 -> 16x12, 727 bytes, crc 3634686955, reads back
+pngrgba 8: 16x12 -> 8x6, 658 bytes, crc 1210278243, reads back
+pngpal 200: 16x12 -> 16x12, 789 bytes, crc 1862561065, reads back
+pngpal 8: 16x12 -> 8x6, 672 bytes, crc 1305922970, reads back
+pnggray16 200: 16x12 -> 16x12, 634 bytes, crc 606635637, reads back
 fit 2048x1536: [200,150]
 fit 30x4000: [2,200]
 base64: T21zaw== Omsk

@@ -18,7 +18,11 @@
 #   uk_server_tls(result): host port cert secret      HTTPS through ryazan.su;
 #       cert is a PKCS#12 file (.p12/.pfx) and secret its password (with
 #       OpenSSL also a PEM certificate chain and the PEM key file)
+$ifdef ROUND_LINK
+$include "../libs/strings.su"
+$else
 $include "../ryazan/ryazan.su"
+$endif
 
 uk_find(result): text needle start [
     len(uk_find_text_len): text
@@ -876,3 +880,10 @@ uk_serve(result): host port credential secret [
         ]
     ]
 ]
+
+# Entry for the linked ROUND server.
+$ifdef ROUND_LINK
+init(ret): arg_cnt arg_vec [
+    nv_main(ret): arg_cnt arg_vec
+]
+$endif

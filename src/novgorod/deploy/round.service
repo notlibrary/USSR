@@ -1,0 +1,23 @@
+# install.sh fills in the @...@ parts.
+[Unit]
+Description=ROUND HTTPS board (USSR)
+Wants=postgresql.service
+Conflicts=apache2.service
+After=network.target postgresql.service apache2.service
+
+[Service]
+User=@USER@
+WorkingDirectory=@REPO@
+LoadCredential=fullchain.pem:@LINEAGE@/fullchain.pem
+LoadCredential=privkey.pem:@LINEAGE@/privkey.pem
+ExecStart=:@COMMAND@ --cert "%d/fullchain.pem" --secret "%d/privkey.pem"
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+Restart=always
+RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target
