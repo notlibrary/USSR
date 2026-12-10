@@ -1309,11 +1309,11 @@ linker scriptexample
 ```
 output_name(_): "round.ru"
 add_entry(_): "ukraine.su init"
-add_binary(_): "ryazan.su"
 add_binary(_): "ukraine.su"
-add_binary(_): "omsk.su"
+add_binary(_): "ryazan.su"
 add_binary(_): "novgorod.su"
 add_binary(_): "dubna.su"
+add_binary(_): "omsk.su"
 link(_)
 ```
 
@@ -1324,3 +1324,4 @@ Also make omsk do slightly low quality JPEG thumbnails 70% by default
 Also deploy script should not make postgres role if it is already created
 We must do full stack here without apache help
 The systemd service name should be round not novgorod
+It must stop apache2 before start self
