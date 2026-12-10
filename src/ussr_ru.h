@@ -49,4 +49,7 @@ int ussr_ru_read_file(
     ussr_command_list_t **site_commands
 );
 
+int ussr_ru_link_files(const char *output, const char *const *inputs,
+                       size_t count, size_t entry_module, const char *entry);
+
 #endif

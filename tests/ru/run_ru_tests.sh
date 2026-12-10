@@ -86,6 +86,55 @@ roundtrip "64-bit integers" tests/int64.su '7000000000\n'
 roundtrip "load with a bare entry name" tests/boot_load_entry.su ''
 roundtrip "runtime error keeps status" tests/vectors/errors/divide_by_zero.su ''
 
+# --- static linking --------------------------------------------------------
+cat >"$tmp/link-app.su" <<'EOF'
+main(r): argc argv [
+    linked_value(n): argc
+    template(_): "STR;INT;STR" "linked " n "\n"
+    set(r): n
+]
+EOF
+cat >"$tmp/link-lib.su" <<'EOF'
+init(r): argc argv [ set(r): 99 ]
+twice(r): n [ set(r): {n * 2} ]
+linked_value(r): n [
+    twice(r): n
+    if(_): {r = 4} [ set(r): {r + 1} ]
+]
+EOF
+cat >"$tmp/linker.su" <<'EOF'
+output_name(_): "linked.ru"
+add_entry(_): "./link-app.ru main"
+add_binary(_): "link-lib.ru"
+add_binary(_): "link-app.ru"
+link(_)
+EOF
+if "$USSR" -c "$tmp/link-lib.su" && "$USSR" -c "$tmp/link-app.su" &&
+   "$USSR" --link "$tmp/linker.su"; then
+    mv "$tmp/link-lib.ru" "$tmp/link-lib.saved"
+    mv "$tmp/link-app.ru" "$tmp/link-app.saved"
+    out=$("$USSR" "$tmp/linked.ru" one two)
+    status=$?
+    if [ "$out" = "linked 5" ] && [ "$status" -eq 5 ]; then
+        ok "standalone link resolves calls and custom entry"
+    else
+        bad "standalone link resolves calls and custom entry" "exit $status, output: $out"
+    fi
+    mv "$tmp/link-lib.saved" "$tmp/link-lib.ru"
+    mv "$tmp/link-app.saved" "$tmp/link-app.ru"
+    cp "$tmp/link-app.ru" "$tmp/link-app.saved"
+    sed 's/"linked.ru"/".\/link-app.ru"/' "$tmp/linker.su" >"$tmp/link-overwrite.su"
+    if "$USSR" --link "$tmp/link-overwrite.su" >"$tmp/link.out" 2>"$tmp/link.err" ||
+       ! grep -q 'output is also an input' "$tmp/link.err" ||
+       ! cmp -s "$tmp/link-app.ru" "$tmp/link-app.saved"; then
+        bad "link refuses to overwrite an input" "$(cat "$tmp/link.err")"
+    else
+        ok "link refuses to overwrite an input"
+    fi
+else
+    bad "static link" "could not compile or link test modules"
+fi
+
 # --- compiling ------------------------------------------------------------
 printf 'print(_): "ran"\n' > "$tmp/side.su"
 "$USSR" -c "$tmp/side.su" "$tmp/side.ru" >"$tmp/c.out" 2>"$tmp/c.err"

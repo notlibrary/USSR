@@ -460,9 +460,9 @@ int ussr_ru_write_file(const ussr_bc_program_t *program, const char *path)
         }
     }
 
-    if (b.failed)
+    if (b.failed || b.length > RU_MAX_FILE_SIZE - 4)
     {
-        fprintf(stderr, "USSR compile: out of memory\n");
+        fprintf(stderr, "USSR compile: bytecode exceeds the file size limit or memory is exhausted\n");
         free(b.data);
         return -1;
     }
@@ -1047,6 +1047,8 @@ static int ru_read_sites(ru_reader_t *r, const ussr_bc_program_t *program,
         if (instruction >= program->code_count ||
             program->code[instruction].opcode != opcode)
             return ru_fail(r, "a call site does not point at its instruction");
+        if (i != 0 && (*sites)[i - 1].instruction >= instruction)
+            return ru_fail(r, "call sites are not in instruction order");
 
         (*sites)[i].instruction = instruction;
         (*sites)[i].command = command;
@@ -1242,7 +1244,8 @@ static int ru_parse(ru_reader_t *r, ussr_bc_program_t *p,
                 /* fall through */
             case USSR_BC_LOAD_HASH: case USSR_BC_STORE_HASH:
             case USSR_BC_DECODE_UNO: case USSR_BC_OOP:
-            case USSR_BC_SCAN: case USSR_BC_EXTERNAL:
+            case USSR_BC_SCAN: case USSR_BC_EXTERNAL: case USSR_BC_EVAL:
+            case USSR_BC_GET: case USSR_BC_SET: case USSR_BC_TEMPLATE:
                 if (ins->immediate >= p->string_count ||
                     p->strings[ins->immediate] == NULL)
                     return ru_fail(r, "a string index is out of range");
@@ -1361,4 +1364,258 @@ int ussr_ru_read_file(
     free(data);
     *site_commands = list;
     return 0;
+}
+
+/* Borrow pool elements from the loaded modules until serialization ends. */
+typedef struct
+{
+    ussr_bc_program_t program;
+    ussr_command_list_t *sites;
+    uint32_t code, constants, strings, functions;
+} ru_module_t;
+
+static size_t ru_link_symbol(const ru_module_t *modules, size_t count,
+                             size_t own, const char *name, int *ambiguous)
+{
+    size_t m, i, found = SIZE_MAX;
+    *ambiguous = 0;
+    for (m = 0; m < count; ++m)
+        for (i = 0; i < modules[m].program.function_count; ++i)
+            if (!strcmp(modules[m].program.functions[i].name, name))
+            {
+                if (m == own)
+                {
+                    *ambiguous = 0;
+                    return modules[m].functions + i;
+                }
+                if (found != SIZE_MAX)
+                    *ambiguous = 1;
+                found = modules[m].functions + i;
+            }
+    return found;
+}
+
+static int ru_link_relocate(ussr_bc_program_t *out, const ru_module_t *modules,
+                            size_t count, size_t m)
+{
+    const ru_module_t *module = &modules[m];
+    const ussr_bc_program_t *p = &module->program;
+    size_t i;
+    for (i = 0; i < p->code_count; ++i)
+    {
+        ussr_bc_instruction_t ins = p->code[i];
+        switch (ins.opcode)
+        {
+        case USSR_BC_JMP: case USSR_BC_JMP_TRUE: case USSR_BC_JMP_FALSE:
+            ins.immediate += module->code;
+            break;
+        case USSR_BC_LOAD_CONST:
+            ins.immediate += module->constants;
+            break;
+        case USSR_BC_CALL:
+            ins.immediate += module->functions;
+            break;
+        case USSR_BC_LOAD_VAR: case USSR_BC_STORE_VAR:
+        case USSR_BC_LOAD_HASH: case USSR_BC_STORE_HASH:
+        case USSR_BC_DECODE_UNO: case USSR_BC_EXTERNAL: case USSR_BC_OOP:
+        case USSR_BC_EVAL: case USSR_BC_SCAN: case USSR_BC_TEMPLATE:
+        case USSR_BC_GET: case USSR_BC_SET:
+            ins.immediate += module->strings;
+            break;
+        default:
+            break;
+        }
+        out->code[module->code + i] = ins;
+    }
+    for (i = 0; i < p->oop_site_count; ++i)
+    {
+        ussr_bc_oop_site_t site = p->oop_sites[i];
+        ussr_bc_instruction_t *ins;
+        size_t target, j;
+        int ambiguous;
+        site.instruction += module->code;
+        ins = &out->code[site.instruction];
+        target = ru_link_symbol(modules, count, m, out->strings[ins->immediate],
+                                &ambiguous);
+        if (ambiguous)
+        {
+            fprintf(stderr, "USSR link: ambiguous function '%s'\n",
+                    out->strings[ins->immediate]);
+            return -1;
+        }
+        if (target == SIZE_MAX)
+        {
+            out->oop_sites[out->oop_site_count++] = site;
+            continue;
+        }
+        if (ins->c || ins->b != out->functions[target].parameter_count ||
+            site.command->argument_count != ins->b)
+        {
+            fprintf(stderr, "USSR link: incompatible call to '%s'\n",
+                    out->strings[ins->immediate]);
+            return -1;
+        }
+        for (j = 0; j < site.command->argument_count; ++j)
+            if (site.command->arguments[j].type == USSR_ARGUMENT_COMMAND_LIST ||
+                site.command->arguments[j].assignment)
+            {
+                fprintf(stderr, "USSR link: unsupported argument in call to '%s'\n",
+                        out->strings[ins->immediate]);
+                return -1;
+            }
+        /* OOP places its result in A. CALL uses C for the result and A
+         * for the argument base. The following STORE stays in place. */
+        ins->opcode = USSR_BC_CALL;
+        ins->c = ins->a;
+        ins->a = 0;
+        ins->immediate = (uint32_t)target;
+    }
+    for (i = 0; i < p->scan_site_count; ++i)
+    {
+        ussr_bc_scan_site_t site = p->scan_sites[i];
+        site.instruction += module->code;
+        out->scan_sites[out->scan_site_count++] = site;
+    }
+    return 0;
+}
+
+int ussr_ru_link_files(const char *output, const char *const *inputs,
+                       size_t count, size_t entry_module, const char *entry)
+{
+    ussr_bc_program_t out = {0};
+    ru_module_t *modules = NULL;
+    char **names = NULL;
+    size_t m, i, oop_count = 0, scan_count = 0, selected = SIZE_MAX;
+    int result = -1;
+
+    if (!output || count == 0 || entry_module >= count || !entry)
+        return -1;
+    modules = calloc(count, sizeof(*modules));
+    if (!modules) goto memory;
+    for (m = 0; m < count; ++m)
+    {
+        ru_module_t *module = &modules[m];
+        ussr_bc_program_t *p = &module->program;
+        if (!strcmp(output, inputs[m]))
+        {
+            fprintf(stderr, "USSR link: output is also an input: '%s'\n", output);
+            goto done;
+        }
+        if (ussr_ru_read_file(inputs[m], p, &module->sites) != 0) goto done;
+        module->code = (uint32_t)out.code_count;
+        module->constants = (uint32_t)out.constant_count;
+        module->strings = (uint32_t)out.string_count;
+        module->functions = (uint32_t)out.function_count;
+        out.code_count += p->code_count;
+        out.constant_count += p->constant_count;
+        out.string_count += p->string_count;
+        out.function_count += p->function_count;
+        oop_count += p->oop_site_count;
+        scan_count += p->scan_site_count;
+        if (out.code_count > USSR_BC_MAX_CODE || out.constant_count > UINT32_MAX ||
+            out.string_count > UINT32_MAX || out.function_count > UINT32_MAX ||
+            oop_count > UINT32_MAX || scan_count > UINT32_MAX)
+        {
+            fprintf(stderr, "USSR link: combined bytecode exceeds format limits\n");
+            goto done;
+        }
+    }
+    for (i = 0; i < modules[entry_module].program.function_count; ++i)
+        if (!strcmp(modules[entry_module].program.functions[i].name, entry) &&
+            modules[entry_module].program.functions[i].parameter_count == 2)
+        {
+            selected = modules[entry_module].functions + i;
+            break;
+        }
+    if (selected == SIZE_MAX)
+    {
+        fprintf(stderr, "USSR link: '%s' needs entry '%s' with argc and argv parameters\n",
+                inputs[entry_module], entry);
+        goto done;
+    }
+    if (strcmp(entry, "init") != 0)
+    {
+        if (out.function_count == UINT32_MAX) goto memory;
+        ++out.function_count;
+    }
+
+    out.code = calloc(out.code_count, sizeof(*out.code));
+    out.constants = calloc(out.constant_count, sizeof(*out.constants));
+    out.strings = calloc(out.string_count, sizeof(*out.strings));
+    out.functions = calloc(out.function_count, sizeof(*out.functions));
+    out.oop_sites = calloc(oop_count, sizeof(*out.oop_sites));
+    out.scan_sites = calloc(scan_count, sizeof(*out.scan_sites));
+    names = calloc(out.function_count, sizeof(*names));
+    if (!out.code || (out.constant_count && !out.constants) ||
+        (out.string_count && !out.strings) || !out.functions ||
+        (oop_count && !out.oop_sites) || (scan_count && !out.scan_sites) || !names)
+        goto memory;
+
+    for (m = 0; m < count; ++m)
+    {
+        const ru_module_t *module = &modules[m];
+        const ussr_bc_program_t *p = &module->program;
+        if (p->constant_count)
+            memcpy(out.constants + module->constants, p->constants,
+                   p->constant_count * sizeof(*p->constants));
+        if (p->string_count)
+            memcpy(out.strings + module->strings, p->strings,
+                   p->string_count * sizeof(*p->strings));
+        for (i = 0; i < p->function_count; ++i)
+        {
+            size_t index = module->functions + i;
+            ussr_bc_function_t *f = &out.functions[index];
+            *f = p->functions[i];
+            f->entry += module->code;
+        }
+    }
+    for (m = 0; m < count; ++m)
+        if (ru_link_relocate(&out, modules, count, m) != 0)
+            goto done;
+    if (strcmp(entry, "init") != 0)
+    {
+        out.functions[out.function_count - 1] = out.functions[selected];
+        out.functions[out.function_count - 1].name = "init";
+    }
+    for (m = 0; m < count; ++m)
+        for (i = 0; i < modules[m].program.function_count; ++i)
+        {
+            size_t index = modules[m].functions + i;
+            ussr_bc_function_t *f = &out.functions[index];
+            int ambiguous;
+            if (index == selected && !strcmp(entry, "init")) continue;
+            (void)ru_link_symbol(modules, count, SIZE_MAX, f->name, &ambiguous);
+            if (!strcmp(f->name, "init") || ambiguous)
+            {
+                char generated[48];
+                snprintf(generated, sizeof generated, "#link:%zu", index);
+                names[index] = malloc(strlen(generated) + 1);
+                if (!names[index]) goto memory;
+                strcpy(names[index], generated);
+                f->name = names[index];
+            }
+        }
+    result = ussr_ru_write_file(&out, output);
+    goto done;
+
+memory:
+    fprintf(stderr, "USSR link: out of memory\n");
+done:
+    if (names)
+        for (i = 0; i < out.function_count; ++i) free(names[i]);
+    free(names);
+    free(out.code);
+    free(out.constants);
+    free(out.strings);
+    free(out.functions);
+    free(out.oop_sites);
+    free(out.scan_sites);
+    if (modules)
+        for (m = 0; m < count; ++m)
+        {
+            ussr_bc_program_free(&modules[m].program);
+            ussr_command_list_free(modules[m].sites);
+        }
+    free(modules);
+    return result;
 }
