@@ -369,9 +369,17 @@ $(NATIVE)/libssh-build/src/libssh.a: $(DL)/$(LIBSSH).tar.xz $(DEPS)/lib/libssl.a
 	    -DWITH_EXAMPLES=OFF -DWITH_SYMBOL_VERSIONING=OFF
 	$(CMAKE) --build $(NATIVE)/libssh-build --parallel $(JOBS)
 
-$(NATIVE)/sshd: $(HERE)/daemons/sshd/sshd.c $(NATIVE)/libssh-build/src/libssh.a
-	$(MUSL_GCC) -fPIE -O2 -Wall -Wextra -I$(DEPS)/include -I$(NATIVE)/$(LIBSSH)/include -I$(NATIVE)/libssh-build/include \
-	    $(PIE) -o $@ $^ -L$(DEPS)/lib -lcrypto $(MLIB)/crtn.o
+$(NATIVE)/sshd.o: $(HERE)/daemons/sshd/sshd.c $(ROOT)/src/ssh_console.h $(NATIVE)/libssh-build/src/libssh.a
+	$(MUSL_GCC) -fPIE -O2 -Wall -Wextra -DUSSR_MOSCOW -I$(ROOT)/src -I$(DEPS)/include \
+	    -I$(NATIVE)/$(LIBSSH)/include -I$(NATIVE)/libssh-build/include -c $< -o $@
+
+$(NATIVE)/sshd: $(NATIVE)/ussr $(NATIVE)/sshd.o $(NATIVE)/libssh-build/src/libssh.a
+	cd $(NATIVE)/src && $(MAKE) -f ussr-ubuntu.mk -j$(JOBS) CC=$(MUSL_GCC) PETERSBURG_LIBS= RYAZAN_LIBS=static \
+	    CFLAGS="-std=c11 -O2 -fPIE -D_GNU_SOURCE -w -DUSSR_TLS_OPENSSL -I$(DEPS)/include" LDFLAGS="$(PIE)" \
+	    LDLIBS="-L$(DEPS)/lib -lssl -lcrypto $(MLIB)/crtn.o" \
+	    SSHD_OBJECT=$(NATIVE)/sshd.o SSHD_LIBRARY=$(NATIVE)/libssh-build/src/libssh.a sshd >$(NATIVE)/sshd.log 2>&1 || \
+	    { tail -20 $(NATIVE)/sshd.log >&2; exit 1; }
+	cp $(NATIVE)/src/sshd $@
 	strip $@ 2>/dev/null || true
 
 $(NATIVE)/smtpd: $(HERE)/daemons/smtpd/smtpd.c | $(MUSL_GCC)
@@ -568,7 +576,7 @@ endif
 clean:
 	rm -rf $(OUT)/*.bin $(OUT)/*.ru $(OUT)/*.img $(OUT)/*.iso $(OUT)/iso $(OUT)/lib \
 	    $(OUT)/files.txt $(OUT)/murmansk.rules \
-	    $(NATIVE)/ussr $(NATIVE)/ural $(NATIVE)/moscow_native $(NATIVE)/kal-ssh $(NATIVE)/sshd $(NATIVE)/smtpd $(NATIVE)/src
+	    $(NATIVE)/ussr $(NATIVE)/ural $(NATIVE)/moscow_native $(NATIVE)/kal-ssh $(NATIVE)/sshd $(NATIVE)/sshd.o $(NATIVE)/smtpd $(NATIVE)/src
 
 FORCE:
 .PHONY: all boot img iso clean certs FORCE

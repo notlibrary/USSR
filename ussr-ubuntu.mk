@@ -101,6 +101,15 @@ $(OBJS): $(BUILD_STAMP)
 $(TARGET): $(OBJS) $(BUILD_STAMP)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJS) -lm $(LDLIBS)
 
+# Moscow's native sshd embeds the interpreter to keep per-client state.
+ifneq ($(SSHD_OBJECT),)
+sshd: $(filter-out $(SRC_DIR)/main.o,$(OBJS)) $(SRC_DIR)/ssh_console.o $(SSHD_OBJECT) $(SSHD_LIBRARY)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^ -lm $(LDLIBS)
+
+$(SRC_DIR)/ssh_console.o: $(SRC_DIR)/main.c $(SRC_DIR)/ssh_console.h $(BUILD_STAMP)
+	$(CC) $(CFLAGS) -Dmain=ussr_cli_main -c $< -o $@
+endif
+
 # One bison run writes both files; a two-target rule would run it twice
 # under make -j, racing on the outputs.
 $(SRC_DIR)/parser.tab.c: $(SRC_DIR)/parser.y
@@ -138,8 +147,10 @@ $(SRC_DIR)/completion_fs_posix.o: $(SRC_DIR)/completion_fs_posix.c $(SRC_DIR)/co
 $(SRC_DIR)/completion_fs_win32.o: $(SRC_DIR)/completion_fs_win32.c $(SRC_DIR)/completion_fs.h
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(SRC_DIR)/main.o: $(SRC_DIR)/main.c $(SRC_DIR)/ussr.h $(SRC_DIR)/ussr_ru.h $(SRC_DIR)/ussr_bytecode.h $(SRC_DIR)/ussr_uuasm.h $(SRC_DIR)/vm.h $(SRC_DIR)/pp.h $(SRC_DIR)/uno.h $(SRC_DIR)/ussr_oop_builtins.h $(SRC_DIR)/autocomplete.h $(SRC_DIR)/bestline.h $(SRC_DIR)/keybind.h $(SRC_DIR)/alias.h $(SRC_DIR)/history.h $(SRC_DIR)/completion_fs.h $(SRC_DIR)/eventq.h $(SRC_DIR)/gc.h $(SRC_DIR)/prng64_xrp32.h $(SRC_DIR)/scheduler.h $(SRC_DIR)/ussr_version.h
-	$(CC) $(CFLAGS) -c $< -o $@
+$(SRC_DIR)/main.o $(SRC_DIR)/ssh_console.o: $(SRC_DIR)/main.c $(SRC_DIR)/ssh_console.h $(SRC_DIR)/ussr.h $(SRC_DIR)/ussr_ru.h $(SRC_DIR)/ussr_bytecode.h $(SRC_DIR)/ussr_uuasm.h $(SRC_DIR)/vm.h $(SRC_DIR)/pp.h $(SRC_DIR)/uno.h $(SRC_DIR)/ussr_oop_builtins.h $(SRC_DIR)/autocomplete.h $(SRC_DIR)/bestline.h $(SRC_DIR)/keybind.h $(SRC_DIR)/alias.h $(SRC_DIR)/history.h $(SRC_DIR)/completion_fs.h $(SRC_DIR)/eventq.h $(SRC_DIR)/gc.h $(SRC_DIR)/prng64_xrp32.h $(SRC_DIR)/scheduler.h $(SRC_DIR)/ussr_version.h
+
+$(SRC_DIR)/main.o:
+	$(CC) $(CFLAGS) -c $(SRC_DIR)/main.c -o $@
 
 $(SRC_DIR)/keybind.o: $(SRC_DIR)/keybind.c $(SRC_DIR)/keybind.h
 	$(CC) $(CFLAGS) -c $< -o $@
