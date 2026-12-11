@@ -1327,16 +1327,3 @@ Also deploy script should not make postgres role if it is already created
 We must do full stack here without apache2 help
 The systemd service name should be round not novgorod
 It must stop apache2 before start self
-
-```USSR
-@[
-	for(i): 0 {i<10}
-	set(i): {i+1}  
-]
-[
-	print(_): i
-]
-```
-
-Add for cycle command to USSR using Advanced control block notation
-Document it carefully in USER MANUAL
