@@ -56,6 +56,7 @@ EXTRA_DIST = \
     scheduler.h \
     petersburg.h \
     ttf.h \
+    stb_image.h \
     eventq.h \
     socket.h \
     ryazan.h \

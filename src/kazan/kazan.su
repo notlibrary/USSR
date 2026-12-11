@@ -5,6 +5,7 @@ $include "../petersburg/petersburg.su"
 $include "../petersburg/manual-events.su"
 $include "html.su"
 $include "view.su"
+$include "images.su"
 $include "forms.su"
 $include "downloads.su"
 
@@ -86,14 +87,36 @@ kazan_fetch(r): url [
 ]
 
 kazan_request(r): url method body encoding interactive [
+    kazan_exchange(response): url method body encoding interactive
+    btget(error): response "error" ""
+    if(_): {error != ""} [
+        set(r): response
+        return(r): r
+    ]
+    if(_): interactive [
+        kazan_is_download(download): response
+        if(_): download [
+            btree(r):
+            btput(_): r "download" response
+        ]
+        else(_): [
+            kazan_image_type(image): response
+            if(_): image [ kazan_image_document(r): response ]
+            else(_): [ kazan_document_stream(r): response ]
+        ]
+    ]
+    else(_): [ kazan_response(r): response ]
+]
+
+kazan_exchange(r): url method body encoding stream [
     btree(r):
     btree(opts):
     btput(_): opts "max_redirects" 0
     btput(_): opts "timeout" 15
     btput(_): opts "connect_timeout" 5000
     btput(_): opts "user_agent" "Kazan/0.1"
-    set(headers): "Accept: text/html, application/xhtml+xml, text/plain, */*;q=0.8\nAccept-Encoding: identity"
-    if(_): interactive [ btput(_): opts "stream" true ]
+    set(headers): "Accept: text/html, application/xhtml+xml, text/plain, image/png, image/jpeg, image/gif, */*;q=0.8\nAccept-Encoding: identity"
+    if(_): stream [ btput(_): opts "stream" true ]
     set(jar): kazan_cookies?
     if(_): {jar != null} [ btput(_): opts "cookies" jar ]
     set(hops): 0
@@ -114,15 +137,10 @@ kazan_request(r): url method body encoding interactive [
         ryazan_resp_header(location): response "location"
         set(redirect): {status = 301 || status = 302 || status = 303 || status = 307 || status = 308}
         if(_): {redirect = false || location = ""} [
-            if(_): interactive [
-                kazan_is_download(download): response
-                if(_): download [ btput(_): r "download" response ]
-                else(_): [ kazan_document_stream(r): response ]
-            ]
-            else(_): [ kazan_response(r): response ]
+            set(r): response
             return(r): r
         ]
-        if(_): interactive [
+        if(_): stream [
             btget(conn): response "stream"
             ryazan_stream_close(_): conn
         ]
@@ -254,8 +272,34 @@ kazan_navigate_request(r): url mode method body encoding [
         if(_): {title = ""} [ set(title): url ]
         settext(_): address url
         settext(_): title_widget title
+        set(view): kazan_view?
+        canvasbitmapsreset(_): view
+        set(serial): kazan_page_serial?
+        set(serial): {serial + 1}
+        set(kazan_page_serial): serial!
+        btget(bytes): page "image_bytes"
+        if(_): {bytes != null} [
+            kazan_bitmap(bitmap): view bytes
+            if(_): {bitmap != null} [
+                btget(images): doc "images"
+                btget(image): images "0"
+                btput(_): image "bitmap" bitmap
+            ]
+        ]
         kazan_view_reset(_): doc
         settext(_): status_widget status
+        btget(image_urls): doc "image_urls"
+        len(image_count): image_urls
+        if(_): {image_count > 0} [
+            getenv(os): "OS"
+            if(_): {os = "Moscow"} [
+                set(kazan_loading): false!
+                petersburg_poll_events(_):
+                kazan_load_images(_): doc url serial view
+                return(r): 0
+            ]
+            else(_): [ async(_): "kazan_load_images" doc url serial view ]
+        ]
     ]
     set(kazan_loading): false!
 ]
@@ -373,6 +417,7 @@ init(r): argc argv [
         ]
     ]
     set(kazan_current): ""!
+    set(kazan_page_serial): 0!
     vec(history): ""
     set(kazan_history): history!
     set(kazan_loading): false!

@@ -35,6 +35,7 @@ kazan_reflow(r): state columns [
     btget(sizes): doc "sizes"
     btget(column_count): doc "columns" 1
     btget(forms): doc "form_rows"
+    btget(images): doc "images"
     btget(plain): doc "plain"
     vec(visual): ""
     len(n): blocks
@@ -42,12 +43,21 @@ kazan_reflow(r): state columns [
     set(widest): columns
     set(base_cell): kazan_cell?
     if(_): {column_count < 1 || column_count > 4} [ set(column_count): 1 ]
+    btget(image_width): state "column_width"
     set(column_width): {columns * base_cell}
     while(_): {i < n} [
         at(text): blocks i
         str_from_int(key): i
         btget(link): links key ""
         btget(form): forms key null
+        btget(image): images key
+        set(bitmap): null
+        if(_): {image != null} [ btget(bitmap): image "bitmap" ]
+        if(_): {bitmap != null} [
+            kazan_image_rows(_): visual bitmap link base_cell image_width
+            set(i): {i + 1}
+            continue(_):
+        ]
         btget(level): headings key 0
         btget(color): colors key 2503226
         set(size): 15
@@ -79,6 +89,7 @@ kazan_reflow(r): state columns [
             push(_): row size
             push(_): row cell
             push(_): row color
+            push(_): row null
             push(_): visual row
             set(j): {j + 1}
         ]
@@ -90,6 +101,36 @@ kazan_reflow(r): state columns [
     btput(_): state "column_count" column_count
     btput(_): state "anchor" null
     btput(_): state "end" null
+]
+
+# Keep image bands on the same row grid used by the text and scrollbars.
+kazan_image_rows(r): visual bitmap link cell column_width [
+    at(w): bitmap 1
+    at(h): bitmap 2
+    set(width): w
+    set(height): h
+    if(_): {width > column_width} [
+        set(width): column_width
+        str_trunc(height): {h * width / w}
+        if(_): {height < 1} [ set(height): 1 ]
+    ]
+    set(offset): 0
+    while(_): {offset < height} [
+        vec(row): ""
+        push(_): row ""
+        push(_): row link
+        push(_): row null
+        push(_): row 0
+        push(_): row 15
+        push(_): row cell
+        push(_): row 2503226
+        push(_): row bitmap
+        push(_): row width
+        push(_): row height
+        push(_): row offset
+        push(_): visual row
+        set(offset): {offset + KAZAN_LINE}
+    ]
 ]
 
 kazan_selection(r): state [
@@ -135,7 +176,9 @@ kazan_draw(r): [
     set(wrap): cols
     if(_): {wrap < 28} [ set(wrap): 28 ]
     btget(old): state "columns" 0
-    if(_): {wrap != old} [ kazan_reflow(_): state wrap ]
+    btget(old_width): state "column_width" 0
+    btput(_): state "column_width" column_width
+    if(_): {wrap != old || old_width != column_width} [ kazan_reflow(_): state wrap ]
     btget(rows): state "visual"
     len(total): rows
     str_trunc(visible): {(by - 2 * KAZAN_MARGIN) / KAZAN_LINE}
@@ -156,7 +199,6 @@ kazan_draw(r): [
     btput(_): state "cols" cols
     btput(_): state "column_count" column_count
     btput(_): state "per_column" per_column
-    btput(_): state "column_width" column_width
     canvasclear(_): c 16448250
     kazan_selection(sel): state
     set(first_row): {0 - 1}
@@ -174,41 +216,51 @@ kazan_draw(r): [
         str_trunc(column): {i / per_column}
         str_trunc(column_row): {i % per_column}
         if(_): {column_row >= top && column_row < top + visible} [
-        at(row): rows i
-        at(line): row 0
-        at(link): row 1
-        at(form): row 2
-        set(y): {KAZAN_MARGIN + (column_row - top) * KAZAN_LINE}
-        at(n): row 3
-        at(size): row 4
-        at(row_cell): row 5
-        at(color): row 6
-        set(x): {KAZAN_MARGIN + column * (column_width + gap)}
-        str_trunc(row_cols): {column_width / row_cell}
-        kazan_clamp(from): left 0 n
-        kazan_clamp(to): {left + row_cols} from n
-        if(_): {form != null} [
-            canvasfill(_): c x y column_width {KAZAN_LINE - 2} 15199735
-        ]
-        if(_): {i >= first_row && i <= last_row} [
-            set(a): from
-            set(b): to
-            if(_): {i = first_row} [ kazan_clamp(a): first_col from to ]
-            if(_): {i = last_row} [ kazan_clamp(b): last_col a to ]
-            if(_): {b > a} [
-                canvasfill(_): c {x + (a - left) * row_cell} y {(b - a) * row_cell} KAZAN_LINE 12047615
+            at(row): rows i
+            at(bitmap): row 7
+            set(x): {KAZAN_MARGIN + column * (column_width + gap)}
+            set(y): {KAZAN_MARGIN + (column_row - top) * KAZAN_LINE}
+            if(_): {bitmap != null} [
+                at(handle): bitmap 0
+                at(draw_width): row 8
+                at(draw_height): row 9
+                at(offset): row 10
+                canvasimage(_): c handle x y draw_width draw_height offset KAZAN_LINE
             ]
-        ]
-        if(_): {to > from} [
-            utf8_index(start): line from
-            utf8_index(end): line to
-            slice(piece): line start {end - start}
-            if(_): {link != "" || form != null} [ set(color): 1529513 ]
-            kazan_paint_text(_): c x y piece color size
-            if(_): {link != ""} [
-                canvasline(_): c x {y + size + 1} {x + (to - from) * row_cell} {y + size + 1} color
+            else(_): [
+                at(line): row 0
+                at(link): row 1
+                at(form): row 2
+                at(n): row 3
+                at(size): row 4
+                at(row_cell): row 5
+                at(color): row 6
+                str_trunc(row_cols): {column_width / row_cell}
+                kazan_clamp(from): left 0 n
+                kazan_clamp(to): {left + row_cols} from n
+                if(_): {form != null} [
+                    canvasfill(_): c x y column_width {KAZAN_LINE - 2} 15199735
+                ]
+                if(_): {i >= first_row && i <= last_row} [
+                    set(a): from
+                    set(b): to
+                    if(_): {i = first_row} [ kazan_clamp(a): first_col from to ]
+                    if(_): {i = last_row} [ kazan_clamp(b): last_col a to ]
+                    if(_): {b > a} [
+                        canvasfill(_): c {x + (a - left) * row_cell} y {(b - a) * row_cell} KAZAN_LINE 12047615
+                    ]
+                ]
+                if(_): {to > from} [
+                    utf8_index(start): line from
+                    utf8_index(end): line to
+                    slice(piece): line start {end - start}
+                    if(_): {link != "" || form != null} [ set(color): 1529513 ]
+                    kazan_paint_text(_): c x y piece color size
+                    if(_): {link != ""} [
+                        canvasline(_): c x {y + size + 1} {x + (to - from) * row_cell} {y + size + 1} color
+                    ]
+                ]
             ]
-        ]
         ]
         set(i): {i + 1}
     ]
@@ -377,12 +429,15 @@ kazan_selected_text(r): state [
     vec(parts): ""
     while(_): {i <= j} [
         at(row): rows i
-        at(line): row 0
-        utf8_index(start): line a
-        len(end): line
-        if(_): {i = j} [ utf8_index(end): line b ]
-        slice(piece): line start {end - start}
-        push(_): parts piece
+        at(image): row 7
+        if(_): {image = null} [
+            at(line): row 0
+            utf8_index(start): line a
+            len(end): line
+            if(_): {i = j} [ utf8_index(end): line b ]
+            slice(piece): line start {end - start}
+            push(_): parts piece
+        ]
         set(a): 0
         set(i): {i + 1}
     ]

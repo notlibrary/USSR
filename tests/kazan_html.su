@@ -15,6 +15,19 @@ init(r): argc argv [
         print(_): href
         fail(_): "Kazan HTML rendering or link mapping failed"
     ]
+    kazan_document(doc): "<p>Before<a href='full.jpeg'><img src='small.png?x=1&amp;y=2' alt='A &amp; B'></a>After</p>" true
+    btget(rows): doc "rows"
+    str_join(text): rows "|"
+    btget(links): doc "links"
+    btget(href): links "1"
+    btget(images): doc "images"
+    btget(image): images "1"
+    btget(src): image "src"
+    btget(pending): doc "image_urls"
+    len(count): pending
+    if(_): {text != "Before|[A & B]|After" || href != "full.jpeg" || src != "small.png?x=1&y=2" || count != 1} [
+        fail(_): "Kazan image rows lost their source, link, or fallback text"
+    ]
     kazan_document(doc): "<style>body { column-count: 2; color: #123456 } p { color: red; font-size: 20px }</style><body><p>Styled text</p></body>" true
     btget(rows): doc "rows"
     btget(colors): doc "colors"
