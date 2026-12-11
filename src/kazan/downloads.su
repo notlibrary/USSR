@@ -11,7 +11,7 @@ kazan_is_download(r): response [
     if(_): r [ return(r): r ]
     ryazan_resp_header(mime): response "content-type"
     if(_): {mime != ""} [
-        re_test(document): "^(text/(html|plain)|application/xhtml\\+xml)(\\s*;|\\s*$)" mime "i"
+        re_test(document): "^(text/(html|plain)|application/xhtml\\+xml|image/(png|jpeg|gif))(\\s*;|\\s*$)" mime "i"
         set(r): {document = false}
     ]
 ]

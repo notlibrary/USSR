@@ -518,6 +518,35 @@ sys_gui(r): a [
 
 # --- the natives, each a kernel command
 
+# Copy the compressed image bytes into the native library's address space.
+sys_pb_bitmap_open(r): a [
+    set(r): null
+    if(_): {gui_lib = null} [ return(r): r ]
+    at(canvas): a 0
+    at(bytes): a 1
+    typeof(t): bytes
+    if(_): {t != "vector"} [ return(r): r ]
+    len(n): bytes
+    if(_): {n = 0 || n > 4194304} [ return(r): r ]
+    c_alloc(p): n
+    if(_): {p = null || p = 0} [ return(r): r ]
+    c_write(written): p bytes
+    if(_): {written = n} [
+        gui_f(f): "gui_call"
+        c_call(st): f "petersburg_bitmap_open" "iii" canvas p n 0 0 0 0 0
+        gui_f(fk): "gui_result_kind"
+        c_call(kind): fk
+        if(_): {st = 1 && kind = 115} [
+            gui_f(ft): "gui_result_text"
+            c_call(text): ft
+            c_string(r): text
+        ]
+    ]
+    c_free(_): p
+]
+
+sys_pb_bitmap_clear(r): a [ gui_native(r): "petersburg_bitmap_clear" a ]
+sys_pb_canvas_image(r): a [ gui_native(r): "petersburg_canvas_image" a ]
 sys_pb_alive(r): a [ gui_native(r): "petersburg_alive" a ]
 sys_pb_button_hint(r): a [ gui_native(r): "petersburg_button_hint" a ]
 sys_pb_button_icon(r): a [ gui_native(r): "petersburg_button_icon" a ]
@@ -595,6 +624,9 @@ gui_syscalls(r): [
     k_syscall(_): "desktop_clipboard_write" "sys_clipboard_write"
     k_syscall(_): "desktop_clipboard_read" "sys_clipboard_read"
     set(r): 0
+    k_syscall(_): "petersburg_bitmap_open" "sys_pb_bitmap_open"
+    k_syscall(_): "petersburg_bitmap_clear" "sys_pb_bitmap_clear"
+    k_syscall(_): "petersburg_canvas_image" "sys_pb_canvas_image"
     k_syscall(_): "petersburg_alive" "sys_pb_alive"
     k_syscall(_): "petersburg_button_hint" "sys_pb_button_hint"
     k_syscall(_): "petersburg_button_icon" "sys_pb_button_icon"

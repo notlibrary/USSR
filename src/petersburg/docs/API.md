@@ -37,6 +37,9 @@ a diagnostic.
 | `canvasline(canvas, x1, y1, x2, y2, color)` | Canvas, four numbers, color | Zero; appends a line |
 | `canvascircle(canvas, cx, cy, radius, color)` | Canvas, three numbers, color | Zero; appends a circle outline |
 | `canvasarc(canvas, cx, cy, radius, start, end, color)` | Canvas, five numbers, color | Zero; appends an arc from `start` to `end` degrees |
+| `canvasbitmap(canvas, bytes)` | Canvas and a PNG, JPEG or GIF byte vector | A space-separated texture handle, width and height, or null on decode failure |
+| `canvasimage(canvas, bitmap, x, y, width, height, offset, strip)` | Canvas, texture handle, destination rectangle size and vertical strip in destination pixels | Zero; appends an image band to the canvas |
+| `canvasbitmapsreset(canvas)` | Canvas | Zero; releases its image cache and clears shapes if images were cached |
 | `canvasrect(canvas, x, y, width, height, color)` / `canvasfill(...)` | Canvas, four numbers, color | Zero; appends a rectangle outline / filled rectangle |
 | `canvastext(canvas, x, y, text, color)` | Canvas, two numbers, string, color | Zero; appends bitmap-font text |
 | `canvastextscale(canvas, x, y, text, color, scale)` | As `canvastext`, then an integer 1..16 | Zero; bitmap-font text with each font pixel `scale` pixels square (a character cell is `7 * scale` wide) |

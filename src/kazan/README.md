@@ -49,8 +49,17 @@ Kazan displays static UTF-8 HTML, XHTML, and plain text. HTML wraps to
 the canvas width and long plain-text lines can scroll horizontally. Basic
 embedded CSS supports simple block-element selectors and inline
 `color`/`font-size` declarations, plus `body` `column-count` values from
-one to four. JavaScript and WebAssembly are not executed, and images are
-shown as their `alt` text.
+one to four. JavaScript and WebAssembly are outside Kazan's static renderer.
+
+PNG, JPEG, and GIF display both inside pages and when opened directly.
+Images fit the canvas or column width and show their alt text if they
+cannot be displayed. GIFs display their first frame. Kazan accepts images
+up to 4 MiB compressed and 4 megapixels decoded, with up to 32 inline
+image URLs per page. HTTP attachments still go to Downloads.
+
+Petersburg decodes these formats using the vendored `stb_image.h` v2.34
+from commit `6b5799bae8a1fe3792691ef4b72ae26434c3e799`. Its license is in
+the header. Build the runtime from the same checkout to enable image display.
 Fragment scrolling is outside this version's scope. Document previews stop
 after 512 KiB of source.
 

@@ -210,6 +210,10 @@ kazan_document(r): source html [
     btput(_): r "headings" headings
     btree(forms):
     btput(_): r "form_rows" forms
+    btree(images):
+    btput(_): r "images" images
+    vec(image_urls): ""
+    btput(_): r "image_urls" image_urls
     btput(_): r "plain" {html = false}
     btput(_): r "base" ""
     btput(_): r "title" ""
@@ -397,8 +401,17 @@ kazan_html(r): doc source [
                 ]
             ]
             elif(_): {name = "img" && close = ""} [
+                kazan_attribute(src): token "src"
                 kazan_attribute(alt): token "alt"
-                if(_): {alt != ""} [ concat(text): text " [" alt "] " ]
+                if(_): {src != ""} [
+                    kazan_rows(_): doc text href heading style_color style_size
+                    set(text): ""
+                    kazan_image_row(image): doc alt href
+                    btput(_): image "src" src
+                    btget(pending): doc "image_urls"
+                    push(_): pending image
+                ]
+                elif(_): {alt != ""} [ concat(text): text " [" alt "] " ]
             ]
         ]
         else(_): [
@@ -492,4 +505,18 @@ kazan_form_control(r): form tag element caption initial [
     btput(_): control "method" method
     btget(controls): form "controls"
     push(_): controls control
+]
+
+
+# An image occupies one logical row whose alt text stays available on failure.
+kazan_image_row(r): doc alt href [
+    btget(rows): doc "rows"
+    len(row): rows
+    str_from_int(key): row
+    btree(r):
+    btget(images): doc "images"
+    btput(_): images key r
+    set(text): "[Image]"
+    if(_): {alt != ""} [ concat(text): "[" alt "]" ]
+    kazan_rows(_): doc text href 0 null 0
 ]

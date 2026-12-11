@@ -196,6 +196,18 @@ canvasrect(result): canvas x y width height color [
     petersburg_canvas_rect(result): canvas x y width height color
 ]
 
+canvasbitmap(result): canvas bytes [
+    petersburg_bitmap_open(result): canvas bytes
+]
+
+canvasbitmapsreset(result): canvas [
+    petersburg_bitmap_clear(result): canvas
+]
+
+canvasimage(result): canvas bitmap x y width height offset strip [
+    petersburg_canvas_image(result): canvas bitmap x y width height offset strip
+]
+
 canvasfill(result): canvas x y width height color [
     petersburg_canvas_fill(result): canvas x y width height color
 ]

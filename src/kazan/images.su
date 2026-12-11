@@ -1,0 +1,127 @@
+$once
+
+kazan_image_type(r): response [
+    ryazan_resp_header(mime): response "content-type"
+    re_test(r): "^image/(png|jpeg|gif)(\\s*;|\\s*$)" mime "i"
+]
+
+# Cap the compressed input, including chunked responses with no length.
+kazan_image_bytes(r): response [
+    set(r): null
+    btget(conn): response "stream"
+    btget(code): response "status"
+    ryazan_resp_header(encoding): response "content-encoding"
+    str_lower(encoding): encoding
+    ryazan_resp_header(length): response "content-length"
+    str_to_int(length): length 10
+    if(_): {code < 200 || code >= 300 || code = 206 || (encoding != "" && encoding != "identity") || (length != null && length > 4194304)} [
+        ryazan_stream_close(_): conn
+        return(r): r
+    ]
+    vec(data): ""
+    set(total): 0
+    ryazan_stream_next(chunk): conn
+    while(_): {chunk != null} [
+        len(n): chunk
+        if(_): {n = 0} [
+            if(_): {total > 0} [ set(r): data ]
+            break(_):
+        ]
+        set(total): {total + n}
+        if(_): {total > 4194304} [ break(_): ]
+        set(i): 0
+        while(_): {i < n} [
+            at(value): chunk i
+            push(_): data value
+            set(i): {i + 1}
+        ]
+        ryazan_stream_next(chunk): conn
+    ]
+    ryazan_stream_close(_): conn
+]
+
+kazan_image_document(r): response [
+    kazan_image_bytes(bytes): response
+    btget(url): response "url"
+    btget(status): response "status"
+    str_from_int(code): status
+    concat(message): "HTTP " code
+    kazan_document(doc): "" true
+    kazan_image_row(_): doc "Image could not be displayed" ""
+    btree(r):
+    btput(_): r "url" url
+    btput(_): r "status" message
+    btput(_): r "document" doc
+    btput(_): r "image_bytes" bytes
+]
+
+kazan_bitmap(r): canvas bytes [
+    set(r): null
+    canvasbitmap(info): canvas bytes
+    if(_): {info = null} [ return(r): r ]
+    str_split(values): info " "
+    at(id): values 0
+    at(w): values 1
+    at(h): values 2
+    str_to_int(id): id 10
+    str_to_int(w): w 10
+    str_to_int(h): h 10
+    vec(r): ""
+    push(_): r id
+    push(_): r w
+    push(_): r h
+]
+
+# An old fetch can finish after navigation. Only the current page can add
+# a bitmap to the canvas cache or trigger a redraw.
+kazan_load_images(r): doc url serial canvas [
+    btget(images): doc "image_urls"
+    kazan_document_base(base): doc url
+    btree(cache):
+    len(n): images
+    set(i): 0
+    set(requests): 0
+    getenv(os): "OS"
+    while(_): {i < n} [
+        set(current): kazan_page_serial?
+        if(_): {serial != current} [ return(r): 0 ]
+        at(image): images i
+        btget(src): image "src"
+        set(address): ""
+        if(_): {src != ""} [ kazan_resolve(address): base src ]
+        if(_): {address != ""} [
+            bthas(known): cache address
+            if(_): {known = false && requests < 32} [
+                set(requests): {requests + 1}
+                kazan_exchange(response): address "GET" "" "" true
+                btget(conn): response "stream"
+                set(bitmap): null
+                if(_): {conn != null} [
+                    set(current): kazan_page_serial?
+                    if(_): {serial = current} [
+                        kazan_image_bytes(bytes): response
+                        set(current): kazan_page_serial?
+                        if(_): {bytes != null && serial = current} [
+                            alive(open): canvas
+                            if(_): {open = 0} [ return(r): 0 ]
+                            kazan_bitmap(bitmap): canvas bytes
+                        ]
+                    ]
+                    else(_): [ ryazan_stream_close(_): conn ]
+                ]
+                btput(_): cache address bitmap
+            ]
+            set(current): kazan_page_serial?
+            if(_): {serial != current} [ return(r): 0 ]
+            btget(bitmap): cache address
+            if(_): {bitmap != null} [
+                btput(_): image "bitmap" bitmap
+                set(state): kazan_layout?
+                btput(_): state "columns" 0
+                kazan_draw(_):
+                if(_): {os = "Moscow"} [ petersburg_poll_events(_): ]
+            ]
+        ]
+        set(i): {i + 1}
+    ]
+]

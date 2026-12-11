@@ -317,6 +317,9 @@ long gui_call(const char *name, const char *kinds, long a0, long a1, long a2,
             gui_result = ussr_string(text);
         return 1;
     }
+    if (strcmp(name, "petersburg_bitmap_open") == 0 && strcmp(kinds, "iii") == 0)
+        return petersburg_bitmap_open(a0, (const unsigned char *)a1, (size_t)a2,
+                                      &gui_result);
     status = ussr_petersburg_dispatch(NULL, name, values, n, &gui_result);
     if (status > 0 && strncmp(name, "petersburg_create_", 18) == 0 &&
         gui_result.type == USSR_INTEGER)

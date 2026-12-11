@@ -193,6 +193,8 @@ static void gl_fragment(uint32_t *row, int x, uint32_t color, const gl_texture_t
 {
     if (tex != NULL)
     {
+        if (tex->texels == NULL)
+            return;
         uint32_t texel = color;
         unsigned a = gl_texel_alpha(tex, s, t, &texel);
         if (tex->channels != 1)

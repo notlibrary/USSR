@@ -20,6 +20,18 @@
 
 #include "ttf.h"
 
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_ONLY_PNG
+#define STBI_ONLY_JPEG
+#define STBI_ONLY_GIF
+#define STBI_NO_STDIO
+#define STBI_NO_LINEAR
+#define STBI_NO_SIMD
+#define STBI_NO_THREAD_LOCALS
+#define STBI_MAX_DIMENSIONS 4096
+#define STBI_ASSERT(x) ((void)0)
+#include "stb_image.h"
+
 #define PETERSBURG_MAX_SHAPES 200000
 
 typedef enum
@@ -45,6 +57,7 @@ typedef enum
     PETERSBURG_SHAPE_RECT,
     PETERSBURG_SHAPE_FILL,
     PETERSBURG_SHAPE_TEXT,
+    PETERSBURG_SHAPE_IMAGE,
     PETERSBURG_SHAPE_FONT_TEXT /* v[2] pixels per em, v[3] font handle */
 } petersburg_shape_kind_t;
 
@@ -55,8 +68,15 @@ typedef struct
     double v[6];
     unsigned long color;
     char *text;
+    GLuint texture;
     double width; /* lines, circles, arcs: pixels wide (0 or 1: thin) */
 } petersburg_shape_t;
+
+typedef struct petersburg_bitmap
+{
+    GLuint texture;
+    struct petersburg_bitmap *next;
+} petersburg_bitmap_t;
 
 typedef struct petersburg_widget
 {
@@ -110,6 +130,8 @@ typedef struct petersburg_widget
     unsigned char *marks;
     size_t mark_count;
     petersburg_shape_t *shapes;
+    petersburg_bitmap_t *bitmaps;
+    size_t bitmap_pixels;
     size_t shape_count;
     size_t shape_capacity;
     size_t keep_count;  /* canvaskeep: shapes up to here stay on canvasback */
@@ -1590,6 +1612,25 @@ static void petersburg_render_canvas(
                                    canvas->width,
                                    v[2] >= 1.0 ? (int)v[2] : 1);
             break;
+        case PETERSBURG_SHAPE_IMAGE:
+        {
+            float x = (float)(ox + v[0]), y = (float)(oy + v[1]);
+            float w = (float)v[2], h = (float)v[3];
+            float top = (float)v[4], bottom = (float)v[5];
+            glEnable(GL_TEXTURE_2D);
+            glEnable(GL_BLEND);
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            glBindTexture(GL_TEXTURE_2D, shape->texture);
+            glBegin(GL_QUADS);
+            glTexCoord2f(0, top);    glVertex2f(x, y);
+            glTexCoord2f(1, top);    glVertex2f(x + w, y);
+            glTexCoord2f(1, bottom); glVertex2f(x + w, y + h);
+            glTexCoord2f(0, bottom); glVertex2f(x, y + h);
+            glEnd();
+            glDisable(GL_BLEND);
+            glDisable(GL_TEXTURE_2D);
+            break;
+        }
         case PETERSBURG_SHAPE_FONT_TEXT:
             petersburg_font_text((float)(ox + v[0]), (float)(oy + v[1]),
                                  shape->text, shape->color, (long)v[3], v[2],
@@ -3058,6 +3099,85 @@ static int petersburg_canvas_dash(const char *name, const ussr_value_t *values,
     return 1;
 }
 
+static void petersburg_bitmap_clear(petersburg_widget_t *canvas)
+{
+    petersburg_widget_t *window;
+    if (canvas->bitmaps == NULL)
+        return;
+
+    window = petersburg_find(petersburg_window_of(canvas));
+    if (window != NULL && window->native_window != NULL)
+        glfwMakeContextCurrent(window->native_window);
+    while (canvas->bitmaps != NULL)
+    {
+        petersburg_bitmap_t *bitmap = canvas->bitmaps;
+        canvas->bitmaps = bitmap->next;
+        if (window != NULL && window->native_window != NULL)
+            glDeleteTextures(1, &bitmap->texture);
+        free(bitmap);
+    }
+    canvas->bitmap_pixels = 0;
+}
+
+/* Returns a printable handle and intrinsic dimensions for the script bridge.
+ * Invalid or oversized images return null so alt text can show. */
+static int petersburg_bitmap_open(long id, const unsigned char *data,
+                                   size_t size, ussr_value_t *out)
+{
+    petersburg_widget_t *canvas = petersburg_find(id);
+    petersburg_widget_t *window;
+    petersburg_bitmap_t *bitmap;
+    unsigned char *pixels;
+    int width, height;
+    size_t count;
+    char info[64];
+
+    out->type = USSR_NULL;
+    if (canvas == NULL || canvas->type != PETERSBURG_CANVAS ||
+        data == NULL || size == 0 || size > 4 * 1024 * 1024)
+        return 1;
+    window = petersburg_find(petersburg_window_of(canvas));
+    if (window == NULL || window->native_window == NULL ||
+        !stbi_info_from_memory(data, (int)size, &width, &height, NULL))
+        return 1;
+    count = (size_t)width * (size_t)height;
+    if (width <= 0 || height <= 0 || width > STBI_MAX_DIMENSIONS ||
+        height > STBI_MAX_DIMENSIONS || count > 4 * 1024 * 1024 ||
+        canvas->bitmap_pixels + count > 8 * 1024 * 1024)
+        return 1;
+
+    pixels = stbi_load_from_memory(data, (int)size, &width, &height, NULL, STBI_rgb_alpha);
+    if (pixels == NULL)
+        return 1;
+    bitmap = calloc(1, sizeof(*bitmap));
+    if (bitmap == NULL)
+    {
+        stbi_image_free(pixels);
+        return 1;
+    }
+    glfwMakeContextCurrent(window->native_window);
+    glGenTextures(1, &bitmap->texture);
+    if (bitmap->texture == 0)
+    {
+        stbi_image_free(pixels);
+        free(bitmap);
+        return 1;
+    }
+    glBindTexture(GL_TEXTURE_2D, bitmap->texture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0,
+                 GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    stbi_image_free(pixels);
+
+    bitmap->next = canvas->bitmaps;
+    canvas->bitmaps = bitmap;
+    canvas->bitmap_pixels += count;
+    snprintf(info, sizeof(info), "%ld %d %d", (long)bitmap->texture, width, height);
+    *out = ussr_string(info);
+    return 1;
+}
+
 static void petersburg_free_widget(petersburg_widget_t *widget)
 {
     if (widget->native_window != NULL)
@@ -3067,6 +3187,7 @@ static void petersburg_free_widget(petersburg_widget_t *widget)
         glfwDestroyWindow(widget->native_window);
     }
     petersburg_canvas_reset(widget);
+    petersburg_bitmap_clear(widget);
     free(widget->shapes);
     free(widget->marks);
     free(widget->pixels);
@@ -4253,6 +4374,87 @@ int ussr_petersburg_dispatch(
         }
         petersburg_canvas_reset(widget);
         widget->background = color;
+        *out = ussr_integer(0);
+        return 1;
+    }
+#ifndef MOSCOW_GUI_SHIM_H
+    if (strcmp(name, "petersburg_bitmap_open") == 0)
+    {
+        unsigned char *bytes;
+        size_t i, size;
+        int result;
+        if (!petersburg_arity(name, value_count, 2) ||
+            !petersburg_expect_integer(values, 0, &id) ||
+            values[1].type != USSR_VECTOR)
+            return -1;
+        size = ussr_vector_length(values[1].data.vector);
+        *out = ussr_null();
+        if (size == 0 || size > 4 * 1024 * 1024 || (bytes = malloc(size)) == NULL)
+            return 1;
+        for (i = 0; i < size; ++i)
+        {
+            ussr_value_t value;
+            if (!ussr_vector_get(values[1].data.vector, i, &value) ||
+                value.type != USSR_INTEGER || value.data.integer < 0 ||
+                value.data.integer > 255)
+            {
+                free(bytes);
+                return 1;
+            }
+            bytes[i] = (unsigned char)value.data.integer;
+        }
+        result = petersburg_bitmap_open(id, bytes, size, out);
+        free(bytes);
+        return result;
+    }
+#endif
+    if (strcmp(name, "petersburg_bitmap_clear") == 0)
+    {
+        if (!petersburg_arity(name, value_count, 1) ||
+            !petersburg_expect_integer(values, 0, &id) ||
+            (widget = petersburg_find(id)) == NULL || widget->type != PETERSBURG_CANVAS)
+            return -1;
+        if (widget->bitmaps != NULL)
+        {
+            petersburg_canvas_reset(widget);
+            petersburg_bitmap_clear(widget);
+        }
+        *out = ussr_integer(0);
+        return 1;
+    }
+    if (strcmp(name, "petersburg_canvas_image") == 0)
+    {
+        long handle;
+        double x, y, width, height, offset, strip;
+        petersburg_bitmap_t *bitmap;
+        petersburg_shape_t shape = {0};
+        if (!petersburg_arity(name, value_count, 8) ||
+            !petersburg_expect_integer(values, 0, &id) ||
+            (widget = petersburg_find(id)) == NULL || widget->type != PETERSBURG_CANVAS ||
+            !petersburg_expect_integer(values, 1, &handle) ||
+            !petersburg_expect_number(values, 2, &x) || !petersburg_expect_number(values, 3, &y) ||
+            !petersburg_expect_number(values, 4, &width) || !petersburg_expect_number(values, 5, &height) ||
+            !petersburg_expect_number(values, 6, &offset) || !petersburg_expect_number(values, 7, &strip))
+            return -1;
+        for (bitmap = widget->bitmaps; bitmap != NULL; bitmap = bitmap->next)
+            if ((long)bitmap->texture == handle)
+                break;
+        if (bitmap == NULL || !(width > 0 && height > 0 && offset >= 0 &&
+                               offset < height && strip > 0))
+            return -1;
+        if (strip > height - offset)
+            strip = height - offset;
+        shape.kind = PETERSBURG_SHAPE_IMAGE;
+        shape.texture = bitmap->texture;
+        shape.color = 0xffffff;
+        shape.v[0] = x;
+        shape.v[1] = y;
+        shape.v[2] = width;
+        shape.v[3] = strip;
+        shape.v[4] = offset / height;
+        shape.v[5] = (offset + strip) / height;
+        if (petersburg_shape_push(widget, &shape) != 0)
+            return -1;
         *out = ussr_integer(0);
         return 1;
     }
