@@ -1339,4 +1339,4 @@ It must stop apache2 before start self
 ```
 
 Add for cycle command to USSR using Advanced control block notation
-Document it carefully
+Document it carefully in USER MANUAL
