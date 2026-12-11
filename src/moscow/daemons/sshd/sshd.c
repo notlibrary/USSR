@@ -5,6 +5,7 @@
 #include <cpuid.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <libssh/libssh.h>
 #include <libssh/server.h>
 #include <openssl/crypto.h>
@@ -17,6 +18,7 @@
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include "ssh_console.h"
 
 #define CONFIG "/etc/sshd.conf"
 #define KEY "/etc/ssh_host_ed25519_key"
@@ -109,47 +111,66 @@ static void send_text(ssh_channel channel, const char *text)
     send_bytes(channel, text, strlen(text));
 }
 
-static int execute(ssh_channel channel, char *line)
+/* Moscow pipes are in-memory buffers, and an empty read gives EAGAIN.
+ * For a host-side build, a temporary stream also lets large output finish
+ * before we send it, without blocking on a bounded POSIX pipe. */
+static int execute(ssh_channel channel, const char *source)
 {
-    int output[2];
-    if (pipe(output) < 0) {
-        send_text(channel, "sshd: cannot open command output\r\n");
-        return 1;
+    int input = -1, output = -1;
+#ifndef USSR_MOSCOW
+    FILE *capture = tmpfile();
+    if (capture) input = output = fileno(capture);
+#else
+    int descriptors[2];
+    if (pipe(descriptors) == 0) {
+        input = descriptors[0];
+        output = descriptors[1];
     }
-    if (fcntl(output[0], F_SETFD, FD_CLOEXEC) < 0 ||
-        fcntl(output[1], F_SETFD, FD_CLOEXEC) < 0) {
-        close(output[0]);
-        close(output[1]);
+#endif
+    int saved_stdout = dup(STDOUT_FILENO);
+    int saved_stderr = dup(STDERR_FILENO);
+    int status = 1;
+    if (output < 0 || saved_stdout < 0 || saved_stderr < 0) {
         send_text(channel, "sshd: cannot prepare command output\r\n");
-        return 1;
+        goto done;
     }
 
-    posix_spawn_file_actions_t actions;
-    int error = posix_spawn_file_actions_init(&actions);
-    pid_t child = -1;
-    if (!error) {
-        error = posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0);
-        if (!error) error = posix_spawn_file_actions_adddup2(&actions, output[1], 1);
-        if (!error) error = posix_spawn_file_actions_adddup2(&actions, output[1], 2);
-        if (!error) error = posix_spawn_file_actions_addclose(&actions, output[1]);
-        if (!error) error = posix_spawn_file_actions_addclose(&actions, output[0]);
-        if (!error) {
-            char *const argv[] = {"/bin/ussr", "-e", line, NULL};
-            error = posix_spawn(&child, argv[0], &actions, NULL, argv, environ);
-        }
-        posix_spawn_file_actions_destroy(&actions);
+    fflush(stdout);
+    fflush(stderr);
+    int redirected = dup2(output, STDOUT_FILENO) >= 0 &&
+                     dup2(output, STDERR_FILENO) >= 0;
+    if (redirected) {
+        status = source ? ussr_ssh_console_eval(source) : ussr_ssh_console_start();
+        fflush(stdout);
+        fflush(stderr);
     }
-    close(output[1]);
+    if (dup2(saved_stdout, STDOUT_FILENO) < 0 ||
+        dup2(saved_stderr, STDERR_FILENO) < 0)
+        _exit(1);
+    if (!redirected) {
+        send_text(channel, "sshd: cannot redirect command output\r\n");
+        goto done;
+    }
 
-    if (error) send_text(channel, "sshd: could not run /bin/ussr\r\n");
+#ifndef USSR_MOSCOW
+    if (lseek(input, 0, SEEK_SET) < 0) {
+        status = 1;
+        goto done;
+    }
+#else
+    close(output);
+    output = -1;
+#endif
     char buf[2048], terminal[2 * sizeof buf], previous = '\0';
-    int output_error = 0;
     for (;;) {
-        ssize_t n = read(output[0], buf, sizeof buf);
+        ssize_t n = read(input, buf, sizeof buf);
         if (n == 0) break;
         if (n < 0) {
             if (errno == EINTR) continue;
-            output_error = 1;
+#ifdef USSR_MOSCOW
+            if (errno == EAGAIN) break;
+#endif
+            status = 1;
             break;
         }
         size_t size = 0;
@@ -158,20 +179,22 @@ static int execute(ssh_channel channel, char *line)
             terminal[size++] = buf[i];
             previous = buf[i];
         }
-        if (send_bytes(channel, terminal, size) < 0) output_error = 1;
-    }
-    close(output[0]);
-
-    if (error) return 1;
-    int status;
-    while (waitpid(child, &status, 0) < 0) {
-        if (errno != EINTR) {
-            send_text(channel, "sshd: could not wait for command\r\n");
-            return 1;
+        if (send_bytes(channel, terminal, size) < 0) {
+            status = 1;
+            break;
         }
     }
-    if (output_error || !WIFEXITED(status)) return 1;
-    return WEXITSTATUS(status);
+
+done:
+    if (saved_stdout >= 0) close(saved_stdout);
+    if (saved_stderr >= 0) close(saved_stderr);
+#ifndef USSR_MOSCOW
+    if (capture) fclose(capture);
+#else
+    if (input >= 0) close(input);
+    if (output >= 0) close(output);
+#endif
+    return status;
 }
 
 static int console(ssh_channel channel)
@@ -181,7 +204,8 @@ static int console(ssh_channel channel)
     int overflow = 0, after_cr = 0, status = 0;
     send_text(channel, "Moscow USSR command console\r\nussr> ");
     for (;;) {
-        int n = ssh_channel_read_timeout(channel, input, sizeof input, 0, 300000);
+        int n = ssh_channel_read_timeout(channel, input, sizeof input, 0, -1);
+        if (n == SSH_AGAIN) continue;
         if (n <= 0) return status;
         for (int i = 0; i < n; ++i) {
             unsigned char ch = (unsigned char)input[i];
@@ -250,6 +274,12 @@ static void serve(ssh_session session, const struct config *cfg)
     }
     if (!authenticated) return;
 
+    /* Keep the pre-authentication timeout, then allow idle shell clients
+     * and time between successive channels on an authenticated connection. */
+    long timeout = 0;
+    ssh_options_set(session, SSH_OPTIONS_TIMEOUT, &timeout);
+
+    int started = 0;
     ssh_channel channel = NULL;
     for (;;) {
         ssh_message msg = ssh_message_get(session);
@@ -267,9 +297,14 @@ static void serve(ssh_session session, const struct config *cfg)
                    subtype == SSH_CHANNEL_REQUEST_SHELL) {
             ssh_message_channel_request_reply_success(msg);
             ssh_message_free(msg);
-            int status = console(channel);
+            int status = started ? 0 : execute(channel, NULL);
+            if (status == 0) {
+                started = 1;
+                status = console(channel);
+            }
             close_channel(channel, status);
             channel = NULL;
+            if (!started) break;
             continue;
         } else if (channel && type == SSH_REQUEST_CHANNEL &&
                    ssh_message_channel_request_channel(msg) == channel &&
@@ -288,9 +323,14 @@ static void serve(ssh_session session, const struct config *cfg)
             command[length] = '\0';
             ssh_message_channel_request_reply_success(msg);
             ssh_message_free(msg);
-            int status = execute(channel, command);
+            int status = started ? 0 : execute(channel, NULL);
+            if (status == 0) {
+                started = 1;
+                status = execute(channel, command);
+            }
             close_channel(channel, status);
             channel = NULL;
+            if (!started) break;
             continue;
         } else {
             ssh_message_reply_default(msg);
@@ -298,10 +338,41 @@ static void serve(ssh_session session, const struct config *cfg)
         ssh_message_free(msg);
     }
     if (channel) close_channel(channel, 1);
+    if (started) ussr_ssh_console_stop();
 }
 
-int main(void)
+static int start_connection(const char *program, int server, int client)
 {
+    char descriptor[24];
+    snprintf(descriptor, sizeof descriptor, "%d", client);
+    char *const args[] = {(char *)program, "--connection", descriptor, NULL};
+    posix_spawn_file_actions_t actions;
+    int error = posix_spawn_file_actions_init(&actions);
+    if (error) return error;
+    error = posix_spawn_file_actions_addclose(&actions, server);
+    if (!error)
+        error = posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+    pid_t child;
+    if (!error)
+        error = posix_spawn(&child, program, &actions, NULL, args, environ);
+    posix_spawn_file_actions_destroy(&actions);
+    if (error) return error;
+    while (waitpid(child, NULL, 0) < 0) {
+        if (errno != EINTR) return errno;
+    }
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    int connection = -1;
+    if (argc != 1) {
+        char *end;
+        if (argc != 3 || strcmp(argv[1], "--connection") != 0) return 2;
+        long descriptor = strtol(argv[2], &end, 10);
+        if (*end || descriptor < 3 || descriptor > INT_MAX) return 2;
+        connection = (int)descriptor;
+    }
     struct config cfg;
     if (config_load(&cfg) < 0) {
         fputs("sshd: configure /etc/sshd.conf before starting\n", stderr);
@@ -321,6 +392,29 @@ int main(void)
         return 1;
     }
 
+    if (connection >= 0) {
+        /* The nested program owns both libssh and the interpreter. On
+         * Moscow exec runs synchronously, so no worker needs to run in
+         * parallel with the SSH transport or hold a native VM open. */
+        ssh_session session = ssh_new();
+        int status = 1;
+        if (session) {
+            long timeout = 15;
+            ssh_options_set(session, SSH_OPTIONS_TIMEOUT, &timeout);
+            if (ssh_bind_accept_fd(listener, session, connection) == SSH_OK) {
+                serve(session, &cfg);
+                ssh_disconnect(session);
+                status = 0;
+            }
+            ssh_free(session);
+        }
+        ssh_bind_free(listener);
+        ssh_finalize();
+        return status;
+    }
+
+    ssh_bind_free(listener);
+    ssh_finalize();
     int server = socket(AF_INET, SOCK_STREAM, 0);
     struct sockaddr_in addr = {.sin_family = AF_INET, .sin_port = htons(cfg.port)};
     if (server < 0 || bind(server, (struct sockaddr *)&addr, sizeof addr) < 0 ||
@@ -335,20 +429,10 @@ int main(void)
             perror("sshd: accept");
             break;
         }
-        ssh_session session = ssh_new();
-        if (!session) { close(client); break; }
-        long timeout = 15;
-        ssh_options_set(session, SSH_OPTIONS_TIMEOUT, &timeout);
-        if (ssh_bind_accept_fd(listener, session, client) == SSH_OK) {
-            serve(session, &cfg);
-            ssh_disconnect(session);
-        } else {
-            if (ssh_get_fd(session) != client) close(client);
-        }
-        ssh_free(session);
+        int error = start_connection(argv[0], server, client);
+        close(client);
+        if (error) fprintf(stderr, "sshd: could not run connection: %s\n", strerror(error));
     }
     close(server);
-    ssh_bind_free(listener);
-    ssh_finalize();
     return 1;
 }

@@ -186,6 +186,7 @@ const char *ussr_sched_first_mark(void);
  * Returns the main process's exit code, or -1 on failure.
  */
 int ussr_sched_run(int background_ok);
+void ussr_sched_reap_main(void);
 
 /* Number of live (not reaped) processes — diagnostics/tests. */
 size_t ussr_sched_proc_count(void);

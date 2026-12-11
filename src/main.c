@@ -51,6 +51,7 @@ extern int ussr_argument_evaluate(
 #include "alias.h"
 #include "history.h"
 #include "vm.h"
+#include "ssh_console.h"
 #include "scheduler.h"
 #include "eventq.h"
 #include "gc.h"
@@ -3455,6 +3456,30 @@ static int run_startup_files(void)
         status = run_startup_file("kiev.su");
     free(home_kiev);
     return status;
+}
+
+int ussr_ssh_console_start(void)
+{
+    srand(time(NULL));
+    seed_xrp32(rand());
+    ussr_init();
+    ussr_sched_init();
+    int status = run_startup_files();
+    ussr_sched_reap_main();
+    return status;
+}
+
+int ussr_ssh_console_eval(const char *source)
+{
+    int status = run_eval(source, 0, NULL);
+    ussr_sched_reap_main();
+    return status;
+}
+
+void ussr_ssh_console_stop(void)
+{
+    ussr_sched_cleanup();
+    ussr_cleanup();
 }
 
 /* A loaded history entry goes where a typed line goes: the line

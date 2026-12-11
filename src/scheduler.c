@@ -1253,6 +1253,17 @@ static int sched_any_live(void)
     return 0;
 }
 
+/* A session has consumed this entry's status and no longer needs its VM. */
+void ussr_sched_reap_main(void)
+{
+    ussr_proc_t *proc = ussr_sched_find(sched_main_pid);
+    if (proc != NULL && proc->state == USSR_PROC_ZOMBIE)
+    {
+        sched_proc_free(proc);
+        sched_main_pid = 0;
+    }
+}
+
 static int sched_main_done(void)
 {
     const ussr_proc_t *main_proc = ussr_sched_find(sched_main_pid);
