@@ -1299,12 +1299,12 @@ If > 1 day use date
 
 each year from 6 june
 
-Add linker to USSR 
+Add the linker to USSR 
 Invocation
 
 ussr --link script.su
 
-link.su is linker script it specifies .ru binaries entry point and output binary name
+script.su is the linker script it specifies .ru binaries entry point and output binary name
 linker scriptexample 
 ```
 output_name(_): "round.ru"
@@ -1317,11 +1317,26 @@ add_binary(_): "omsk.ru"
 link(_)
 ```
 
+It outputs statically linked .ru binary
+
 Now edit novgorod deploy script so it builds ROUND.ru as in linker script example
 It must also get SSL certs they are in the directory where certbot put it by default
-in ubuntu apache installation
+in ubuntu apache2 installation
 Also make omsk do slightly low quality JPEG thumbnails 70% by default
 Also deploy script should not make postgres role if it is already created
-We must do full stack here without apache help
+We must do full stack here without apache2 help
 The systemd service name should be round not novgorod
 It must stop apache2 before start self
+
+```USSR
+@[
+	for(i): 0 {i<10}
+	set(i): {i+1}  
+]
+[
+	print(_): i
+]
+```
+
+Add for cycle command to USSR using Advanced control block notation
+Document it carefully
