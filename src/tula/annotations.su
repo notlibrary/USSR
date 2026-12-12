@@ -136,7 +136,7 @@ tula_annotation_click(r): tool x y [
             tula_set_status(_): "Choose Text to enter a label"
             return(r): r
         ]
-        tl_text_e(entity): x y 2.5 text
+        tl_text_e(entity): x y TULA_LABEL_HEIGHT text
         tula_annotation_add(r): entity "Text added; click again to repeat, or choose Text for a new label"
         return(r): r
     ]
@@ -198,16 +198,78 @@ tula_annotation_click(r): tool x y [
 ]
 
 tula_drafting_font(r): [
-    set(r): 0
-    set(path): "fonts/pobeda.ttf"
+    vec(paths): ""
     getenv(root): "USSR_HOME"
     if(_): {root != null && root != ""} [
-        concat(candidate): root "/fonts/pobeda.ttf"
-        file_exists(found): candidate
-        if(_): found [ set(path): candidate ]
+        concat(path): root "/fonts/pobeda.ttf"
+        push(_): paths path
+        concat(path): root "/fonts/dejavu/DejaVuSansMono.ttf"
+        push(_): paths path
     ]
-    file_exists(found): path
-    if(_): found [ loadfont(r): path ]
+    push(_): paths "fonts/pobeda.ttf"
+    push(_): paths "fonts/dejavu/DejaVuSansMono.ttf"
+    getenv(windows): "WINDIR"
+    if(_): {windows != null && windows != ""} [
+        concat(path): windows "/Fonts/consola.ttf"
+        push(_): paths path
+        concat(path): windows "/Fonts/arial.ttf"
+        push(_): paths path
+    ]
+    push(_): paths "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"
+    push(_): paths "/usr/share/fonts/truetype/liberation2/LiberationMono-Regular.ttf"
+    set(r): 0
+    len(n): paths
+    set(i): 0
+    while(_): {i < n && r = 0} [
+        at(path): paths i
+        file_exists(found): path
+        if(_): found [ loadfont(r): path ]
+        set(i): {i + 1}
+    ]
+]
+
+tula_label_pixels(r): height [
+    set(r): {height * 1.4}
+    if(_): {r < 1} [ set(r): 1 ]
+    if(_): {r > 1000} [ set(r): 1000 ]
+]
+
+tula_label_bitmap_scale(r): height [
+    str_trunc(r): {height / 7 + 0.5}
+    if(_): {r < 1} [ set(r): 1 ]
+    if(_): {r > 16} [ set(r): 16 ]
+]
+
+# The insertion point and text metrics match the drawn label.
+tula_label_preview(r): canvas x y color [
+    set(text): tula_label_text?
+    if(_): {text = ""} [ return(r): 0 ]
+    set(view): tula_view?
+    at(scale): view 2
+    set(height): {TULA_LABEL_HEIGHT * scale}
+    tula_label_pixels(px): height
+    set(prefix): 0
+    str_starts(diameter): text "%%c"
+    if(_): diameter [
+        set(prefix): {2 * px * 0.24 + 3}
+        len(n): text
+        slice(text): text 3 {n - 3}
+    ]
+    set(font): tula_draft_font?
+    if(_): {font > 0} [
+        fontwidth(width): font px text
+        fontheight(box_height): font px
+        set(top): {y - 0.9 * px}
+    ]
+    else(_): [
+        tula_label_bitmap_scale(bitmap_scale): height
+        len(n): text
+        set(width): {n * 7 * bitmap_scale}
+        set(box_height): {7 * bitmap_scale}
+        set(top): {y - box_height}
+    ]
+    if(_): {top + box_height < y} [ set(box_height): {y - top} ]
+    canvasrect(r): canvas {x - 1} {top - 1} {width + prefix + 2} {box_height + 2} color
 ]
 
 # Render DXF's diameter escape as a circle with a slash, independent of
@@ -215,9 +277,7 @@ tula_drafting_font(r): [
 # scalable, geometric Pobeda outline font.
 tula_drafting_label(r): canvas x y height text ink [
     set(r): 0
-    set(px): {height * 1.4}
-    if(_): {px < 1} [ set(px): 1 ]
-    if(_): {px > 1000} [ set(px): 1000 ]
+    tula_label_pixels(px): height
     str_starts(diameter): text "%%c"
     if(_): diameter [
         set(radius): {px * 0.24}
@@ -234,9 +294,7 @@ tula_drafting_label(r): canvas x y height text ink [
         canvasfonttext(r): canvas x {y - 0.9 * px} text ink font px
     ]
     else(_): [
-        str_trunc(scale): {height / 7 + 0.5}
-        if(_): {scale < 1} [ set(scale): 1 ]
-        if(_): {scale > 16} [ set(scale): 16 ]
+        tula_label_bitmap_scale(scale): height
         canvastextscale(r): canvas x {y - 7 * scale} text ink scale
     ]
 ]

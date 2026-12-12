@@ -801,9 +801,29 @@ static size_t petersburg_textbox_next(const char *text, size_t pos)
 static const ttf_font_t *petersburg_textbox_font(const char *text)
 {
     const unsigned char *p = (const unsigned char *)text;
+    int i;
+
     while (*p != '\0' && *p < 0x80)
         ++p;
-    return *p != '\0' ? petersburg_font(1) : NULL;
+    if (*p == '\0')
+        return NULL;
+    /* A loaded font may lack Cyrillic or other characters in this field. */
+    for (i = 0; i < petersburg_font_count; ++i)
+    {
+        const ttf_font_t *font = &petersburg_fonts[i];
+        const unsigned char *next = p;
+        while (*next != '\0')
+        {
+            if (ttf_glyph_index(font, ttf_utf8_next(&next)) == 0)
+            {
+                next = NULL;
+                break;
+            }
+        }
+        if (next != NULL)
+            return font;
+    }
+    return petersburg_font(1);
 }
 
 static double petersburg_textbox_width(const char *text, size_t end,
@@ -889,7 +909,8 @@ static void petersburg_render_textbox(petersburg_widget_t *widget,
                         (float)(right - left), widget->height - 12);
     }
     if (font != NULL)
-        petersburg_font_text((float)x, widget->y + 8, text, 0xF2F5FA, 1, 16,
+        petersburg_font_text((float)x, widget->y + 8, text, 0xF2F5FA,
+                             (long)(font - petersburg_fonts) + 1, 16,
                              widget->x + widget->width - inset);
     else
         petersburg_text((float)x, widget->y + 12, text, 0.95f, 0.96f, 0.98f,

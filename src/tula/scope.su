@@ -149,7 +149,10 @@ tsc_overlay(r): canvas [
     set(anchor): tula_anchor?
     len(na): anchor
     set(note): ""
-    if(_): {na >= 2 && tool = "line"} [
+    if(_): {tool = "text"} [
+        tula_label_preview(_): canvas px py TSC_PREVIEW
+    ]
+    elif(_): {na >= 2 && tool = "line"} [
         set(last): {na - 2}
         at(ax): anchor last
         at(ay): anchor {last + 1}

@@ -181,20 +181,37 @@ init(result): arg_count arg_values [
     inject(_): dialog_window "key" 257 0 0
     settle(_):
     check(_): "Accepted text selects the tool" tula_tool? "text"
-    tula_to_screen_x(sx): 0
-    tula_to_screen_y(sy): 12
-    tulaclick(_): canvas sx sy
+    set(tula_mx): 300!
+    set(tula_my): 250!
+    tsc_refresh(_):
+    canvascount(with_preview): canvas
+    set(tula_tool): "select"!
+    tsc_refresh(_):
+    canvascount(crosshair_only): canvas
+    check(_): "Text preview adds one placement rectangle" with_preview {crosshair_only + 1}
+    set(tula_tool): "text"!
+    set(tula_mx): -1!
+    set(tula_my): -1!
+    tsc_point(placement): 300 250
+    tulaclick(_): canvas 300 250
     set(es): tula_entities?
     at(entity): es 0
     at(text): entity 4
     check(_): "Text places the entered label" text "ДА"
+    at(x): entity 1
+    at(y): entity 2
+    at(expected_x): placement 0
+    at(expected_y): placement 1
+    near(_): "Label anchors at the preview's horizontal position" x expected_x
+    near(_): "Label anchors at the preview's vertical position" y expected_y
     press(_): "Linear Dimension"
     check(_): "Linear Dimension button selects tool" tula_tool? "linear dimension"
-    tula_to_screen_y(sy): 0
+    tula_to_screen_x(sx): 0
+    tula_to_screen_y(sy): 20
     tulaclick(_): canvas sx sy
     tula_to_screen_x(sx): 15
     tulaclick(_): canvas sx sy
-    tula_to_screen_y(sy): -5
+    tula_to_screen_y(sy): 15
     tulaclick(_): canvas sx sy
     set(es): tula_entities?
     at(entity): es 1
