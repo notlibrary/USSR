@@ -49,6 +49,7 @@ $define TULA_GRID_MINOR 15592941
 $define TULA_GRID_MAJOR 14474460
 $define TULA_INK 1591684
 $define TULA_TEXT_INK 4876918
+$define TULA_LABEL_HEIGHT 2.5
 $define TULA_ANCHOR 13387063
 # The grid covers this many canvas pixels so it survives window resizes.
 $define TULA_EXTENT_X 4096
@@ -391,6 +392,7 @@ tulainitialize(canvas): window status filename [
 
 tula_tool_body(r): name [
     set(r): 0
+    set(previous): tula_tool?
     tula_fit_view(_tt_fitted):
     if(_): _tt_fitted [
         tula_redraw(_):
@@ -432,6 +434,9 @@ tula_tool_body(r): name [
     len(_tt_had): _tt_anchor
     if(_): {_tt_had > 0} [
         tula_redraw(_):
+    ]
+    elif(_): {name = "text" || previous = "text"} [
+        tsc_refresh(_):
     ]
 ]
 

@@ -39,9 +39,11 @@ Tula supports up to 10,000 entities per drawing.
 
 ## Text and dimensions
 
-- **Text** opens a label dialog. Enter a label and choose **OK**, then click its
-  insertion point. Click again to repeat it, or choose **Text** to enter a new
-  label. **Cancel** closes the dialog without changing the current tool.
+- **Text** opens a label dialog. Use your system's Russian keyboard layout
+  to type Cyrillic on Windows or Linux. Choose **OK**, then move the
+  crosshair to position the label's bounding rectangle. Click to place it.
+  Click again to repeat it, or choose **Text** to enter a new label.
+  **Cancel** closes the dialog without changing the current tool.
 - **Linear Dimension** takes two measured points and a third click to set
   the offset. The dimension line is parallel to the measured segment and
   uses its length in drawing units.
@@ -49,7 +51,8 @@ Tula supports up to 10,000 entities per drawing.
   the hole edge and then the label position to place a diameter line and
   its measured value.
 
-Labels use the geometric Pobeda outline font for drafting-style lettering.
+Labels use the geometric Pobeda outline font when available. Tula can also
+use DejaVu Sans Mono and other installed fonts that support Cyrillic.
 Dimensions are single selectable objects in Tula. DXF export writes their
 visible lines, arrows, and text.
 
