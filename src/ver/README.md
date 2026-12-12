@@ -43,7 +43,7 @@ printf '/* new entry */\n' >> boot.c
 "$ussr" /tmp/ver.ru push
 ```
 
-## Commands
+## Native Ver commands
 
 | Command | Behavior |
 | --- | --- |
@@ -64,10 +64,81 @@ printf '/* new entry */\n' >> boot.c
 
 A successful push or pull with a URL remembers it as the new origin.
 Use a directory, an absolute `file:///path/to/project` URL, or a Ver
-HTTP(S) endpoint. The format and protocol are specific to Ver.
-Git hosting URLs require a separate conversion.
+HTTP(S) endpoint. Ver peers use a separate format and protocol.
 
-## Network repositories
+## Git repositories
+
+Use an HTTP(S) URL ending in `.git` to select Git Smart HTTP. For a Git
+endpoint without the suffix use `clone --git URL [directory]`. The public
+USSR repository can be cloned without credentials.
+
+```ussr
+ver(_): "clone https://github.com/notlibrary/USSR.git"
+```
+
+Change into `USSR` before running the remaining commands. In Moscow use
+`run(_): "cd" "USSR"`. Set the identity in the environment of the process
+running Ver. Use a fork you can write to if you want to publish changes.
+
+```ussr
+setenv(_): "GIT_AUTHOR_NAME" "Ada Example"
+setenv(_): "GIT_AUTHOR_EMAIL" "ada@example.org"
+ver(_): "pull"
+ver(_): "branch docs/ver"
+ver(_): "switch docs/ver"
+# Edit README.md, then stage exactly the version you want to publish.
+ver(_): "add README.md"
+ver(_): "diff --cached"
+ver(_): "commit -m 'Document Ver'"
+ver(_): "push"
+```
+
+For private reads or authenticated pushes, supply a token through
+`VER_TOKEN` and set `VER_REMOTE` to the **exact HTTPS clone URL**.
+Use a token scoped to the repository with read access for clone/pull
+or write access for push. `VER_GIT_USER` defaults to `x-access-token`.
+Keep secrets out of URLs, scripts and command history. Ver sends Basic
+authentication only for that HTTPS origin and follows no redirects.
+Plain HTTP is suitable for a trusted local test server.
+
+### What travels over the wire
+
+- Ver talks directly to Git upload-pack and receive-pack using Ryazan.
+  The Git executable is only needed by the interoperability tests.
+- Clone follows the default branch and downloads its full ancestry,
+  including merge parents. An empty remote starts on `main`. Git log
+  displays first-parent IDs and subjects. Local commits use the staged
+  bytes and the supplied identity for both author and committer.
+- Pull and push operate on the current branch at the cloned URL. Pull
+  checks the working files before checkout. Push sends the advertised
+  old ID with the proposed update and requires the server to confirm it.
+  A missing branch can be created by pushing. Divergent histories stop
+  without a merge or force push.
+- The working directory contains `.ver/repo.kv`. Run Ver commands there.
+  To use the Git CLI, clone the same remote into another directory.
+  Dubna stores canonical Git commits and trees under `git/<sha1>`,
+  references shared Ver blobs for file data, and remembers remote tips
+  under `git/origin/<branch>`. No SQL or Git installation is required.
+
+### Compatibility limits
+
+The client supports SHA-1 repositories, Smart HTTP v0 and pack versions
+2 and 3 with offset and reference deltas. It buffers transfers. Limits
+are 32 MiB per response, 16 MiB per object, 100,000 incoming objects,
+64 levels of delta dependencies and 128 MiB for decoded data including
+delta instructions and their results. Outbound packs use stored DEFLATE
+blocks, so an update can exceed the transfer limit even if Git could
+compress it. Moscow's portable build is best suited to small projects.
+
+Checkout supports regular files and directories. Existing executable
+modes survive edits. POSIX hosts set the executable bit at checkout and
+can stage new executables. Windows and Moscow preserve imported modes
+in Git metadata. Symlinks, submodules, case collisions and unsafe paths
+in the selected snapshot block checkout. SSH, tags, LFS transfers,
+automatic merges, ignore rules and editing existing `.git` directories
+are outside this implementation. Prefer explicit paths with `add`.
+
+## Hosting a native Ver repository
 
 Compile `server.su` with `ussr -c src/ver/server.su /tmp/ver-server.ru`.
 In an empty directory run `ussr /tmp/ver.ru init --bare`, then
@@ -88,7 +159,7 @@ to trusted collaborators. GET transfers all reachable history. POST sends
 one branch with its full ancestry. The server accepts up to 16 MiB per push.
 Transfers are buffered in memory. The server never checks out incoming files.
 
-## Storage and limits
+## Native Ver storage and limits
 
 - `head`, `ref/<name>`, `stage` and `origin` store local state. A commit under
   `c/<sha256>` records its parent, timestamp, message and a sorted delta of
@@ -116,3 +187,9 @@ Transfers are buffered in memory. The server never checks out incoming files.
 From the USSR checkout run `python3 src/ver/test_ver.py -v`. Set
 `USSR_BIN` to select a different runtime. The tests compile both programs,
 use temporary repositories and run a loopback HTTP server.
+
+Run `python3 src/ver/test_git.py -v` with Git installed for local Git
+HTTP and HTTPS peers, including authenticated push, rejected updates,
+merge history, binary files, corruption and divergence. Set
+`VER_TEST_PORTABLE=1` to exercise the portable codecs used in Moscow.
+Rebuild USSR before compiling Ver to pick up the host runtime extensions.

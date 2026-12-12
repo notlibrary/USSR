@@ -314,6 +314,12 @@ static int pp_is_defined(
      * with (include depth 1), never inside an $include'd file. A library
      * can carry its own entry point:  $ifdef __MAIN__ ... init ... $endif
      */
+    if (strcmp(name, "__HOST_PATH_KIND__") == 0)
+        return 1;
+#if defined(USSR_TLS_OPENSSL) || defined(_WIN32)
+    if (strcmp(name, "__BINARY_CODEC__") == 0)
+        return 1;
+#endif
     if (strcmp(name, "__MAIN__") == 0 && pp_find_define(pp, name) == NULL)
         return pp->include_depth == 1;
     return pp_find_define(pp, name) != NULL;
@@ -1915,7 +1921,7 @@ static int pp_process_directive(
     {
         int result;
 
-        result = pp_parse_define(pp, cursor);
+        result = pp->current_active ? pp_parse_define(pp, cursor) : 0;
 
         free(directive);
 

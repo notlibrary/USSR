@@ -85,7 +85,8 @@ ver_open(r): root create [
         ver_put(_): r "stage" ""
     ]
     ver_get(format): r "format"
-    if(_): {format != "ver1"} [
+    btput(_): r "git" {format = "git-sha1"}
+    if(_): {format != "ver1" && format != "git-sha1"} [
         dubna_kv_close(_): db
         remove_dir(_): lock
         return(r): null
@@ -164,6 +165,8 @@ ver_commit_data(r): repo id [
 # Walk newest first. The first record for a path determines its value.
 # Optionally collect reachable objects for transport, excluding the index.
 ver_tree(r): repo tip objects [
+    btget(git): repo "git" false
+    if(_): git [ vg_tree(r): repo tip return(r): r ]
     btree(r):
     btree(seen):
     set(id): tip

@@ -1,0 +1,277 @@
+# RFC 1951 reader shared by Tver ZIP and Ver Git packs.
+$once
+
+df_bits(r): st n [
+    btget(data): st "data"
+    btget(pos): st "pos"
+    btget(buf): st "buf"
+    btget(cnt): st "cnt"
+    len(dl): data
+    while(_): {cnt < n} [
+        set(x): 0
+        if(_): {pos < dl} [ at(x): data pos ]
+        set(buf): {buf | (x << cnt)}
+        set(pos): {pos + 1}
+        set(cnt): {cnt + 8}
+    ]
+    set(r): {buf & ((1 << n) - 1)}
+    btput(_): st "buf" {buf >> n}
+    btput(_): st "cnt" {cnt - n}
+    btput(_): st "pos" pos
+]
+
+# a Huffman table from code lengths: [counts symbols]
+df_huff(r): lengths [
+    vec(count): ""
+    set(i): 0
+    while(_): {i < 16} [
+        push(_): count 0
+        set(i): {i + 1}
+    ]
+    len(n): lengths
+    set(i): 0
+    while(_): {i < n} [
+        at(l): lengths i
+        at(c): count l
+        set(count): l {c + 1}
+        set(i): {i + 1}
+    ]
+    set(count): 0 0
+    vec(offs): ""
+    push(_): offs 0
+    push(_): offs 0
+    set(i): 1
+    while(_): {i < 15} [
+        at(o): offs i
+        at(c): count i
+        push(_): offs {o + c}
+        set(i): {i + 1}
+    ]
+    vec(sym): ""
+    set(i): 0
+    while(_): {i < n} [
+        push(_): sym 0
+        set(i): {i + 1}
+    ]
+    set(i): 0
+    while(_): {i < n} [
+        at(l): lengths i
+        if(_): {l != 0} [
+            at(o): offs l
+            set(sym): o i
+            set(offs): l {o + 1}
+        ]
+        set(i): {i + 1}
+    ]
+    vec(r): ""
+    push(_): r count
+    push(_): r sym
+]
+
+df_decode(r): st h [
+    at(count): h 0
+    at(sym): h 1
+    set(code): 0
+    set(first): 0
+    set(index): 0
+    set(l): 1
+    while(_): {l < 16} [
+        df_bits(b): st 1
+        set(code): {code | b}
+        at(c): count l
+        if(_): {code - c < first} [
+            at(r): sym {index + code - first}
+            return(r): r
+        ]
+        set(index): {index + c}
+        set(first): {(first + c) << 1}
+        set(code): {code << 1}
+        set(l): {l + 1}
+    ]
+    set(r): -1
+]
+
+df_nums(r): text [
+    str_split(p): text " "
+    vec(r): ""
+    len(n): p
+    set(i): 0
+    while(_): {i < n} [
+        at(x): p i
+        str_to_int(v): x 10
+        push(_): r v
+        set(i): {i + 1}
+    ]
+]
+
+# raw deflate -> bytes, or null when it is not deflate
+deflate_read(r): data st limit [
+    set(r): null
+    btput(_): st "data" data
+    btget(start): st "pos" 0
+    btput(_): st "pos" start
+    btput(_): st "buf" 0
+    btput(_): st "cnt" 0
+    df_nums(lbase): "3 4 5 6 7 8 9 10 11 13 15 17 19 23 27 31 35 43 51 59 67 83 99 115 131 163 195 227 258"
+    df_nums(lext): "0 0 0 0 0 0 0 0 1 1 1 1 2 2 2 2 3 3 3 3 4 4 4 4 5 5 5 5 0"
+    df_nums(dbase): "1 2 3 4 5 7 9 13 17 25 33 49 65 97 129 193 257 385 513 769 1025 1537 2049 3073 4097 6145 8193 12289 16385 24577"
+    df_nums(dext): "0 0 0 0 1 1 2 2 3 3 4 4 5 5 6 6 7 7 8 8 9 9 10 10 11 11 12 12 13 13"
+    vec(out): ""
+    len(dl): data
+    set(last): 0
+    while(_): {last = 0} [
+        df_bits(last): st 1
+        df_bits(type): st 2
+        if(_): {type = 0} [
+            btput(_): st "buf" 0
+            btput(_): st "cnt" 0
+            btget(pos): st "pos"
+            if(_): {pos + 4 > dl} [ return(r): r ]
+            at(lo): data pos
+            at(hi): data {pos + 1}
+            set(ln): {lo | (hi << 8)}
+            at(lo): data {pos + 2}
+            at(hi): data {pos + 3}
+            len(have): out
+            if(_): {ln + lo + (hi << 8) != 65535 || pos + 4 + ln > dl} [ return(r): null ]
+            if(_): {limit >= 0 && have + ln > limit} [ return(r): null ]
+            set(pos): {pos + 4}
+            set(k): 0
+            while(_): {k < ln && pos < dl} [
+                at(x): data pos
+                push(_): out x
+                set(pos): {pos + 1}
+                set(k): {k + 1}
+            ]
+            btput(_): st "pos" pos
+        ]
+        elif(_): {type = 1 || type = 2} [
+            vec(ll): ""
+            vec(dlens): ""
+            if(_): {type = 1} [
+                set(i): 0
+                while(_): {i < 288} [
+                    set(l): 8
+                    if(_): {i >= 144 && i < 256} [ set(l): 9 ]
+                    if(_): {i >= 256 && i < 280} [ set(l): 7 ]
+                    push(_): ll l
+                    set(i): {i + 1}
+                ]
+                set(i): 0
+                while(_): {i < 30} [
+                    push(_): dlens 5
+                    set(i): {i + 1}
+                ]
+            ]
+            else(_): [
+                df_bits(hlit): st 5
+                df_bits(hdist): st 5
+                df_bits(hclen): st 4
+                set(hlit): {hlit + 257}
+                set(hdist): {hdist + 1}
+                set(hclen): {hclen + 4}
+                df_nums(order): "16 17 18 0 8 7 9 6 10 5 11 4 12 3 13 2 14 1 15"
+                vec(cl): ""
+                set(i): 0
+                while(_): {i < 19} [
+                    push(_): cl 0
+                    set(i): {i + 1}
+                ]
+                set(i): 0
+                while(_): {i < hclen} [
+                    df_bits(v): st 3
+                    at(o): order i
+                    set(cl): o v
+                    set(i): {i + 1}
+                ]
+                df_huff(ch): cl
+                vec(lens): ""
+                set(total): {hlit + hdist}
+                set(have): 0
+                while(_): {have < total} [
+                    df_decode(sym): st ch
+                    if(_): {sym < 0} [ return(r): r ]
+                    if(_): {sym < 16} [
+                        push(_): lens sym
+                        set(have): {have + 1}
+                    ]
+                    else(_): [
+                        set(rep): 0
+                        set(val): 0
+                        if(_): {sym = 16} [
+                            if(_): {have = 0} [ return(r): r ]
+                            at(val): lens {have - 1}
+                            df_bits(x): st 2
+                            set(rep): {3 + x}
+                        ]
+                        elif(_): {sym = 17} [
+                            df_bits(x): st 3
+                            set(rep): {3 + x}
+                        ]
+                        else(_): [
+                            df_bits(x): st 7
+                            set(rep): {11 + x}
+                        ]
+                        set(k): 0
+                        while(_): {k < rep} [
+                            push(_): lens val
+                            set(k): {k + 1}
+                        ]
+                        set(have): {have + rep}
+                    ]
+                ]
+                if(_): {have != total || hlit > 286} [ return(r): null ]
+                set(i): 0
+                while(_): {i < hlit} [
+                    at(x): lens i
+                    push(_): ll x
+                    set(i): {i + 1}
+                ]
+                while(_): {i < total} [
+                    at(x): lens i
+                    push(_): dlens x
+                    set(i): {i + 1}
+                ]
+            ]
+            df_huff(lh): ll
+            df_huff(dh): dlens
+            set(go): true
+            while(_): go [
+                btget(pos): st "pos"
+                len(have): out
+                if(_): {pos > dl || (limit >= 0 && have > limit)} [ return(r): null ]
+                df_decode(sym): st lh
+                if(_): {sym < 0} [ return(r): r ]
+                if(_): {sym < 256} [ push(_): out sym ]
+                elif(_): {sym = 256} [ set(go): false ]
+                else(_): [
+                    set(si): {sym - 257}
+                    if(_): {si >= 29} [ return(r): r ]
+                    at(lb): lbase si
+                    at(le): lext si
+                    df_bits(x): st le
+                    set(length): {lb + x}
+                    df_decode(ds): st dh
+                    if(_): {ds < 0 || ds >= 30} [ return(r): r ]
+                    at(db): dbase ds
+                    at(de): dext ds
+                    df_bits(y): st de
+                    set(dist): {db + y}
+                    len(ol): out
+                    if(_): {dist > ol} [ return(r): r ]
+                    set(k): 0
+                    while(_): {k < length} [
+                        at(x): out {ol - dist + k}
+                        push(_): out x
+                        set(k): {k + 1}
+                    ]
+                ]
+            ]
+        ]
+        else(_): [ return(r): r ]
+    ]
+    btget(pos): st "pos"
+    len(have): out
+    if(_): {pos > dl || (limit >= 0 && have != limit)} [ return(r): null ]
+    set(r): out
+]

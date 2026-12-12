@@ -29,10 +29,16 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y flex bison
+          sudo apt-get install -y flex bison libssl-dev pkg-config git
 
       - name: Build (debug)
-        run: make -f ussr-ubuntu.mk -j"$(nproc)" DEBUG=1 ussr
+        run: make -f ussr-ubuntu.mk -j"$(nproc)" DEBUG=1 RYAZAN_REQUIRE_TLS=1 ussr
 
       - name: Test (default set)
         run: sh tests/run_default.sh ./ussr
+
+      - name: Ver and Git interoperability
+        run: |
+          python3 src/ver/test_ver.py -v
+          python3 src/ver/test_git.py -v
+          VER_TEST_PORTABLE=1 python3 src/ver/test_git.py -v

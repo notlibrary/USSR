@@ -22,6 +22,7 @@
 #                          HTTP_PROXY from the environment ("none": off)
 #         cookies          a jar from ryazan_cookies_new
 #         binary           true: the body comes back as bytes too
+#         body_bytes      send this byte vector with Content-Length
 #         body_file        a file streamed as the (chunked) body
 #         user_agent       the User-Agent header ("ussr-ryazan")
 #   -> null when no response came (ryazan_fetch_error(e): says why), or a
@@ -179,6 +180,50 @@ ryazan_url_resolve(r): base ref [
 ]
 
 # --- connections: btrees with sock, tls, buf, key ---------------------------
+
+_rzh_send_bytes(r): c bytes [
+    btget(sock): c "sock"
+    btget(tls): c "tls"
+    len(n): bytes
+    set(r): 0
+    set(off): 0
+    while(_): {r = 0 && off < n} [
+        vec(piece): ""
+        set(i): off
+        while(_): {i < n && i - off < 16384} [
+            at(b): bytes i
+            push(_): piece b
+            set(i): {i + 1}
+        ]
+        if(_): tls [
+            tls_send_bytes(sent): sock piece
+        ]
+        else(_): [
+            socket_send_bytes(sent): sock piece
+        ]
+        if(_): {sent < 0} [
+            set(r): {0 - 1}
+        ]
+        elif(_): {sent = 0} [
+            wait_writable(_): sock
+        ]
+        else(_): [
+            set(off): {off + sent}
+        ]
+    ]
+    if(_): {r = 0 && tls} [
+        set(fl): 2
+        while(_): {fl = 2} [
+            tls_flush(fl): sock
+            if(_): {fl = 2} [
+                wait_writable(_): sock
+            ]
+        ]
+        if(_): {fl < 0} [
+            set(r): {0 - 1}
+        ]
+    ]
+]
 
 _rzh_send(r): conn text [
     btget(sock): conn "sock"
@@ -803,14 +848,21 @@ _rzh_once(r): method u lines body opts deadline [
     ]
     typeof(bt): body
     set(chunks): null
-    if(_): {body_file != ""} [
+    _rzo(payload): opts "body_bytes" null
+    if(_): {payload != null} [
+        len(length): payload
+        str_from_int(size): length
+        concat(req): req "Content-Length: " size "\r\n"
+    ]
+    elif(_): {body_file != ""} [
         set(chunks): "file"
     ]
     elif(_): {bt = "vector"} [
         set(chunks): body
     ]
     typeof(cht): chunks
-    if(_): {cht != "null"} [
+    if(_): {payload != null} [ set(body): "" ]
+    elif(_): {cht != "null"} [
         concat(req): req "Transfer-Encoding: chunked\r\n"
     ]
     elif(_): {bt = "string" && (body != "" || method = "POST" || method = "PUT" || method = "PATCH")} [
@@ -833,6 +885,7 @@ _rzh_once(r): method u lines body opts deadline [
         concat(req): req body
     ]
     _rzh_send(sent): conn req
+    if(_): {sent = 0 && payload != null} [ _rzh_send_bytes(sent): conn payload ]
     if(_): {sent = 0 && cht != "null"} [
         _rzh_send_chunks(sent): conn chunks body_file
     ]

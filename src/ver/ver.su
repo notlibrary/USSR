@@ -1,9 +1,19 @@
 # Include this file for ver(_): "command ...", or run it directly.
 $once
+$ifdef VER_PORTABLE
+$else
+$ifdef __HOST_PATH_KIND__
+$define VER_HOST 1
+$endif
+$ifdef __BINARY_CODEC__
+$define VER_FAST 1
+$endif
+$endif
 $include "store.su"
 $include "work.su"
 $include "checkout.su"
 $include "exchange.su"
+$include "git_http.su"
 
 ver_arg(r): args i [
     len(n): args
@@ -11,11 +21,17 @@ ver_arg(r): args i [
     if(_): {i < n} [ at(r): args i ]
 ]
 
-ver_clone(r): root arg target [
-    if(_): {arg = ""} [ ver_error(r): "clone URL [directory]" return(r): r ]
+ver_clone(r): root arg target force_git [
+    if(_): {arg = ""} [ ver_error(r): "clone [--git] URL [directory]" return(r): r ]
     ver_url(url): root arg
+    str_ends(git): url ".git"
+    re_test(web): "^https?://" url
+    set(git): {force_git || (git && web)}
+    if(_): {git && web = false} [ ver_error(r): "Git transport requires an HTTP(S) URL" return(r): r ]
     if(_): {target = ""} [
         path_base(target): url
+        str_ends(suffix): target ".git"
+        if(_): {git && suffix} [ len(size): target slice(target): target 0 {size - 4} ]
         ver_safe(valid): target
         if(_): {valid = false} [ set(target): "clone" ]
     ]
@@ -28,8 +44,10 @@ ver_clone(r): root arg target [
         len(n): entries
         if(_): {n != 0} [ ver_error(r): "destination must be empty" return(r): r ]
     ]
-    ver_fetch(pack): url
-    if(_): {pack = null} [ ver_error(r): "cannot read remote" return(r): r ]
+    if(_): {git = false} [
+        ver_fetch(pack): url
+        if(_): {pack = null} [ ver_error(r): "cannot read remote" return(r): r ]
+    ]
     if(_): {exists = 0} [
         make_dir(rc): dest
         if(_): {rc != 0} [ ver_error(r): "cannot create destination" return(r): r ]
@@ -37,7 +55,10 @@ ver_clone(r): root arg target [
     ver_open(repo): dest true
     if(_): {repo = null} [ ver_error(r): "cannot create repository" return(r): r ]
     ver_state(rc): repo
-    if(_): {rc = 0} [ ver_receive(rc): repo pack "clone" ]
+    if(_): {rc = 0} [
+        if(_): git [ vg_pull(rc): repo url true ]
+        else(_): [ ver_receive(rc): repo pack "clone" ]
+    ]
     if(_): {rc = 0} [ ver_put(_): repo "origin" url ]
     ver_close(r): repo rc
     if(_): {r != 0} [
@@ -55,12 +76,17 @@ ver_run(r): root args [
     ver_arg(arg): args 1
     ver_arg(extra): args 2
     if(_): {cmd = "help" || cmd = ""} [
-        print(_): "ver init [--bare] | clone URL [directory] | add [path ...] | commit [-m message]"
+        print(_): "ver init [--bare] | clone [--git] URL [directory] | add [path ...] | commit [-m message]"
         print(_): "ver status | diff [--cached|--unstaged] | log | branch [name] | switch name"
         print(_): "ver push [URL] | pull [URL]"
         return(r): 0
     ]
-    if(_): {cmd = "clone" && n <= 3} [ ver_clone(r): root arg extra return(r): r ]
+    if(_): {cmd = "clone" && arg = "--git" && n <= 4} [
+        ver_arg(dest): args 3
+        ver_clone(r): root extra dest true
+        return(r): r
+    ]
+    if(_): {cmd = "clone" && n <= 3} [ ver_clone(r): root arg extra false return(r): r ]
     if(_): {cmd = "init"} [
         if(_): {n > 2 || (arg != "" && arg != "--bare")} [ ver_error(r): "init [--bare]" return(r): r ]
         ver_open(repo): root true
