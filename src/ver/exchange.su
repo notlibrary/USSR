@@ -1,0 +1,267 @@
+$once
+$include "../ryazan/http.su"
+
+# A pack only exports objects reachable from the requested refs. Local
+# staging data, credentials and the source's own origin never travel.
+ver_pack(r): repo only [
+    btget(db): repo "db"
+    ver_get(head): repo "head"
+    if(_): {only != ""} [ set(head): only ]
+    concat(header): "VER1\t" head
+    vec(lines): ""
+    push(_): lines header
+    btree(objects):
+    dubna_kv_range(refs): db "ref/" "ref0" -1
+    len(n): refs
+    set(i): 0
+    while(_): {i < n} [
+        at(pair): refs i
+        at(key): pair 0
+        at(tip): pair 1
+        set(i): {i + 1}
+        concat(want): "ref/" only
+        if(_): {only != "" && key != want} [ continue(_): ]
+        ver_tree(tree): repo tip objects
+        if(_): {tree = null} [ return(r): null ]
+        concat(line): key "\t" tip
+        push(_): lines line
+    ]
+    btkeys(keys): objects
+    len(n): keys
+    set(i): 0
+    while(_): {i < n} [
+        at(key): keys i
+        str_starts(blob): key "b/"
+        if(_): blob [
+            slice(id): key 2 64
+            ver_expand(data): repo id 0
+        ]
+        else(_): [ ver_get(data): repo key ]
+        if(_): {data = null} [ return(r): null ]
+        concat(line): key "\t" data
+        push(_): lines line
+        set(i): {i + 1}
+    ]
+    str_join(r): lines "\n"
+]
+
+# Parse as data only. Never decode or execute an incoming USSR program.
+ver_unpack(r): repo pack [
+    set(r): null
+    str_split(lines): pack "\n"
+    len(n): lines
+    if(_): {n < 2} [ return(r): null ]
+    at(header): lines 0
+    str_split_max(parts): header "\t" 2
+    len(size): parts
+    if(_): {size != 2} [ return(r): null ]
+    at(version): parts 0
+    at(head): parts 1
+    if(_): {version != "VER1"} [ return(r): null ]
+    btree(refs):
+    btree(seen):
+    set(i): 1
+    while(_): {i < n} [
+        at(line): lines i
+        set(i): {i + 1}
+        str_split_max(parts): line "\t" 2
+        len(size): parts
+        if(_): {size != 2} [ return(r): null ]
+        at(key): parts 0
+        at(value): parts 1
+        bthas(duplicate): seen key
+        if(_): duplicate [ return(r): null ]
+        btput(_): seen key true
+        str_starts(ref): key "ref/"
+        if(_): ref [
+            len(size): key
+            slice(name): key 4 {size - 4}
+            ver_name(ok): name
+            ver_id(valid): value
+            if(_): {ok = false || valid = false} [ return(r): null ]
+            btput(_): refs name value
+        ]
+        else(_): [
+            re_test(ok): "^[bc]/[0-9a-f]{64}$" key
+            if(_): {ok = false} [ return(r): null ]
+            slice(id): key 2 64
+            sha256_hex(hash): value
+            if(_): {hash != id} [ return(r): null ]
+            str_starts(blob): key "b/"
+            if(_): blob [
+                base64_decode(bytes): value
+                if(_): {bytes = null} [ return(r): null ]
+                ver_bytes(canonical): bytes
+                if(_): {canonical != value} [ return(r): null ]
+            ]
+            else(_): [
+                re_test(bad): "[\\x00-\\x08\\x0a-\\x1f\\x7f]" value
+                if(_): bad [ return(r): null ]
+            ]
+            ver_get(old): repo key
+            if(_): {old = null} [ ver_put(_): repo key value ]
+        ]
+    ]
+    bthas(found): refs head
+    if(_): {found = false} [ return(r): null ]
+    btkeys(names): refs
+    len(n): names
+    set(i): 0
+    btree(objects):
+    while(_): {i < n} [
+        at(name): names i
+        btget(id): refs name
+        ver_tree(tree): repo id objects
+        if(_): {tree = null} [ return(r): null ]
+        set(i): {i + 1}
+    ]
+    btkeys(keys): objects
+    len(m): keys
+    btkeys(all): seen
+    len(count): all
+    if(_): {count != n + m} [ return(r): null ]
+    set(i): 0
+    while(_): {i < m} [
+        at(key): keys i
+        bthas(included): seen key
+        if(_): {included = false} [ return(r): null ]
+        set(i): {i + 1}
+    ]
+    btree(r):
+    btput(_): r "refs" refs
+    btput(_): r "head" head
+]
+
+ver_receive(r): repo pack mode [
+    ver_unpack(info): repo pack
+    if(_): {info = null} [ ver_error(r): "invalid Ver pack" return(r): r ]
+    btget(refs): info "refs"
+    btget(head): info "head"
+    btget(current): repo "head"
+    btkeys(names): refs
+    len(n): names
+    if(_): {mode = "clone"} [
+        set(i): 0
+        while(_): {i < n} [
+            at(name): names i
+            btget(id): refs name
+            concat(key): "ref/" name
+            ver_put(_): repo key id
+            set(i): {i + 1}
+        ]
+        btget(id): refs head
+        ver_put(_): repo "head" head
+        ver_checkout(r): repo id
+        return(r): r
+    ]
+    if(_): {mode = "pull"} [
+        # Discover published branches without moving any other local tip.
+        set(i): 0
+        while(_): {i < n} [
+            at(name): names i
+            ver_ref(known): repo name
+            if(_): {known = null} [
+                concat(key): "ref/" name
+                btget(branch_tip): refs name
+                ver_put(_): repo key branch_tip
+            ]
+            set(i): {i + 1}
+        ]
+        set(head): current
+    ]
+    elif(_): {n != 1} [ ver_error(r): "push one branch at a time" return(r): r ]
+    btget(id): refs head
+    if(_): {id = null} [ ver_error(r): "remote branch missing" return(r): r ]
+    ver_ref(old): repo head
+    if(_): {old = id} [ return(r): 0 ]
+    if(_): {old != null} [
+        ver_contains(ff): repo id old
+        if(_): {ff = false} [
+            if(_): {mode = "pull"} [
+                ver_contains(ahead): repo old id
+                if(_): ahead [ return(r): 0 ]
+            ]
+            ver_error(r): "non-fast-forward update refused"
+            return(r): r
+        ]
+    ]
+    ver_get(bare): repo "bare"
+    if(_): {current = head && bare != "yes"} [
+        ver_checkout(rc): repo id
+        if(_): {rc != 0} [ return(r): rc ]
+    ]
+    concat(key): "ref/" head
+    ver_put(r): repo key id
+]
+
+ver_url(r): root url [
+    re_test(web): "^https?://" url
+    if(_): web [ return(r): url ]
+    str_starts(file): url "file://"
+    if(_): file [
+        len(n): url
+        slice(url): url 7 {n - 7}
+    ]
+    path_join(path): root url
+    path_normalize(r): path
+]
+
+ver_http(r): url method body [
+    set(headers): "Content-Type: application/x-ver"
+    getenv(token): "VER_TOKEN"
+    getenv(scope): "VER_REMOTE"
+    if(_): {scope != url} [ set(token): "" ]
+    if(_): {token != null && token != ""} [
+        re_test(ok): "^[A-Za-z0-9._~-]+$" token
+        if(_): {ok = false} [ return(r): null ]
+        concat(headers): headers "\nAuthorization: Bearer " token
+    ]
+    btree(opts):
+    btput(_): opts "max_redirects" 0
+    btput(_): opts "timeout" 60
+    ryazan_fetch(resp): method url headers body opts
+    if(_): {resp = null} [ return(r): null ]
+    btget(status): resp "status"
+    if(_): {status != 200} [ return(r): null ]
+    btget(r): resp "body"
+]
+
+ver_fetch(r): url [
+    re_test(web): "^https?://" url
+    if(_): web [ ver_http(r): url "GET" "" return(r): r ]
+    ver_open(remote): url false
+    if(_): {remote = null} [ return(r): null ]
+    ver_pack(r): remote ""
+    ver_close(_): remote 1
+]
+
+ver_sync(r): repo mode arg [
+    btget(root): repo "root"
+    ver_get(url): repo "origin"
+    if(_): {arg != ""} [ ver_url(url): root arg ]
+    if(_): {url = null || url = ""} [ ver_error(r): "specify a remote" return(r): r ]
+    if(_): {mode = "pull"} [
+        ver_fetch(pack): url
+        if(_): {pack = null} [ ver_error(r): "cannot read remote" return(r): r ]
+        ver_receive(r): repo pack mode
+    ]
+    else(_): [
+        btget(head): repo "head"
+        ver_pack(pack): repo head
+        if(_): {pack = null} [ ver_error(r): "incomplete history" return(r): r ]
+        re_test(web): "^https?://" url
+        if(_): web [
+            ver_http(reply): url "POST" pack
+            if(_): {reply != "ok"} [ ver_error(r): "remote refused push" return(r): r ]
+            set(r): 0
+        ]
+        else(_): [
+            ver_open(remote): url false
+            if(_): {remote = null} [ ver_error(r): "remote missing or busy" return(r): r ]
+            ver_state(rc): remote
+            if(_): {rc = 0} [ ver_receive(rc): remote pack "push" ]
+            ver_close(r): remote rc
+        ]
+    ]
+    if(_): {r = 0} [ ver_put(_): repo "origin" url ]
+]

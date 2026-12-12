@@ -1,0 +1,346 @@
+$once
+
+# Store a changed file as a splice of its previous base64 representation
+# when the unchanged ends pay for the header. Bound the dependency chain.
+# Wire blobs are always expanded so no other branch or index is required.
+ver_expand(r): repo id depth [
+    if(_): {depth > 16} [ return(r): null ]
+    concat(key): "b/" id
+    ver_get(text): repo key
+    if(_): {text = null} [ return(r): null ]
+    str_starts(delta): text "@"
+    if(_): delta [
+        str_split_max(parts): text " " 4
+        len(count): parts
+        if(_): {count != 4} [ return(r): null ]
+        at(header): parts 0
+        len(n): header
+        if(_): {n != 65} [ return(r): null ]
+        slice(base): header 1 64
+        ver_expand(old): repo base {depth + 1}
+        if(_): {old = null} [ return(r): null ]
+        at(a): parts 1
+        at(b): parts 2
+        at(middle): parts 3
+        str_to_int(left): a 10
+        str_to_int(right): b 10
+        if(_): {left = null || right = null} [ return(r): null ]
+        len(n): old
+        if(_): {left < 0 || right < 0 || left > n || right > n - left} [ return(r): null ]
+        slice(prefix): old 0 left
+        slice(suffix): old {n - right} right
+        concat(text): prefix middle suffix
+    ]
+    sha256_hex(hash): text
+    if(_): {hash != id} [ return(r): null ]
+    set(r): text
+]
+
+ver_common(r): a b limit suffix [
+    len(m): a
+    len(n): b
+    set(r): 0
+    while(_): {r < limit} [
+        str_trunc(mid): {(r + limit + 1) / 2}
+        set(x): 0
+        set(y): 0
+        if(_): suffix [ set(x): {m - mid} set(y): {n - mid} ]
+        slice(first): a x mid
+        slice(second): b y mid
+        if(_): {first = second} [ set(r): mid ]
+        else(_): [ set(limit): {mid - 1} ]
+    ]
+]
+
+ver_save_blob(r): repo path text [
+    sha256_hex(r): text
+    concat(key): "b/" r
+    ver_get(known): repo key
+    if(_): {known != null} [ return(r): r ]
+    btget(tree): repo "tree"
+    btget(base): tree path "-"
+    len(n): text
+    if(_): {base != "-" && n > 96} [
+        ver_expand(old): repo base 1
+        if(_): {old != null} [
+            len(m): old
+            set(limit): n
+            if(_): {m < n} [ set(limit): m ]
+            ver_common(left): old text limit false
+            ver_common(right): old text {limit - left} true
+            if(_): {left + right > 96} [
+                slice(middle): text left {n - left - right}
+                str_from_int(a): left
+                str_from_int(b): right
+                concat(text): "@" base " " a " " b " " middle
+            ]
+        ]
+    ]
+    ver_put(_): repo key text
+]
+
+ver_blob(r): repo id [
+    ver_expand(data): repo id 0
+    if(_): {data = null} [ return(r): null ]
+    base64_decode(r): data
+]
+
+# Use bounded chunks to avoid growing a long base64 string one group at a time.
+ver_bytes(r): bytes [
+    len(n): bytes
+    if(_): {n < 24576} [ base64_encode(r): bytes return(r): r ]
+    vec(parts): ""
+    set(i): 0
+    while(_): {i < n} [
+        set(end): {i + 12288}
+        if(_): {end > n} [ set(end): n ]
+        vec(chunk): ""
+        while(_): {i < end} [
+            at(b): bytes i
+            push(_): chunk b
+            set(i): {i + 1}
+        ]
+        base64_encode(part): chunk
+        push(_): parts part
+    ]
+    str_join(r): parts ""
+]
+
+ver_disk(r): repo path save [
+    btget(root): repo "root"
+    path_join(full): root path
+    file_exists(found): full
+    if(_): {found = false} [ return(r): "-" ]
+    is_dir(dir): full
+    if(_): dir [ return(r): null ]
+    read_bytes(data): full
+    if(_): {data = null} [ return(r): null ]
+    ver_bytes(text): data
+    if(_): save [ ver_save_blob(r): repo path text ]
+    else(_): [ sha256_hex(r): text ]
+]
+
+ver_scan(r): repo dir paths depth [
+    if(_): {depth > 64} [ ver_error(r): "directory nesting limit" return(r): r ]
+    btget(root): repo "root"
+    path_join(full): root dir
+    list_dir(entries): full
+    if(_): {entries = null} [ ver_error(r): "cannot list directory" return(r): r ]
+    len(n): entries
+    set(i): 0
+    while(_): {i < n} [
+        at(name): entries i
+        set(i): {i + 1}
+        str_ends(sub): name "/"
+        if(_): sub [
+            len(size): name
+            slice(name): name 0 {size - 1}
+        ]
+        str_lower(lower): name
+        if(_): {lower = ".ver" || lower = ".git"} [ continue(_): ]
+        path_join(path): dir name
+        ver_safe(ok): path
+        if(_): {ok = false} [ ver_error(r): "unsupported filename" return(r): r ]
+        if(_): sub [
+            ver_scan(rc): repo path paths {depth + 1}
+            if(_): {rc != 0} [ return(r): rc ]
+        ]
+        else(_): [ btput(_): paths path true ]
+    ]
+    set(r): 0
+]
+
+ver_union(r): paths tree prefix [
+    btkeys(keys): tree
+    len(n): keys
+    set(i): 0
+    while(_): {i < n} [
+        at(path): keys i
+        str_starts(match): path prefix
+        if(_): {prefix = "" || match} [ btput(_): paths path true ]
+        set(i): {i + 1}
+    ]
+]
+
+ver_add(r): repo target [
+    btget(tree): repo "tree"
+    btget(stage): repo "stage"
+    btget(root): repo "root"
+    btree(paths):
+    str_ends(slash): target "/"
+    len(width): target
+    if(_): {slash && width > 1} [ slice(target): target 0 {width - 1} ]
+    str_starts(dot): target "./"
+    if(_): dot [ len(width): target slice(target): target 2 {width - 2} ]
+    if(_): {target = "."} [ set(target): "" ]
+    if(_): {target != ""} [
+        ver_safe(ok): target
+        if(_): {ok = false} [ ver_error(r): "expected a relative path" return(r): r ]
+    ]
+    path_join(full): root target
+    is_dir(dir): full
+    set(prefix): ""
+    if(_): {target != ""} [ concat(prefix): target "/" ]
+    ver_union(_): paths tree prefix
+    ver_union(_): paths stage prefix
+    if(_): dir [
+        ver_scan(rc): repo target paths 0
+        if(_): {rc != 0} [ return(r): rc ]
+    ]
+    else(_): [
+        bthas(had): tree target
+        bthas(added): stage target
+        file_exists(found): full
+        if(_): {found || had || added} [ btput(_): paths target true ]
+        btkeys(names): paths
+        len(n): names
+        if(_): {n = 0} [ ver_error(r): "unknown path" return(r): r ]
+    ]
+    btkeys(names): paths
+    len(n): names
+    set(i): 0
+    while(_): {i < n} [
+        at(path): names i
+        ver_disk(blob): repo path true
+        if(_): {blob = null} [ ver_error(r): "cannot read file" return(r): r ]
+        btget(old): tree path "-"
+        if(_): {old = blob} [ btdel(_): stage path ]
+        else(_): [ btput(_): stage path blob ]
+        set(i): {i + 1}
+    ]
+    ver_encode(data): stage
+    ver_put(r): repo "stage" data
+]
+
+ver_commit(r): repo message [
+    btget(head): repo "head"
+    btget(parent): repo "tip"
+    ver_get(delta): repo "stage"
+    if(_): {delta = ""} [ ver_error(r): "nothing staged" return(r): r ]
+    re_test(bad): "[\\x00-\\x1f\\x7f]" message
+    if(_): bad [ ver_error(r): "use a single-line message" return(r): r ]
+    time(now):
+    str_from_int(stamp): now
+    concat(text): parent "\t" stamp " " message "\t" delta
+    ver_object(id): repo "c/" text
+    concat(key): "ref/" head
+    ver_put(_): repo key id
+    ver_put(_): repo "stage" ""
+    print(_): id
+    set(r): 0
+]
+
+ver_log(r): repo [
+    btget(id): repo "tip"
+    while(_): {id != "-"} [
+        ver_commit_data(parts): repo id
+        at(info): parts 1
+        concat(line): id " " info
+        print(_): line
+        at(id): parts 0
+    ]
+    set(r): 0
+]
+
+# One replacement hunk between the common prefix and suffix.
+ver_hunk(r): path before after [
+    concat(label): "--- a/" path "\n+++ b/" path
+    print(_): label
+    bytes_text(a): before
+    bytes_text(b): after
+    if(_): {a = null || b = null} [ print(_): "Binary files differ" return(r): 0 ]
+    str_split(left): a "\n"
+    str_split(right): b "\n"
+    len(m): left
+    len(n): right
+    str_ends(lf_a): a "\n"
+    str_ends(lf_b): b "\n"
+    if(_): {lf_a && lf_b} [ set(m): {m - 1} set(n): {n - 1} ]
+    if(_): {a = "" && lf_b} [ set(n): {n - 1} ]
+    if(_): {b = "" && lf_a} [ set(m): {m - 1} ]
+    if(_): {a = ""} [ set(m): 0 ]
+    if(_): {b = ""} [ set(n): 0 ]
+    set(i): 0
+    while(_): {i < m && i < n} [
+        at(x): left i
+        at(y): right i
+        if(_): {x != y} [ break(_): ]
+        set(i): {i + 1}
+    ]
+    while(_): {m > i && n > i} [
+        at(x): left {m - 1}
+        at(y): right {n - 1}
+        if(_): {x != y} [ break(_): ]
+        set(m): {m - 1}
+        set(n): {n - 1}
+    ]
+    str_from_int(line): {i + 1}
+    str_from_int(deleted): {m - i}
+    str_from_int(added): {n - i}
+    concat(label): "@@ -" line "," deleted " +" line "," added " @@"
+    print(_): label
+    set(j): i
+    while(_): {j < m} [
+        at(text): left j
+        concat(out): "-" text
+        print(_): out
+        set(j): {j + 1}
+    ]
+    while(_): {i < n} [
+        at(text): right i
+        concat(out): "+" text
+        print(_): out
+        set(i): {i + 1}
+    ]
+]
+
+ver_diff(r): repo mode [
+    btget(tree): repo "tree"
+    btget(stage): repo "stage"
+    btget(root): repo "root"
+    btree(paths):
+    ver_union(_): paths tree ""
+    ver_union(_): paths stage ""
+    if(_): {mode = "status"} [
+        ver_scan(rc): repo "" paths 0
+        if(_): {rc != 0} [ return(r): rc ]
+    ]
+    btkeys(names): paths
+    len(n): names
+    set(i): 0
+    while(_): {i < n} [
+        at(path): names i
+        set(i): {i + 1}
+        btget(base): tree path "-"
+        btget(index): stage path base
+        set(old): base
+        set(new): index
+        if(_): {mode != "--cached"} [
+            ver_disk(new): repo path false
+            if(_): {new = null} [ ver_error(r): "cannot read work tree" return(r): r ]
+        ]
+        if(_): {mode = "status"} [
+            if(_): {base != index} [ concat(line): "staged " path print(_): line ]
+            if(_): {new != index} [
+                set(kind): "modified "
+                if(_): {index = "-"} [ set(kind): "untracked " ]
+                if(_): {new = "-"} [ set(kind): "deleted " ]
+                concat(line): kind path
+                print(_): line
+            ]
+            continue(_):
+        ]
+        if(_): {mode = "--unstaged"} [ set(old): index ]
+        if(_): {old = new} [ continue(_): ]
+        vec(a): ""
+        vec(b): ""
+        if(_): {old != "-"} [ ver_blob(a): repo old ]
+        if(_): {new != "-"} [
+            if(_): {mode = "--cached"} [ ver_blob(b): repo new ]
+            else(_): [ path_join(full): root path read_bytes(b): full ]
+        ]
+        if(_): {a = null || b = null} [ ver_error(r): "missing file data" return(r): r ]
+        ver_hunk(_): path a b
+    ]
+    set(r): 0
+]

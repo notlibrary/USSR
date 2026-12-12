@@ -1,0 +1,145 @@
+# Include this file for ver(_): "command ...", or run it directly.
+$once
+$include "store.su"
+$include "work.su"
+$include "checkout.su"
+$include "exchange.su"
+
+ver_arg(r): args i [
+    len(n): args
+    set(r): ""
+    if(_): {i < n} [ at(r): args i ]
+]
+
+ver_clone(r): root arg target [
+    if(_): {arg = ""} [ ver_error(r): "clone URL [directory]" return(r): r ]
+    ver_url(url): root arg
+    if(_): {target = ""} [
+        path_base(target): url
+        ver_safe(valid): target
+        if(_): {valid = false} [ set(target): "clone" ]
+    ]
+    path_join(dest): root target
+    path_normalize(dest): dest
+    is_dir(exists): dest
+    if(_): exists [
+        list_dir(entries): dest
+        if(_): {entries = null} [ ver_error(r): "cannot list destination" return(r): r ]
+        len(n): entries
+        if(_): {n != 0} [ ver_error(r): "destination must be empty" return(r): r ]
+    ]
+    ver_fetch(pack): url
+    if(_): {pack = null} [ ver_error(r): "cannot read remote" return(r): r ]
+    if(_): {exists = 0} [
+        make_dir(rc): dest
+        if(_): {rc != 0} [ ver_error(r): "cannot create destination" return(r): r ]
+    ]
+    ver_open(repo): dest true
+    if(_): {repo = null} [ ver_error(r): "cannot create repository" return(r): r ]
+    ver_state(rc): repo
+    if(_): {rc = 0} [ ver_receive(rc): repo pack "clone" ]
+    if(_): {rc = 0} [ ver_put(_): repo "origin" url ]
+    ver_close(r): repo rc
+    if(_): {r != 0} [
+        path_join(dir): dest ".ver"
+        path_join(file): dir "repo.kv"
+        remove_file(_): file
+        remove_dir(_): dir
+        if(_): {exists = 0} [ remove_dir(_): dest ]
+    ]
+]
+
+ver_run(r): root args [
+    len(n): args
+    ver_arg(cmd): args 0
+    ver_arg(arg): args 1
+    ver_arg(extra): args 2
+    if(_): {cmd = "help" || cmd = ""} [
+        print(_): "ver init [--bare] | clone URL [directory] | add [path ...] | commit [-m message]"
+        print(_): "ver status | diff [--cached|--unstaged] | log | branch [name] | switch name"
+        print(_): "ver push [URL] | pull [URL]"
+        return(r): 0
+    ]
+    if(_): {cmd = "clone" && n <= 3} [ ver_clone(r): root arg extra return(r): r ]
+    if(_): {cmd = "init"} [
+        if(_): {n > 2 || (arg != "" && arg != "--bare")} [ ver_error(r): "init [--bare]" return(r): r ]
+        ver_open(repo): root true
+        if(_): {repo = null} [ ver_error(r): "cannot create .ver" return(r): r ]
+        if(_): {arg = "--bare"} [ ver_put(_): repo "bare" "yes" ]
+        ver_close(r): repo 0
+        return(r): r
+    ]
+    ver_open(repo): root false
+    if(_): {repo = null} [ ver_error(r): "repository missing or locked" return(r): r ]
+    ver_state(rc): repo
+    if(_): {rc = 0} [ ver_dispatch(rc): repo args cmd arg n ]
+    ver_close(r): repo rc
+]
+
+ver_dispatch(r): repo args cmd arg n [
+    ver_get(bare): repo "bare"
+    if(_): {bare = "yes" && (cmd = "add" || cmd = "switch" || cmd = "diff" || cmd = "status")} [
+        ver_error(r): "command needs a work tree"
+        return(r): r
+    ]
+    if(_): {cmd = "add"} [
+        if(_): {n = 1} [ ver_add(r): repo "" return(r): r ]
+        set(i): 1
+        while(_): {i < n} [
+            at(path): args i
+            ver_add(r): repo path
+            if(_): {r != 0} [ return(r): r ]
+            set(i): {i + 1}
+        ]
+    ]
+    elif(_): {cmd = "commit"} [
+        set(i): 1
+        if(_): {arg = "-m"} [ set(i): 2 ]
+        vec(words): ""
+        while(_): {i < n} [
+            at(word): args i
+            push(_): words word
+            set(i): {i + 1}
+        ]
+        str_join(message): words " "
+        if(_): {message = ""} [ set(message): "commit" ]
+        ver_commit(r): repo message
+    ]
+    elif(_): {cmd = "log" && n = 1} [ ver_log(r): repo ]
+    elif(_): {cmd = "status" && n = 1} [ ver_diff(r): repo "status" ]
+    elif(_): {cmd = "diff" && n <= 2 && (arg = "" || arg = "--cached" || arg = "--unstaged")} [ ver_diff(r): repo arg ]
+    elif(_): {(cmd = "branch" || cmd = "switch") && n <= 2} [ ver_branch(r): repo arg {cmd = "switch"} ]
+    elif(_): {(cmd = "push" || cmd = "pull") && n <= 2} [ ver_sync(r): repo cmd arg ]
+    else(_): [ ver_error(r): "invalid arguments. Try ver help" ]
+]
+
+ver(r): line [
+    vec(args): ""
+    str_trim(line): line
+    while(_): {line != ""} [
+        re_find(match): "^(\"[^\"]*\"|'[^']*'|[^ \\t]+)" line
+        if(_): {match = null} [ ver_error(r): "invalid arguments" return(r): r ]
+        at(word): match 1
+        len(n): word
+        byte(ch): word 0
+        if(_): {ch = 34 || ch = 39} [
+            if(_): {n < 2} [ ver_error(r): "unclosed quote" return(r): r ]
+            byte(last): word {n - 1}
+            if(_): {last != ch} [ ver_error(r): "unclosed quote" return(r): r ]
+            slice(word): word 1 {n - 2}
+        ]
+        push(_): args word
+        len(size): line
+        slice(line): line n {size - n}
+        str_trim(line): line
+    ]
+    getcwd(root):
+    ver_run(r): root args
+]
+
+$ifdef __MAIN__
+init(r): argc argv [
+    if(_): {argc = 1} [ at(line): argv 0 ver(r): line ]
+    else(_): [ getcwd(root): ver_run(r): root argv ]
+]
+$endif

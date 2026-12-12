@@ -1,0 +1,79 @@
+# Run from a bare repository. The server never checks out submitted files.
+$include "ver.su"
+$include "../ukraine/ukraine.su"
+
+uk_route(r): method target request [
+    if(_): {target != "/repo"} [
+        uk_response(r): "404 Not Found" "text/plain" "use /repo"
+        return(r): r
+    ]
+    getenv(token): "VER_TOKEN"
+    if(_): {token != null && token != ""} [
+        uk_request_header(auth): request "authorization"
+        concat(expected): "Bearer " token
+        if(_): {auth != expected} [
+            uk_response(r): "403 Forbidden" "text/plain" "access denied"
+            return(r): r
+        ]
+    ]
+    elif(_): {method != "GET"} [
+        uk_response(r): "403 Forbidden" "text/plain" "read only"
+        return(r): r
+    ]
+    getcwd(root):
+    ver_open(repo): root false
+    if(_): {repo = null} [
+        uk_response(r): "503 Service Unavailable" "text/plain" "repository busy"
+        return(r): r
+    ]
+    ver_get(bare): repo "bare"
+    if(_): {bare != "yes"} [
+        ver_close(_): repo 1
+        uk_response(r): "403 Forbidden" "text/plain" "bare repository required"
+        return(r): r
+    ]
+    if(_): {method = "GET"} [
+        ver_pack(pack): repo ""
+        ver_close(_): repo 1
+        if(_): {pack = null} [ uk_response(r): "500 Internal Server Error" "text/plain" "incomplete history" ]
+        else(_): [ uk_response(r): "200 OK" "application/x-ver" pack ]
+    ]
+    elif(_): {method = "POST"} [
+        uk_request_body(pack): request
+        ver_state(rc): repo
+        if(_): {rc = 0} [ ver_receive(rc): repo pack "push" ]
+        ver_close(status): repo rc
+        if(_): {status = 0} [ uk_response(r): "200 OK" "text/plain" "ok" ]
+        else(_): [ uk_response(r): "409 Conflict" "text/plain" "push rejected" ]
+    ]
+    else(_): [
+        ver_close(_): repo 1
+        uk_response(r): "405 Method Not Allowed" "text/plain" "use GET or POST"
+    ]
+]
+
+init(r): argc argv [
+    getcwd(root):
+    ver_open(repo): root false
+    if(_): {repo = null} [ ver_error(r): "run init --bare first" return(r): r ]
+    ver_get(bare): repo "bare"
+    ver_close(_): repo 1
+    if(_): {bare != "yes"} [ ver_error(r): "bare repository required" return(r): r ]
+    set(port): 8787
+    if(_): {argc > 0} [
+        at(text): argv 0
+        str_to_int(port): text 10
+        if(_): {port = null} [ return(r): 1 ]
+        if(_): {port < 1 || port > 65535} [ return(r): 1 ]
+    ]
+    global(_): uk_max_body
+    set(uk_max_body): 16777216
+    if(_): {argc = 4} [
+        at(host): argv 1
+        at(cert): argv 2
+        at(secret): argv 3
+        uk_server_tls(r): host port cert secret
+    ]
+    elif(_): {argc <= 1} [ uk_server(r): "127.0.0.1" port ]
+    else(_): [ ver_error(r): "server [port [host certificate key]]" ]
+]

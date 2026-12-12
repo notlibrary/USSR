@@ -1,0 +1,150 @@
+$once
+
+# Backups remain under the exclusive lock until the KV transaction commits.
+ver_finish_files(r): repo success [
+    btget(undo): repo "undo"
+    if(_): {undo = null} [ return(r): 0 ]
+    len(n): undo
+    while(_): {n > 0} [
+        pop(step): undo
+        at(full): step 0
+        at(backup): step 1
+        at(written): step 2
+        if(_): success [
+            if(_): {backup != ""} [ remove_file(_): backup ]
+        ]
+        else(_): [
+            if(_): written [ remove_file(_): full ]
+            if(_): {backup != ""} [
+                rename_path(rc): backup full
+                if(_): {rc != 0} [ ver_error(_): "restore file from .ver/lock" ]
+            ]
+        ]
+        set(n): {n - 1}
+    ]
+]
+
+ver_parents(r): root path [
+    str_split(parts): path "/"
+    len(n): parts
+    set(i): 0
+    while(_): {i + 1 < n} [
+        at(part): parts i
+        path_join(root): root part
+        is_dir(dir): root
+        if(_): {dir = 0} [
+            make_dir(rc): root
+            if(_): {rc != 0} [ return(r): 1 ]
+        ]
+        set(i): {i + 1}
+    ]
+    set(r): 0
+]
+
+ver_checkout(r): repo tip [
+    btget(old): repo "tree"
+    btget(root): repo "root"
+    btget(lock): repo "lock"
+    ver_get(stage): repo "stage"
+    if(_): {stage != ""} [ ver_error(r): "commit staged changes first" return(r): r ]
+    ver_tree(new): repo tip null
+    if(_): {new = null} [ ver_error(r): "incomplete history" return(r): r ]
+    btree(paths):
+    ver_union(_): paths old ""
+    ver_union(_): paths new ""
+    btkeys(names): paths
+    len(n): names
+    set(i): 0
+    vec(plan): ""
+    while(_): {i < n} [
+        at(path): names i
+        btget(a): old path "-"
+        btget(b): new path "-"
+        set(i): {i + 1}
+        if(_): {a = b} [ continue(_): ]
+        ver_disk(current): repo path false
+        if(_): {current != a} [
+            concat(msg): "local changes or obstruction at " path
+            ver_error(r): msg
+            return(r): r
+        ]
+        push(_): plan path
+    ]
+    vec(undo): ""
+    btput(_): repo "undo" undo
+    len(n): plan
+    set(i): 0
+    while(_): {i < n} [
+        at(path): plan i
+        btget(a): old path "-"
+        btget(b): new path "-"
+        path_join(full): root path
+        str_from_int(num): i
+        set(backup): ""
+        if(_): {a != "-"} [
+            path_join(backup): lock num
+            rename_path(rc): full backup
+            if(_): {rc != 0} [ ver_error(r): "cannot back up file" return(r): r ]
+        ]
+        vec(step): ""
+        push(_): step full
+        push(_): step backup
+        push(_): step false
+        push(_): undo step
+        if(_): {b != "-"} [
+            ver_blob(bytes): repo b
+            if(_): {bytes = null} [ ver_error(r): "corrupt file data" return(r): r ]
+            ver_parents(rc): root path
+            if(_): {rc != 0} [ ver_error(r): "cannot create directory" return(r): r ]
+            path_join(temp): lock "new"
+            len(size): bytes
+            write_bytes(written): temp bytes
+            set(rc): 1
+            if(_): {written = size} [ rename_path(rc): temp full ]
+            if(_): {rc != 0} [
+                remove_file(_): temp
+                ver_error(r): "cannot install file"
+                return(r): r
+            ]
+            set(step): 2 true
+        ]
+        set(i): {i + 1}
+    ]
+    set(r): 0
+]
+
+ver_branch(r): repo name switch [
+    btget(head): repo "head"
+    btget(tip): repo "tip"
+    if(_): {name = "" && switch = false} [
+        btget(db): repo "db"
+        dubna_kv_range(refs): db "ref/" "ref0" -1
+        len(n): refs
+        set(i): 0
+        while(_): {i < n} [
+            at(pair): refs i
+            at(key): pair 0
+            len(size): key
+            slice(branch): key 4 {size - 4}
+            set(mark): "  "
+            if(_): {branch = head} [ set(mark): "* " ]
+            concat(line): mark branch
+            print(_): line
+            set(i): {i + 1}
+        ]
+        return(r): 0
+    ]
+    ver_name(ok): name
+    if(_): {ok = false} [ ver_error(r): "invalid branch" return(r): r ]
+    ver_ref(id): repo name
+    if(_): switch [
+        if(_): {id = null} [ ver_error(r): "unknown branch" return(r): r ]
+        ver_checkout(r): repo id
+        if(_): {r = 0} [ ver_put(_): repo "head" name ]
+    ]
+    else(_): [
+        if(_): {id != null} [ ver_error(r): "branch exists" return(r): r ]
+        concat(key): "ref/" name
+        ver_put(r): repo key tip
+    ]
+]

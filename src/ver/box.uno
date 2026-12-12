@@ -1,0 +1,1 @@
+'Package{name=`ver`,version=`0.1.0`,description=`Distributed version control with Dubna KV and HTTP peers`,entry=`ver.su`,dependencies=[`library`,`dubna`,`ryazan`,`ukraine`],files=[`ver.su`,`store.su`,`work.su`,`checkout.su`,`exchange.su`,`server.su`,`README.md`,`test_ver.py`],license=`UNSPECIFIED`,minimum_ussr=`0.5.1`,source=``}'
