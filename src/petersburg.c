@@ -4469,7 +4469,10 @@ int ussr_petersburg_dispatch(
         }
         if (strcmp(name, "petersburg_show") == 0)
         {
-            glfwShowWindow(widget->native_window);
+            if (glfwGetWindowAttrib(widget->native_window, GLFW_VISIBLE))
+                glfwFocusWindow(widget->native_window);
+            else
+                glfwShowWindow(widget->native_window);
             petersburg_run_requested = 1;
         }
         else if (strcmp(name, "petersburg_close") == 0)

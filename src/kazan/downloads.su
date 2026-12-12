@@ -60,12 +60,7 @@ kazan_download_name(r): response [
 
 kazan_download_directory(r): [
     set(r): ""
-    getenv(os): "OS"
-    getenv(home): "HOME"
-    if(_): {os = "Windows_NT"} [
-        getenv(profile): "USERPROFILE"
-        if(_): {profile != null && profile != ""} [ set(home): profile ]
-    ]
+    kazan_home(home):
     if(_): {home = null || home = ""} [ return(r): r ]
     concat(path): home "/Downloads"
     is_dir(there): path
