@@ -67,6 +67,19 @@ the header. Build the runtime from the same checkout to enable image display.
 Fragment scrolling is outside this version's scope. Document previews stop
 after 512 KiB of source.
 
+## Browsing history
+
+Press **Ctrl+H** to open the history window. It lists visited pages
+newest first. Double-click a URL to reopen it, or use the arrow keys
+to select a URL and press Enter. Click **Clear History** at the top
+left to delete the saved visits. The current page and its Back stack
+stay available.
+
+Kazan saves history across restarts in Dubna KV at
+`~/.kazan/history.kv` (`%USERPROFILE%\.kazan\history.kv` on native
+Windows). Downloads and inline page resources are excluded.
+Each profile's history database supports one Kazan process at a time.
+
 ## Downloads
 
 Open an HTTP or HTTPS file URL in the address bar or double-click its

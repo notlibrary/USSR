@@ -28,7 +28,7 @@ a diagnostic.
 | `setfocus(widget)` | Text-box or list handle | Zero; directs keyboard focus |
 | `setchecked(widget, checked)` / `getchecked(widget)` | Checkbox or button handle and boolean | Zero / boolean; a checked button is drawn pressed (amber) to show an active tool or mode |
 | `on(widget, event, callback_name)` | Handle and event name | Zero. `"click"`, `"change"`, and `"close"` callbacks receive the handle. A window `"key"` callback also receives the GLFW key code. |
-| `show(window)` / `close(window)` | Window handle | Zero. A registered window `"close"` callback handles the close request by calling `destroy(window)` to finish or returning to keep the window open. |
+| `show(window)` / `close(window)` | Window handle | Zero. Showing a visible window requests focus. A registered window `"close"` callback handles the close request by calling `destroy(window)` to finish or returning to keep the window open. |
 | `destroy(widget)` | Widget or window handle | Zero |
 | `run()` | No arguments | Zero; activates the scheduler-integrated UI |
 | `messagebox(title, text)` | Two strings | Zero after the modal dialog closes |

@@ -1,0 +1,160 @@
+$include "../dubna/kv.su"
+
+kazan_visits_open(r): [
+    set(r): null
+    kazan_home(home):
+    if(_): {home = null || home = ""} [ return(r): r ]
+    concat(dir): home "/.kazan"
+    is_dir(there): dir
+    if(_): {there = 0} [ make_dir(_): dir ]
+    is_dir(there): dir
+    if(_): there [
+        concat(path): dir "/history.kv"
+        dubna_kv_open(r): path
+    ]
+]
+
+# Negative sequence numbers put recent visits first in a Dubna range.
+# URLs are values so even a URL longer than Dubna's key limit can be saved.
+kazan_visits_record(r): db url [
+    dubna_kv_range(latest): db null 0 1
+    len(n): latest
+    set(key): -1
+    if(_): {n > 0} [
+        at(visit): latest 0
+        at(previous): visit 0
+        set(key): {previous - 1}
+    ]
+    dubna_kv_put(r): db key url
+    if(_): {r = 0} [ dubna_kv_commit(r): db ]
+]
+
+kazan_visits_clear(r): db [
+    dubna_kv_range(visits): db null 0 -1
+    len(n): visits
+    set(r): 0
+    set(i): 0
+    while(_): {i < n} [
+        at(visit): visits i
+        at(key): visit 0
+        dubna_kv_del(deleted): db key
+        if(_): {deleted = false} [ return(r): -1 ]
+        set(i): {i + 1}
+    ]
+    if(_): {n > 0} [ dubna_kv_commit(r): db ]
+]
+
+kazan_visits_refresh(r): list db [
+    dubna_kv_range(visits): db null 0 -1
+    len(n): visits
+    vec(rows): ""
+    set(i): 0
+    while(_): {i < n} [
+        at(visit): visits i
+        at(url): visit 1
+        # Petersburg separates list items with pipes. Keep the saved URL intact.
+        str_replace(row): url "|" "%7C"
+        str_replace(row): row "`" "%60"
+        push(_): rows row
+        set(i): {i + 1}
+    ]
+    str_join(text): rows "|"
+    if(_): {n = 0} [ set(text): "No browsing history." ]
+    settext(_): list text
+    set(kazan_visits_rows): visits!
+]
+
+kazan_visits_apply(r): action url result [
+    kazan_visits_open(db):
+    if(_): {db = null} [ return(r): 0 ]
+    set(status): 0
+    if(_): {action = "record"} [ kazan_visits_record(status): db url ]
+    elif(_): {action = "clear"} [ kazan_visits_clear(status): db ]
+    set(list): kazan_visits_list?
+    alive(visible): list
+    if(_): {status = 0 && visible} [ kazan_visits_refresh(_): list db ]
+    dubna_kv_close(_): db
+    btput(_): result "status" status
+]
+
+# Serialize callbacks that read or change the single-writer Dubna store.
+kazan_visits_update(r): action url [
+    set(busy): kazan_visits_busy?
+    while(_): busy [
+        sleep(_): 5
+        set(busy): kazan_visits_busy?
+    ]
+    set(kazan_visits_busy): true!
+    btree(result):
+    try(failed): "kazan_visits_apply" action url result
+    btget(status): result "status" -1
+    set(error_label): kazan_visits_status?
+    alive(visible): error_label
+    if(_): visible [
+        set(message): ""
+        if(_): {failed != 0 || status != 0} [
+            set(message): "Browsing history is unavailable."
+            if(_): {action = "clear"} [ set(message): "Could not clear browsing history." ]
+            elif(_): {action = "record"} [ set(message): "Could not save this visit." ]
+        ]
+        settext(_): error_label message
+    ]
+    set(kazan_visits_busy): false!
+]
+
+kazan_history_open_visit(r): list index [
+    set(active): kazan_visits_list?
+    if(_): {list != active} [ return(r): 0 ]
+    set(visits): kazan_visits_rows?
+    if(_): {visits = null || index < 0} [ return(r): 0 ]
+    len(n): visits
+    if(_): {index < n} [
+        at(visit): visits index
+        at(url): visit 1
+        set(window): kazan_window?
+        alive(open): window
+        if(_): {open = false} [ return(r): 0 ]
+        show(_): window
+        kazan_navigate(r): url "go"
+    ]
+]
+
+kazan_history_key(r): window key [
+    if(_): {key = KAZAN_KEY_ENTER || key = KAZAN_KEY_KP_ENTER} [
+        set(list): kazan_visits_list?
+        getfocus(focus): window
+        if(_): {focus = list} [
+            getindex(index): list
+            kazan_history_open_visit(r): list index
+        ]
+    ]
+]
+
+kazan_history_clear(r): widget [
+    kazan_visits_update(r): "clear" ""
+]
+
+kazan_show_history(r): [
+    set(window): kazan_visits_window?
+    alive(existing): window
+    if(_): {existing = false} [
+        createwindow(window): "Kazan History" 760 420
+        toolbar(bar): window
+        setmovable(_): bar false
+        button(clear): bar "Clear History"
+        listbox(list): window ""
+        pack(_): list true
+        label(status): window ""
+        set(kazan_visits_rows): null!
+        set(kazan_visits_window): window!
+        set(kazan_visits_list): list!
+        set(kazan_visits_status): status!
+        on(_): clear "click" "kazan_history_clear"
+        on(_): list "double" "kazan_history_open_visit"
+        on(_): window "key" "kazan_history_key"
+        kazan_visits_update(_): "read" ""
+    ]
+    show(r): window
+    set(list): kazan_visits_list?
+    setfocus(_): list
+]

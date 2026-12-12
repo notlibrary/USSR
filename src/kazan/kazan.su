@@ -14,10 +14,22 @@ $define KAZAN_KEY_KP_ENTER 335
 $define KAZAN_KEY_LEFT_CTRL 341
 $define KAZAN_KEY_RIGHT_CTRL 345
 $define KAZAN_KEY_COPY 67
+$define KAZAN_KEY_HISTORY 72
 $define KAZAN_KEY_DOWN 264
 $define KAZAN_KEY_UP 265
 $define KAZAN_KEY_PAGE_UP 266
 $define KAZAN_KEY_PAGE_DOWN 267
+
+$include "history.su"
+
+kazan_home(r): [
+    getenv(os): "OS"
+    getenv(r): "HOME"
+    if(_): {os = "Windows_NT"} [
+        getenv(profile): "USERPROFILE"
+        if(_): {profile != null && profile != ""} [ set(r): profile ]
+    ]
+]
 
 kazan_url(r): address [
     str_trim(address): address
@@ -288,6 +300,7 @@ kazan_navigate_request(r): url mode method body encoding [
         ]
         kazan_view_reset(_): doc
         settext(_): status_widget status
+        kazan_visits_update(_): "record" url
         btget(image_urls): doc "image_urls"
         len(image_count): image_urls
         if(_): {image_count > 0} [
@@ -324,7 +337,10 @@ kazan_key(r): window key [
     getfocus(focus): window
     if(_): {key = KAZAN_KEY_LEFT_CTRL || key = KAZAN_KEY_RIGHT_CTRL} [ set(kazan_ctrl): true! ]
     set(ctrl): kazan_ctrl?
-    if(_): {ctrl && key = KAZAN_KEY_COPY && focus != address} [
+    if(_): {ctrl && key = KAZAN_KEY_HISTORY} [
+        kazan_show_history(_):
+    ]
+    elif(_): {ctrl && key = KAZAN_KEY_COPY && focus != address} [
         kazan_copy(_): window
     ]
     elif(_): {(key = KAZAN_KEY_ENTER || key = KAZAN_KEY_KP_ENTER) && focus = address} [
@@ -428,6 +444,10 @@ init(r): argc argv [
     set(kazan_downloads): downloads!
     set(kazan_download_window): 0!
     set(kazan_download_list): 0!
+    set(kazan_visits_window): 0!
+    set(kazan_visits_list): 0!
+    set(kazan_visits_status): 0!
+    set(kazan_visits_busy): false!
     createwindow(window): "Kazan" 900 650
     set(kazan_window): window!
     kazan_load_font(font):
