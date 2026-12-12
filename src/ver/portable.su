@@ -1,0 +1,7 @@
+# The freestanding Moscow VM provides portable byte operations.
+$define VER_PORTABLE 1
+$include "ver.su"
+init(r): argc argv [
+    if(_): {argc = 1} [ at(line): argv 0 ver(r): line ]
+    else(_): [ getcwd(root): ver_run(r): root argv ]
+]

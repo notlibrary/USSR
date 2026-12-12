@@ -82,11 +82,22 @@ ver_save_blob(r): repo path text [
 ver_blob(r): repo id [
     ver_expand(data): repo id 0
     if(_): {data = null} [ return(r): null ]
+    ver_unbase64(r): data
+]
+
+ver_unbase64(r): data [
+$ifdef VER_FAST
+    unbase64_bytes(r): data
+$else
     base64_decode(r): data
+$endif
 ]
 
 # Use bounded chunks to avoid growing a long base64 string one group at a time.
 ver_bytes(r): bytes [
+$ifdef VER_FAST
+    base64_bytes(r): bytes
+$else
     len(n): bytes
     if(_): {n < 24576} [ base64_encode(r): bytes return(r): r ]
     vec(parts): ""
@@ -104,11 +115,33 @@ ver_bytes(r): bytes [
         push(_): parts part
     ]
     str_join(r): parts ""
+$endif
+]
+
+# Reject links and device files before descending or reading. The
+# freestanding filesystem has no links or executable permission bits.
+ver_path_kind(r): root path [
+    set(r): 0
+$ifdef VER_HOST
+    str_split(parts): path "/"
+    len(n): parts
+    set(i): 0
+    while(_): {i < n} [
+        at(part): parts i
+        path_join(root): root part
+        path_kind(r): root
+        if(_): {r <= 0} [ return(r): r ]
+        set(i): {i + 1}
+        if(_): {i < n && r != 1} [ return(r): -1 ]
+    ]
+$endif
 ]
 
 ver_disk(r): repo path save [
     btget(root): repo "root"
     path_join(full): root path
+    ver_path_kind(kind): root path
+    if(_): {kind < 0} [ return(r): null ]
     file_exists(found): full
     if(_): {found = false} [ return(r): "-" ]
     is_dir(dir): full
@@ -124,6 +157,8 @@ ver_scan(r): repo dir paths depth [
     if(_): {depth > 64} [ ver_error(r): "directory nesting limit" return(r): r ]
     btget(root): repo "root"
     path_join(full): root dir
+    ver_path_kind(kind): root dir
+    if(_): {kind < 0} [ ver_error(r): "unsafe directory" return(r): r ]
     list_dir(entries): full
     if(_): {entries = null} [ ver_error(r): "cannot list directory" return(r): r ]
     len(n): entries
@@ -204,7 +239,20 @@ ver_add(r): repo target [
         ver_disk(blob): repo path true
         if(_): {blob = null} [ ver_error(r): "cannot read file" return(r): r ]
         btget(old): tree path "-"
-        if(_): {old = blob} [ btdel(_): stage path ]
+        btget(git): repo "git" false
+        set(changed): false
+        if(_): {git && blob != "-"} [
+            btget(modes): repo "modes"
+            btget(previous): modes path "100644"
+            set(mode): previous
+            ver_path_kind(kind): root path
+            if(_): {kind = 3} [ set(mode): "100755" ]
+            set(changed): {mode != previous}
+            sha256_hex(hash): path
+            concat(key): "stage-mode/" hash
+            ver_put(_): repo key mode
+        ]
+        if(_): {old = blob && changed = false} [ btdel(_): stage path ]
         else(_): [ btput(_): stage path blob ]
         set(i): {i + 1}
     ]
@@ -219,6 +267,8 @@ ver_commit(r): repo message [
     if(_): {delta = ""} [ ver_error(r): "nothing staged" return(r): r ]
     re_test(bad): "[\\x00-\\x1f\\x7f]" message
     if(_): bad [ ver_error(r): "use a single-line message" return(r): r ]
+    btget(git): repo "git" false
+    if(_): git [ vg_commit(r): repo message return(r): r ]
     time(now):
     str_from_int(stamp): now
     concat(text): parent "\t" stamp " " message "\t" delta
@@ -231,6 +281,8 @@ ver_commit(r): repo message [
 ]
 
 ver_log(r): repo [
+    btget(git): repo "git" false
+    if(_): git [ vg_log(r): repo return(r): r ]
     btget(id): repo "tip"
     while(_): {id != "-"} [
         ver_commit_data(parts): repo id
@@ -320,7 +372,8 @@ ver_diff(r): repo mode [
             if(_): {new = null} [ ver_error(r): "cannot read work tree" return(r): r ]
         ]
         if(_): {mode = "status"} [
-            if(_): {base != index} [ concat(line): "staged " path print(_): line ]
+            bthas(staged): stage path
+            if(_): staged [ concat(line): "staged " path print(_): line ]
             if(_): {new != index} [
                 set(kind): "modified "
                 if(_): {index = "-"} [ set(kind): "untracked " ]

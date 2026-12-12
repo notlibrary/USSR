@@ -722,6 +722,10 @@ dkv_insert(r): db p key x [
         at(np): res 0
         at(sep): res 1
         at(sp): res 2
+        # A new minimum must move the leftmost routing key too.
+        # Otherwise a later split can put the right child before it.
+        btfloor(before): map key
+        if(_): {before = null} [ btdel(_): map ck set(ck): key ]
         btput(_): map ck np
         if(_): {sp > 0} [ btput(_): map sep sp ]
     ]
@@ -883,7 +887,7 @@ dkv_flush(r): db writes [
         set(np): {rl >> 12}
         set(next): {first + np}
         set(go): true
-        while(_): {go && j < n} [
+        while(_): {go && j < n && next - first < 32} [
             at(pj): ps j
             set(go): false
             if(_): {pj = next} [
@@ -959,6 +963,11 @@ dubna_kv_commit(r): db [
     len(ne): entries
     set(i): 0
     while(_): {i < ne} [
+        if(_): {i > 0 && i % 128 = 0} [
+            dkv_flush(w): db writes
+            if(_): {w < 0} [ return(r): r ]
+            btree(writes):
+        ]
         at(pr): entries i
         at(node): pr 1
         btget(d): node "dirty"
@@ -975,13 +984,24 @@ dubna_kv_commit(r): db [
     len(nj): jobs
     set(i): 0
     while(_): {i < nj} [
+        if(_): {i > 0 && i % 128 = 0} [
+            dkv_flush(w): db writes
+            if(_): {w < 0} [ return(r): r ]
+            btree(writes):
+        ]
         at(pr): jobs i
         at(p): pr 0
         at(job): pr 1
         at(text): job 0
         at(np): job 1
         dkv_frame(bytes): "DKVDATA1" text np
-        btput(_): writes p bytes
+        # A large value already owns a contiguous copy-on-write run.
+        # Flush it before framing the next one to bound peak byte vectors.
+        if(_): {np > 1} [
+            dkv_write(status): db p bytes
+            if(_): {status < 0} [ dkv_error(r): "cannot write data pages" return(r): r ]
+        ]
+        else(_): [ btput(_): writes p bytes ]
         set(i): {i + 1}
     ]
     dkv_flush(w): db writes

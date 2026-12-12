@@ -177,9 +177,13 @@ $(OUT)/ussr_rt.bin: $(ARCH_SRC) $(OUT)/xhci.bin
 $(OUT)/moscow.ru $(OUT)/install.ru: $(OUT)/%.ru: $(SU_SRC) $(USSR)
 	mkdir -p $(OUT)
 	cd $(HERE) && $(RUN_USSR) -c $*.su $@
-$(OUT)/russia.ru $(OUT)/stalin.ru $(OUT)/belarus.ru $(OUT)/tula.ru $(OUT)/novosibirsk.ru $(OUT)/siberia.ru $(OUT)/kazan.ru $(OUT)/tatarstan.ru $(OUT)/lenin.ru $(OUT)/ver.ru: $(OUT)/%.ru: $(SU_SRC) $(USSR)
+$(OUT)/russia.ru $(OUT)/stalin.ru $(OUT)/belarus.ru $(OUT)/tula.ru $(OUT)/novosibirsk.ru $(OUT)/siberia.ru $(OUT)/kazan.ru $(OUT)/tatarstan.ru $(OUT)/lenin.ru: $(OUT)/%.ru: $(SU_SRC) $(USSR)
 	mkdir -p $(OUT)
 	cd $(ROOT)/src/$* && $(RUN_USSR) -c $*.su $@
+
+$(OUT)/ver.ru: $(SU_SRC) $(USSR)
+	mkdir -p $(OUT)
+	cd $(ROOT)/src/ver && $(RUN_USSR) -c portable.su $@
 
 $(OUT)/sochi.ru: $(SU_SRC) $(USSR)
 	mkdir -p $(OUT)

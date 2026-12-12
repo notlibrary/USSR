@@ -1,0 +1,398 @@
+# Git IDs cover the canonical header and binary payload. Blobs share
+# Ver's byte store, while Git commits and trees retain their original bytes.
+$once
+$include "../ryazan/ws.su"
+
+vg_copy(r): dest src start count [
+$ifdef VER_FAST
+    bytes_append(r): dest src start count
+$else
+    set(end): {start + count}
+    while(_): {start < end} [
+        at(b): src start
+        push(_): dest b
+        set(start): {start + 1}
+    ]
+$endif
+]
+
+vg_sha1(r): bytes [
+$ifdef VER_FAST
+    sha1_bytes(r): bytes
+$else
+    ryazan_sha1(r): bytes
+$endif
+]
+
+vg_append(r): dest src [
+    len(n): src
+    vg_copy(_): dest src 0 n
+]
+
+vg_hex(r): data pos [
+    vec(raw): ""
+    vg_copy(_): raw data pos 20
+    hex_encode(r): raw
+]
+
+vg_store(r): repo type bytes [
+    len(n): bytes
+    str_from_int(size): n
+    concat(header): type " " size
+    text_bytes(raw): header
+    push(_): raw 0
+    vg_append(_): raw bytes
+    vg_sha1(hash): raw
+    hex_encode(r): hash
+    concat(key): "git/" r
+    ver_get(known): repo key
+    if(_): {known != null} [ return(r): r ]
+    ver_bytes(data): bytes
+    if(_): {type = "blob"} [
+        ver_object(blob): repo "b/" data
+        set(data): blob
+    ]
+    concat(value): type " " data
+    ver_put(_): repo key value
+]
+
+vg_read(r): repo id [
+    concat(key): "git/" id
+    ver_get(value): repo key
+    if(_): {value = null} [ return(r): null ]
+    str_split_max(parts): value " " 2
+    at(type): parts 0
+    at(data): parts 1
+    if(_): {type = "blob"} [ ver_blob(bytes): repo data ]
+    else(_): [ ver_unbase64(bytes): data ]
+    if(_): {bytes = null} [ return(r): null ]
+    btree(r):
+    btput(_): r "type" type
+    btput(_): r "bytes" bytes
+]
+
+vg_commit_info(r): repo id [
+    vg_read(obj): repo id
+    if(_): {obj = null} [ return(r): null ]
+    btget(type): obj "type"
+    if(_): {type != "commit"} [ return(r): null ]
+    btget(bytes): obj "bytes"
+    bytes_text(text): bytes
+    if(_): {text = null} [ return(r): null ]
+    str_split_max(pair): text "\n\n" 2
+    len(n): pair
+    if(_): {n != 2} [ return(r): null ]
+    at(header): pair 0
+    at(message): pair 1
+    str_split(lines): header "\n"
+    at(first): lines 0
+    re_find(match): "^tree ([a-f0-9]{40})$" first
+    if(_): {match = null} [ return(r): null ]
+    at(tree): match 1
+    vec(parents): ""
+    len(n): lines
+    set(i): 1
+    while(_): {i < n} [
+        at(line): lines i
+        str_starts(parent): line "parent "
+        if(_): parent [
+            re_find(match): "^parent ([0-9a-f]{40})$" line
+            if(_): {match = null} [ return(r): null ]
+            at(pid): match 1
+            push(_): parents pid
+        ]
+        set(i): {i + 1}
+    ]
+    btput(_): obj "tree" tree
+    btput(_): obj "parents" parents
+    btput(_): obj "message" message
+    set(r): obj
+]
+
+# Return [mode, component, object ID] entries. Never traverse a path
+# supplied by a Git tree until each component has been validated.
+vg_entries(r): repo id checkout [
+    vg_read(obj): repo id
+    if(_): {obj = null} [ return(r): null ]
+    btget(type): obj "type"
+    if(_): {type != "tree"} [ return(r): null ]
+    btget(bytes): obj "bytes"
+    len(n): bytes
+    set(pos): 0
+    vec(r): ""
+    btree(seen):
+    while(_): {pos < n} [
+        set(start): pos
+        while(_): {pos < n} [
+            at(b): bytes pos
+            if(_): {b = 0} [ break(_): ]
+            set(pos): {pos + 1}
+        ]
+        if(_): {pos + 21 > n} [ return(r): null ]
+        bytes_text(line): bytes start {pos - start}
+        str_split_max(entry): line " " 2
+        len(count): entry
+        if(_): {count != 2} [ return(r): null ]
+        at(mode): entry 0
+        at(name): entry 1
+        # Historical trees may contain case collisions on other platforms.
+        # Check host path rules only for the snapshot being materialized.
+        if(_): checkout [
+            str_contains(slash): name "/"
+            ver_safe(ok): name
+            str_lower(lower): name
+            bthas(dup): seen lower
+            if(_): {slash || dup || ok = false} [ return(r): null ]
+            btput(_): seen lower true
+        ]
+        if(_): {mode != "40000" && mode != "100644" && mode != "100755" && mode != "120000" && mode != "160000"} [ return(r): null ]
+        vg_hex(child): bytes {pos + 1}
+        push(_): entry child
+        push(_): r entry
+        set(pos): {pos + 21}
+    ]
+]
+
+vg_flatten(r): repo id prefix tree modes depth [
+    if(_): {depth > 64} [ return(r): 1 ]
+    vg_entries(entries): repo id true
+    if(_): {entries = null} [ return(r): 1 ]
+    len(n): entries
+    set(i): 0
+    while(_): {i < n} [
+        at(entry): entries i
+        at(mode): entry 0
+        at(name): entry 1
+        at(child): entry 2
+        concat(path): prefix name
+        len(width): path
+        if(_): {width > 1024} [ return(r): 1 ]
+        if(_): {mode = "40000"} [
+            concat(dir): path "/"
+            vg_flatten(rc): repo child dir tree modes {depth + 1}
+            if(_): {rc != 0} [ return(r): rc ]
+        ]
+        elif(_): {mode = "100644" || mode = "100755"} [
+            concat(key): "git/" child
+            ver_get(record): repo key
+            if(_): {record = null} [ return(r): 1 ]
+            re_find(match): "^blob ([a-f0-9]{64})$" record
+            if(_): {match = null} [ return(r): 1 ]
+            at(blob): match 1
+            btput(_): tree path blob
+            btput(_): modes path mode
+            btget(ids): repo "git_ids"
+            btput(_): ids path child
+        ]
+        else(_): [
+            concat(msg): "unsupported symlink or submodule at " path
+            ver_error(r): msg
+            return(r): r
+        ]
+        set(i): {i + 1}
+    ]
+    set(r): 0
+]
+
+vg_tree(r): repo tip [
+    btree(r):
+    btree(modes):
+    btput(_): repo "modes" modes
+    btree(ids):
+    btput(_): repo "git_ids" ids
+    if(_): {tip = "-"} [ return(r): r ]
+    vg_commit_info(info): repo tip
+    if(_): {info = null} [ return(r): null ]
+    btget(tree): info "tree"
+    vg_flatten(rc): repo tree "" r modes 0
+    if(_): {rc != 0} [ return(r): null ]
+]
+
+# Sort directories with the trailing slash Git uses for tree comparisons.
+vg_write_tree(r): repo node [
+    btkeys(names): node
+    len(n): names
+    vec(bytes): ""
+    set(i): 0
+    while(_): {i < n} [
+        at(name): names i
+        btget(value): node name
+        str_ends(dir): name "/"
+        if(_): dir [
+            vg_write_tree(id): repo value
+            set(mode): "40000"
+            len(width): name
+            slice(name): name 0 {width - 1}
+        ]
+        else(_): [
+            at(mode): value 0
+            at(id): value 1
+        ]
+        concat(label): mode " " name
+        text_bytes(raw): label
+        vg_append(_): bytes raw
+        push(_): bytes 0
+        hex_decode(raw): id
+        vg_append(_): bytes raw
+        set(i): {i + 1}
+    ]
+    vg_store(r): repo "tree" bytes
+]
+
+vg_commit(r): repo message [
+    getenv(name): "GIT_AUTHOR_NAME"
+    getenv(email): "GIT_AUTHOR_EMAIL"
+    if(_): {name = null || email = null || name = "" || email = ""} [
+        ver_error(r): "set GIT_AUTHOR_NAME and GIT_AUTHOR_EMAIL"
+        return(r): r
+    ]
+    concat(identity): name email
+    re_test(bad): "[<>\\x00-\\x1f\\x7f]" identity
+    if(_): bad [ ver_error(r): "invalid author" return(r): r ]
+    btget(tree): repo "tree"
+    btget(modes): repo "modes"
+    btget(stage): repo "stage"
+    btree(paths):
+    ver_union(_): paths tree ""
+    ver_union(_): paths stage ""
+    btree(root):
+    btkeys(keys): paths
+    len(n): keys
+    set(i): 0
+    while(_): {i < n} [
+        at(path): keys i
+        set(i): {i + 1}
+        btget(original): tree path "-"
+        btget(blob): stage path original
+        if(_): {blob = "-"} [ continue(_): ]
+        if(_): {original = blob} [
+            btget(ids): repo "git_ids"
+            btget(id): ids path
+        ]
+        else(_): [
+            ver_blob(data): repo blob
+            if(_): {data = null} [ ver_error(r): "missing staged bytes" return(r): r ]
+            vg_store(id): repo "blob" data
+        ]
+        str_split(parts): path "/"
+        pop(file): parts
+        len(count): parts
+        set(node): root
+        set(j): 0
+        while(_): {j < count} [
+            at(part): parts j
+            concat(dir): part "/"
+            btget(child): node dir
+            if(_): {child = null} [ btree(child): btput(_): node dir child ]
+            set(node): child
+            set(j): {j + 1}
+        ]
+        btget(mode): modes path "100644"
+        bthas(staged): stage path
+        if(_): staged [
+            sha256_hex(hash): path
+            concat(key): "stage-mode/" hash
+            ver_get(saved): repo key
+            if(_): {saved != null} [ set(mode): saved ]
+        ]
+        vec(pair): ""
+        push(_): pair mode
+        push(_): pair id
+        btput(_): node file pair
+    ]
+    vg_write_tree(tree_id): repo root
+    # Reject conflicting names before advancing the branch.
+    btree(check):
+    btree(check_modes):
+    vg_flatten(rc): repo tree_id "" check check_modes 0
+    if(_): {rc != 0} [ ver_error(r): "invalid or conflicting Git paths" return(r): r ]
+    btget(parent): repo "tip"
+    concat(text): "tree " tree_id "\n"
+    if(_): {parent != "-"} [ concat(text): text "parent " parent "\n" ]
+    time(now):
+    str_from_int(stamp): now
+    concat(who): name " <" email "> " stamp " +0000\n"
+    concat(text): text "author " who "committer " who "\n" message "\n"
+    text_bytes(raw): text
+    vg_store(id): repo "commit" raw
+    btget(head): repo "head"
+    concat(key): "ref/" head
+    ver_put(_): repo key id
+    ver_put(_): repo "stage" ""
+    print(_): id
+    set(r): 0
+]
+
+# Traverse all parents, even for imported merge commits. A known
+# boundary and its reachable objects are excluded from the outgoing pack.
+vg_graph(r): repo tip skip [
+    vec(todo): ""
+    vec(types): ""
+    if(_): {tip != "-"} [ push(_): todo tip push(_): types "commit" ]
+    btree(r):
+    len(count): todo
+    while(_): {count > 0} [
+        pop(id): todo
+        pop(expected): types
+        len(count): todo
+        btget(known): r id
+        if(_): {known != null && known != expected} [ return(r): null ]
+        set(done): {known != null}
+        bthas(omit): skip id
+        if(_): {done || omit} [ continue(_): ]
+        concat(key): "git/" id
+        ver_get(value): repo key
+        if(_): {value = null} [ return(r): null ]
+        str_split_max(parts): value " " 2
+        at(type): parts 0
+        if(_): {type != expected} [ return(r): null ]
+        btput(_): r id type
+        if(_): {type = "commit"} [
+            vg_commit_info(info): repo id
+            if(_): {info = null} [ return(r): null ]
+            btget(tree): info "tree"
+            push(_): todo tree
+            push(_): types "tree"
+            btget(parents): info "parents"
+            len(np): parents
+            while(_): {np > 0} [ pop(pid): parents push(_): todo pid push(_): types "commit" set(np): {np - 1} ]
+        ]
+        elif(_): {type = "tree"} [
+            vg_entries(entries): repo id false
+            if(_): {entries = null} [ return(r): null ]
+            len(n): entries
+            set(i): 0
+            while(_): {i < n} [
+                at(entry): entries i
+                at(mode): entry 0
+                at(child): entry 2
+                if(_): {mode != "160000"} [
+                    push(_): todo child
+                    if(_): {mode = "40000"} [ push(_): types "tree" ]
+                    else(_): [ push(_): types "blob" ]
+                ]
+                set(i): {i + 1}
+            ]
+        ]
+        elif(_): {type != "blob"} [ return(r): null ]
+        len(count): todo
+    ]
+]
+
+vg_log(r): repo [
+    btget(id): repo "tip"
+    while(_): {id != "-"} [
+        vg_commit_info(obj): repo id
+        if(_): {obj = null} [ return(r): 1 ]
+        btget(text): obj "message"
+        str_split_max(lines): text "\n" 2
+        at(subject): lines 0
+        concat(line): id " " subject
+        print(_): line
+        btget(parents): obj "parents"
+        len(n): parents
+        if(_): {n = 0} [ break(_): ]
+        at(id): parents 0
+    ]
+    set(r): 0
+]

@@ -3,6 +3,7 @@ PASS two meta pages
 PASS put
 PASS get before the commit
 PASS abort forgets it
+PASS descending inserts remain reachable
 PASS commit
 PASS count
 PASS the tree is deep

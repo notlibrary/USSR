@@ -4,6 +4,8 @@ $include "../ryazan/http.su"
 # A pack only exports objects reachable from the requested refs. Local
 # staging data, credentials and the source's own origin never travel.
 ver_pack(r): repo only [
+    btget(git): repo "git" false
+    if(_): git [ return(r): null ]
     btget(db): repo "db"
     ver_get(head): repo "head"
     if(_): {only != ""} [ set(head): only ]
@@ -133,6 +135,8 @@ ver_unpack(r): repo pack [
 ]
 
 ver_receive(r): repo pack mode [
+    btget(git): repo "git" false
+    if(_): git [ ver_error(r): "cannot mix Ver and Git history" return(r): r ]
     ver_unpack(info): repo pack
     if(_): {info = null} [ ver_error(r): "invalid Ver pack" return(r): r ]
     btget(refs): info "refs"
@@ -240,6 +244,14 @@ ver_sync(r): repo mode arg [
     ver_get(url): repo "origin"
     if(_): {arg != ""} [ ver_url(url): root arg ]
     if(_): {url = null || url = ""} [ ver_error(r): "specify a remote" return(r): r ]
+    btget(git): repo "git" false
+    if(_): git [
+        ver_get(origin): repo "origin"
+        if(_): {origin != url} [ ver_error(r): "Git updates require the cloned origin" return(r): r ]
+        if(_): {mode = "pull"} [ vg_pull(r): repo url false ]
+        else(_): [ vg_push(r): repo url ]
+        return(r): r
+    ]
     if(_): {mode = "pull"} [
         ver_fetch(pack): url
         if(_): {pack = null} [ ver_error(r): "cannot read remote" return(r): r ]

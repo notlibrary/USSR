@@ -1,0 +1,312 @@
+# Smart HTTP v0. Use the binary stream reader even for discovery because
+# the first ref separates the capabilities with a NUL byte.
+$once
+$include "git_objects.su"
+$include "git_pack.su"
+
+vg_request(r): base service payload [
+    set(r): null
+    re_test(valid): "^https?://[^/@?#\\s]+(/[^?#\\s]*)?$" base
+    if(_): {valid = false} [ return(r): null ]
+    btree(opts):
+    btput(_): opts "stream" true
+    btput(_): opts "max_redirects" 0
+    btput(_): opts "timeout" 90
+    if(_): {payload = null} [
+        set(method): "GET"
+        concat(url): base "/info/refs?service=" service
+        concat(mime): "application/x-" service "-advertisement"
+        concat(headers): "Accept: " mime
+    ]
+    else(_): [
+        set(method): "POST"
+        concat(url): base "/" service
+        concat(mime): "application/x-" service "-result"
+        concat(headers): "Accept: " mime "\nContent-Type: application/x-" service "-request"
+        btput(_): opts "body_bytes" payload
+    ]
+    getenv(scope): "VER_REMOTE"
+    getenv(token): "VER_TOKEN"
+    if(_): {scope = base && token != null && token != ""} [
+        str_starts(secure): base "https://"
+        if(_): {secure = false} [ return(r): null ]
+        getenv(user): "VER_GIT_USER"
+        if(_): {user = null || user = ""} [ set(user): "x-access-token" ]
+        concat(pair): user ":" token
+        base64_encode(auth): pair
+        concat(headers): headers "\nAuthorization: Basic " auth
+    ]
+    ryazan_fetch(resp): method url headers "" opts
+    if(_): {resp = null} [ return(r): null ]
+    btget(conn): resp "stream"
+    if(_): {conn = null} [ return(r): null ]
+    btget(status): resp "status"
+    ryazan_resp_header(type): resp "content-type"
+    str_starts(ok): type mime
+    if(_): {status = 200 && ok} [
+        vec(data): ""
+        while(_): true [
+            ryazan_stream_next(chunk): conn
+            if(_): {chunk = null} [ break(_): ]
+            len(n): chunk
+            if(_): {n = 0} [ set(r): data break(_): ]
+            len(size): data
+            if(_): {size + n > 33554432} [ break(_): ]
+            vg_append(_): data chunk
+        ]
+    ]
+    ryazan_stream_close(_): conn
+]
+
+vg_pkt(r): out line caps [
+    len(n): line
+    len(k): caps
+    set(size): {n + 4}
+    if(_): {k > 0} [ set(size): {size + k + 1} ]
+    str_from_int_base(hex): size 16
+    str_pad_left(prefix): hex 4 "0"
+    concat(packet): prefix line
+    text_bytes(bytes): packet
+    vg_append(_): out bytes
+    if(_): {k > 0} [
+        push(_): out 0
+        text_bytes(bytes): caps
+        vg_append(_): out bytes
+    ]
+]
+
+vg_line(r): data cursor [
+    btget(pos): cursor "pos" 0
+    len(n): data
+    if(_): {pos + 4 > n} [ return(r): null ]
+    bytes_text(prefix): data pos 4
+    if(_): {prefix = null} [ return(r): null ]
+    re_test(ok): "^[0-9a-fA-F]{4}$" prefix
+    if(_): {ok = false} [ return(r): null ]
+    str_to_int(size): prefix 16
+    if(_): {size = 0} [ btput(_): cursor "pos" {pos + 4} return(r): "" ]
+    if(_): {size < 5 || pos + size > n} [ return(r): null ]
+    btput(_): cursor "pos" {pos + size}
+    set(stop): {pos + size}
+    set(pos): {pos + 4}
+    set(i): pos
+    while(_): {i < stop} [
+        at(b): data i
+        if(_): {b = 0} [
+            bytes_text(caps): data {i + 1} {stop - i - 1}
+            if(_): {caps = null} [ return(r): null ]
+            str_trim(caps): caps
+            btput(_): cursor "caps" caps
+            set(stop): i
+            break(_):
+        ]
+        set(i): {i + 1}
+    ]
+    bytes_text(r): data pos {stop - pos}
+    str_trim(r): r
+]
+
+vg_discover(r): url service [
+    vg_request(data): url service null
+    if(_): {data = null} [ return(r): null ]
+    btree(cursor):
+    vg_line(first): data cursor
+    concat(expected): "# service=" service
+    vg_line(flush): data cursor
+    if(_): {first != expected || flush != ""} [ return(r): null ]
+    btree(refs):
+    set(head_id): ""
+    while(_): true [
+        vg_line(line): data cursor
+        if(_): {line = null} [ return(r): null ]
+        if(_): {line = ""} [ break(_): ]
+        re_find(fields): "^([a-f0-9]{40}) (.+)$" line
+        if(_): {fields = null} [ return(r): null ]
+        at(id): fields 1
+        at(ref): fields 2
+        if(_): {ref = "HEAD"} [ set(head_id): id ]
+        str_starts(branch): ref "refs/heads/"
+        if(_): branch [
+            len(n): ref
+            slice(name): ref 11 {n - 11}
+            btput(_): refs name id
+        ]
+    ]
+    btget(caps): cursor "caps" ""
+    re_find(match): "symref=HEAD:refs/heads/([^ ]+)" caps
+    set(head): ""
+    if(_): {match != null} [ at(head): match 1 ]
+    else(_): [
+        btkeys(names): refs
+        len(n): names
+        if(_): {n = 0} [ set(head): "main" ]
+        set(i): 0
+        while(_): {i < n} [
+            at(name): names i
+            btget(id): refs name
+            if(_): {id = head_id || n = 1} [
+                if(_): {head != ""} [ set(head): "" break(_): ]
+                set(head): name
+            ]
+            set(i): {i + 1}
+        ]
+    ]
+    btree(r):
+    btput(_): r "caps" caps
+    btput(_): r "head" head
+    btput(_): r "refs" refs
+]
+
+vg_fetch(r): repo url adv id have [
+    btget(caps): adv "caps"
+    str_contains(ofs): caps "ofs-delta"
+    concat(line): "want " id
+    if(_): ofs [ concat(line): line " ofs-delta" ]
+    concat(line): line "\n"
+    vec(payload): ""
+    vg_pkt(_): payload line ""
+    text_bytes(flush): "0000"
+    vg_append(_): payload flush
+    if(_): {have != "-"} [
+        concat(line): "have " have "\n"
+        vg_pkt(_): payload line ""
+    ]
+    vg_pkt(_): payload "done\n" ""
+    vg_request(data): url "git-upload-pack" payload
+    if(_): {data = null} [ ver_error(r): "Git fetch failed" return(r): r ]
+    btree(cursor):
+    vg_line(ack): data cursor
+    if(_): {ack = null} [ return(r): 1 ]
+    re_test(ok): "^(NAK|ACK [a-f0-9]{40})$" ack
+    if(_): {ok = false} [ ver_error(r): "Git rejected fetch" return(r): r ]
+    btget(pos): cursor "pos"
+    len(n): data
+    vec(pack): ""
+    vg_copy(_): pack data pos {n - pos}
+    set(data): null
+    vg_unpack(rc): repo pack
+    if(_): {rc != 0} [ ver_error(r): "invalid or oversized Git pack" return(r): r ]
+    set(r): 0
+]
+
+vg_pull(r): repo url clone [
+    vg_discover(adv): url "git-upload-pack"
+    if(_): {adv = null} [ ver_error(r): "cannot discover Git upload-pack" return(r): r ]
+    btget(refs): adv "refs"
+    if(_): clone [
+        btget(head): adv "head"
+        ver_name(valid): head
+        if(_): {valid = false} [ ver_error(r): "unsupported or ambiguous default branch" return(r): r ]
+        btput(_): repo "git" true
+        ver_put(_): repo "format" "git-sha1"
+        ver_put(_): repo "head" head
+        if(_): {head != "main"} [
+            btget(db): repo "db"
+            dubna_kv_del(_): db "ref/main"
+        ]
+    ]
+    else(_): [ btget(head): repo "head" ]
+    btget(tip): repo "tip"
+    btget(id): refs head
+    if(_): {id = null} [
+        btkeys(names): refs
+        len(n): names
+        if(_): {clone && n = 0} [ set(id): "-" ]
+        else(_): [ ver_error(r): "Git branch missing" return(r): r ]
+    ]
+    concat(remote): "git/origin/" head
+    if(_): {tip != id} [
+        ver_get(have): repo remote
+        if(_): {have = null} [ set(have): "-" ]
+        concat(key): "git/" id
+        ver_get(local): repo key
+        if(_): {local = null} [
+            vg_fetch(rc): repo url adv id have
+            if(_): {rc != 0} [ return(r): rc ]
+        ]
+        btree(skip):
+        vg_graph(graph): repo id skip
+        if(_): {graph = null} [ ver_error(r): "incomplete Git history" return(r): r ]
+        bthas(ff): graph tip
+        if(_): {tip != "-" && ff = false} [
+            vg_graph(ours): repo tip skip
+            if(_): {ours = null} [ return(r): 1 ]
+            bthas(ahead): ours id
+            if(_): {ahead = false} [ ver_error(r): "Git history diverged" return(r): r ]
+            ver_put(_): repo remote id
+            return(r): 0
+        ]
+        ver_checkout(rc): repo id
+        if(_): {rc != 0} [ return(r): rc ]
+    ]
+    concat(key): "ref/" head
+    ver_put(_): repo key id
+    ver_put(_): repo remote id
+    set(r): 0
+]
+
+vg_push(r): repo url [
+    btget(head): repo "head"
+    btget(tip): repo "tip"
+    if(_): {tip = "-"} [ ver_error(r): "no Git commit to push" return(r): r ]
+    vg_discover(adv): url "git-receive-pack"
+    if(_): {adv = null} [ ver_error(r): "cannot discover Git receive-pack" return(r): r ]
+    btget(refs): adv "refs"
+    btget(caps): adv "caps"
+    re_test(status): "(^| )report-status( |$)" caps
+    if(_): {status = false} [ ver_error(r): "Git report-status required" return(r): r ]
+    btget(old): refs head "-"
+    concat(remote): "git/origin/" head
+    if(_): {old = tip} [ ver_put(_): repo remote tip return(r): 0 ]
+    btree(empty):
+    vg_graph(graph): repo tip empty
+    if(_): {graph = null} [ return(r): 1 ]
+    if(_): {old != "-"} [
+        bthas(ff): graph old
+        if(_): {ff = false} [ ver_error(r): "non-fast-forward Git push refused" return(r): r ]
+    ]
+    set(boundary): old
+    if(_): {old = "-"} [
+        # A new branch normally shares most objects with another branch.
+        btkeys(names): refs
+        len(n): names
+        set(i): 0
+        while(_): {i < n} [
+            at(name): names i
+            btget(candidate): refs name
+            bthas(found): graph candidate
+            if(_): found [ set(boundary): candidate break(_): ]
+            set(i): {i + 1}
+        ]
+        set(old): "0000000000000000000000000000000000000000"
+    ]
+    if(_): {boundary != "-"} [
+        vg_graph(skip): repo boundary empty
+        if(_): {skip = null} [ return(r): 1 ]
+        btkeys(keys): skip
+        len(n): keys
+        set(i): 0
+        while(_): {i < n} [ at(key): keys i btdel(_): graph key set(i): {i + 1} ]
+    ]
+    vg_pack(pack): repo graph
+    if(_): {pack = null} [ ver_error(r): "cannot construct Git pack" return(r): r ]
+    concat(line): old " " tip " refs/heads/" head
+    vec(payload): ""
+    vg_pkt(_): payload line " report-status\n"
+    text_bytes(flush): "0000"
+    vg_append(_): payload flush
+    vg_append(_): payload pack
+    vg_request(data): url "git-receive-pack" payload
+    if(_): {data = null} [ ver_error(r): "Git push unconfirmed. Check the remote tip" return(r): r ]
+    btree(cursor):
+    vg_line(unpack): data cursor
+    vg_line(update): data cursor
+    vg_line(end): data cursor
+    concat(expected): "ok refs/heads/" head
+    if(_): {unpack != "unpack ok" || update != expected || end != ""} [
+        ver_error(r): "Git server did not confirm the branch update"
+        return(r): r
+    ]
+    ver_put(_): repo remote tip
+    set(r): 0
+]

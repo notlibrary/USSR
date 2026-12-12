@@ -47,7 +47,9 @@ ver_checkout(r): repo tip [
     btget(lock): repo "lock"
     ver_get(stage): repo "stage"
     if(_): {stage != ""} [ ver_error(r): "commit staged changes first" return(r): r ]
+    btget(previous): repo "modes"
     ver_tree(new): repo tip null
+    btget(modes): repo "modes"
     if(_): {new = null} [ ver_error(r): "incomplete history" return(r): r ]
     btree(paths):
     ver_union(_): paths old ""
@@ -61,7 +63,12 @@ ver_checkout(r): repo tip [
         btget(a): old path "-"
         btget(b): new path "-"
         set(i): {i + 1}
-        if(_): {a = b} [ continue(_): ]
+        if(_): {a = b} [
+            if(_): {previous = null} [ continue(_): ]
+            btget(before): previous path
+            btget(after): modes path
+            if(_): {before = after} [ continue(_): ]
+        ]
         ver_disk(current): repo path false
         if(_): {current != a} [
             concat(msg): "local changes or obstruction at " path
@@ -100,6 +107,15 @@ ver_checkout(r): repo tip [
             len(size): bytes
             write_bytes(written): temp bytes
             set(rc): 1
+$ifdef VER_HOST
+            if(_): {modes != null} [
+                btget(mode): modes path
+                if(_): {mode = "100755"} [
+                    make_executable(status): temp
+                    if(_): {status != 0} [ set(written): -1 ]
+                ]
+            ]
+$endif
             if(_): {written = size} [ rename_path(rc): temp full ]
             if(_): {rc != 0} [
                 remove_file(_): temp

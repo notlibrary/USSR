@@ -1,0 +1,280 @@
+$once
+$include "../libs/deflate.su"
+
+vg_be32(r): data pos [
+    set(r): 0
+    set(i): 0
+    while(_): {i < 4} [
+        at(b): data {pos + i}
+        set(r): {(r << 8) | b}
+        set(i): {i + 1}
+    ]
+]
+
+vg_put32(r): out value [
+    set(shift): 24
+    while(_): {shift >= 0} [
+        push(_): out {(value >> shift) & 255}
+        set(shift): {shift - 8}
+    ]
+]
+
+vg_varint(r): data state [
+    btget(pos): state "pos"
+    len(n): data
+    set(shift): 0
+    set(r): 0
+    while(_): {pos < n && shift < 32} [
+        at(b): data pos
+        set(pos): {pos + 1}
+        set(r): {r | ((b & 127) << shift)}
+        if(_): {b < 128} [ btput(_): state "pos" pos return(r): r ]
+        set(shift): {shift + 7}
+    ]
+    set(r): -1
+]
+
+vg_delta(r): base data limit [
+    btree(state):
+    btput(_): state "pos" 0
+    vg_varint(source): data state
+    vg_varint(size): data state
+    len(m): base
+    if(_): {source != m || size < 0 || size > limit || size > 16777216} [ return(r): null ]
+    btget(pos): state "pos"
+    len(n): data
+    vec(r): ""
+    set(have): 0
+    while(_): {pos < n} [
+        at(op): data pos
+        set(pos): {pos + 1}
+        if(_): {op = 0} [ return(r): null ]
+        if(_): {op < 128} [
+            if(_): {pos + op > n || have + op > size} [ return(r): null ]
+            vg_copy(_): r data pos op
+            set(pos): {pos + op}
+            set(have): {have + op}
+        ]
+        else(_): [
+            set(fields): 0
+            set(i): 0
+            while(_): {i < 7} [
+                if(_): {(op & (1 << i)) != 0} [
+                    if(_): {pos >= n} [ return(r): null ]
+                    at(b): data pos
+                    set(pos): {pos + 1}
+                    set(fields): {fields | (b << (8 * i))}
+                ]
+                set(i): {i + 1}
+            ]
+            set(offset): {fields & 4294967295}
+            set(count): {fields >> 32}
+            if(_): {count = 0} [ set(count): 65536 ]
+            if(_): {offset + count > m || have + count > size} [ return(r): null ]
+            vg_copy(_): r base offset count
+            set(have): {have + count}
+        ]
+    ]
+    if(_): {have != size} [ return(r): null ]
+]
+
+# Read exactly one self-terminating zlib member and verify Adler-32.
+vg_inflate(r): pack cursor size [
+    btget(pos): cursor "pos"
+$ifdef VER_FAST
+    zlib_member(r): pack pos size
+    if(_): {r != null} [
+        pop(end): r
+        btput(_): cursor "pos" end
+    ]
+$else
+    len(n): pack
+    if(_): {pos + 6 > n} [ return(r): null ]
+    at(cmf): pack pos
+    at(flg): pack {pos + 1}
+    if(_): {(cmf & 15) != 8 || cmf > 120 || (flg & 32) != 0 || (cmf * 256 + flg) % 31 != 0} [ return(r): null ]
+    btput(_): cursor "pos" {pos + 2}
+    deflate_read(r): pack cursor size
+    btget(pos): cursor "pos"
+    if(_): {r = null || pos + 4 > n} [ return(r): null ]
+    adler32(actual): r
+    vg_be32(want): pack pos
+    if(_): {actual != want} [ return(r): null ]
+    btput(_): cursor "pos" {pos + 4}
+$endif
+]
+
+vg_unpack(r): repo pack [
+    len(n): pack
+    if(_): {n < 32 || n > 33554432} [ return(r): 1 ]
+    bytes_text(magic): pack 0 4
+    vg_be32(version): pack 4
+    vg_be32(count): pack 8
+    if(_): {magic != "PACK" || (version != 2 && version != 3) || count > 100000} [ return(r): 1 ]
+    set(end): {n - 20}
+    vg_hex(want): pack end
+    set(i): 0
+    while(_): {i < 20} [ pop(_): pack set(i): {i + 1} ]
+    vg_sha1(digest): pack
+    hex_encode(actual): digest
+    if(_): {want != actual} [ return(r): 1 ]
+    btree(cursor):
+    btree(offsets):
+    btree(depths):
+    vec(pending): ""
+    set(pos): 12
+    set(left): 134217728
+    set(i): 0
+    while(_): {i < count} [
+        if(_): {pos >= end} [ return(r): 1 ]
+        set(start): pos
+        at(b): pack pos
+        set(pos): {pos + 1}
+        set(code): {(b >> 4) & 7}
+        set(size): {b & 15}
+        set(shift): 4
+        while(_): {b >= 128} [
+            if(_): {pos >= end || shift > 25} [ return(r): 1 ]
+            at(b): pack pos
+            set(pos): {pos + 1}
+            set(size): {size | ((b & 127) << shift)}
+            set(shift): {shift + 7}
+        ]
+        if(_): {size > 16777216 || size > left} [ return(r): 1 ]
+        set(left): {left - size}
+        if(_): {code = 1} [ set(type): "commit" ]
+        elif(_): {code = 2} [ set(type): "tree" ]
+        elif(_): {code = 3} [ set(type): "blob" ]
+        elif(_): {code = 4} [ set(type): "tag" ]
+        elif(_): {code = 6} [
+            set(dist): 0
+            set(b): 128
+            while(_): {b >= 128} [
+                if(_): {pos >= end} [ return(r): 1 ]
+                at(b): pack pos
+                set(pos): {pos + 1}
+                set(dist): {(dist << 7) | (b & 127)}
+                if(_): {dist > start} [ return(r): 1 ]
+                if(_): {b >= 128} [ set(dist): {dist + 1} ]
+            ]
+            if(_): {dist = 0} [ return(r): 1 ]
+            set(base): {start - dist}
+        ]
+        elif(_): {code = 7} [
+            if(_): {pos + 20 > end} [ return(r): 1 ]
+            vg_hex(base): pack pos
+            set(pos): {pos + 20}
+        ]
+        else(_): [ return(r): 1 ]
+        btput(_): cursor "pos" pos
+        vg_inflate(data): pack cursor size
+        if(_): {data = null} [ return(r): 1 ]
+        btget(pos): cursor "pos"
+        if(_): {code < 6} [
+            vg_store(id): repo type data
+            btput(_): offsets start id
+        ]
+        else(_): [
+            vec(entry): ""
+            push(_): entry start
+            push(_): entry base
+            push(_): entry data
+            push(_): pending entry
+        ]
+        set(i): {i + 1}
+    ]
+    if(_): {pos != end} [ return(r): 1 ]
+    # REF_DELTA may point forward. Resolve layers until all bases exist.
+    len(count): pending
+    set(round): 0
+    while(_): {count > 0} [
+        set(round): {round + 1}
+        if(_): {round > 64} [ return(r): 1 ]
+        vec(next): ""
+        set(i): 0
+        while(_): {i < count} [
+            at(entry): pending i
+            set(i): {i + 1}
+            at(start): entry 0
+            at(base): entry 1
+            at(data): entry 2
+            typeof(kind): base
+            if(_): {kind = "integer"} [ btget(base): offsets base ]
+            set(obj): null
+            if(_): {base != null} [ vg_read(obj): repo base ]
+            if(_): {obj = null} [ push(_): next entry continue(_): ]
+            btget(depth): depths base 0
+            if(_): {depth >= 64} [ return(r): 1 ]
+            btget(type): obj "type"
+            btget(bytes): obj "bytes"
+            vg_delta(bytes): bytes data left
+            if(_): {bytes = null} [ return(r): 1 ]
+            len(size): bytes
+            set(left): {left - size}
+            vg_store(id): repo type bytes
+            btput(_): offsets start id
+            btput(_): depths id {depth + 1}
+        ]
+        len(remaining): next
+        if(_): {remaining = count} [ return(r): 1 ]
+        set(pending): next
+        set(count): remaining
+    ]
+    set(r): 0
+]
+
+# Send complete objects in zlib stored blocks. No thin-pack dependency.
+vg_deflate(r): out data [
+    push(_): out 120
+    push(_): out 1
+    len(n): data
+    set(i): 0
+    while(_): true [
+        set(size): {n - i}
+        if(_): {size > 65535} [ set(size): 65535 push(_): out 0 ]
+        else(_): [ push(_): out 1 ]
+        push(_): out {size & 255}
+        push(_): out {size >> 8}
+        push(_): out {255 - (size & 255)}
+        push(_): out {255 - (size >> 8)}
+        vg_copy(_): out data i size
+        set(i): {i + size}
+        if(_): {i = n} [ break(_): ]
+    ]
+    adler32(sum): data
+    vg_put32(_): out sum
+]
+
+vg_pack(r): repo objects [
+    text_bytes(r): "PACK"
+    vg_put32(_): r 2
+    btkeys(keys): objects
+    len(n): keys
+    vg_put32(_): r n
+    set(i): 0
+    while(_): {i < n} [
+        at(id): keys i
+        vg_read(obj): repo id
+        if(_): {obj = null} [ return(r): null ]
+        btget(type): obj "type"
+        btget(data): obj "bytes"
+        if(_): {type = "commit"} [ set(code): 1 ]
+        elif(_): {type = "tree"} [ set(code): 2 ]
+        else(_): [ set(code): 3 ]
+        len(size): data
+        len(used): r
+        if(_): {size > 16777216 || used + size + 2048 > 33554432} [ return(r): null ]
+        set(b): {(code << 4) | (size & 15)}
+        set(size): {size >> 4}
+        while(_): {size > 0} [
+            push(_): r {128 | b}
+            set(b): {size & 127}
+            set(size): {size >> 7}
+        ]
+        push(_): r b
+        vg_deflate(_): r data
+        set(i): {i + 1}
+    ]
+    vg_sha1(hash): r
+    vg_append(_): r hash
+]

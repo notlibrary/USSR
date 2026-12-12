@@ -656,6 +656,7 @@ typedef struct
     size_t outlen; /* room */
     size_t outcnt;
     int error;
+    int fixed_limit;
 } oop_inflate_t;
 
 static int oop_inf_bits(oop_inflate_t *s, int need)
@@ -682,7 +683,7 @@ static int oop_inf_put(oop_inflate_t *s, unsigned char byte)
     {
         size_t room = s->outlen ? s->outlen * 2 : 65536;
         unsigned char *grown;
-        if (room > OOP_ZIP_LIMIT)
+        if (s->fixed_limit || room > OOP_ZIP_LIMIT)
             return -1;
         grown = (unsigned char *)realloc(s->out, room + 1);
         if (grown == NULL)
@@ -897,12 +898,38 @@ static int oop_inf_dynamic(oop_inflate_t *s)
     return oop_inf_codes(s, &lencode, &distcode);
 }
 
+static int oop_inflate_blocks(oop_inflate_t *s)
+{
+    int last;
+    do
+    {
+        int type, err;
+        last = oop_inf_bits(s, 1);
+        type = oop_inf_bits(s, 2);
+        if (s->error)
+            break;
+        if (type == 0)
+            err = oop_inf_stored(s);
+        else if (type == 1)
+            err = oop_inf_fixed(s);
+        else if (type == 2)
+            err = oop_inf_dynamic(s);
+        else
+            err = -1;
+        if (err != 0 || s->error)
+        {
+            s->error = 1;
+            break;
+        }
+    } while (!last);
+    return s->error;
+}
+
 /* Raw DEFLATE data in, *out malloc'd (NUL after), *outlen; 0 or -1. */
 static int oop_inflate(const unsigned char *in, size_t inlen,
                        size_t expected, unsigned char **out, size_t *outlen)
 {
     oop_inflate_t s;
-    int last;
     memset(&s, 0, sizeof(s));
     s.in = in;
     s.inlen = inlen;
@@ -913,28 +940,7 @@ static int oop_inflate(const unsigned char *in, size_t inlen,
             return -1;
         s.outlen = expected;
     }
-    do
-    {
-        int type, err;
-        last = oop_inf_bits(&s, 1);
-        type = oop_inf_bits(&s, 2);
-        if (s.error)
-            break;
-        if (type == 0)
-            err = oop_inf_stored(&s);
-        else if (type == 1)
-            err = oop_inf_fixed(&s);
-        else if (type == 2)
-            err = oop_inf_dynamic(&s);
-        else
-            err = -1;
-        if (err != 0 || s.error)
-        {
-            s.error = 1;
-            break;
-        }
-    } while (!last);
-    if (s.error)
+    if (oop_inflate_blocks(&s))
     {
         free(s.out);
         return -1;
@@ -3410,6 +3416,140 @@ static int oop_bytes_argument(const char *name, ussr_argument_t *arguments,
 /* sha256(v): data, md5(v): data, hmac_sha256(v): key data,
  * pbkdf2_sha256(v): password salt iterations [length]: digests as byte
  * vectors; data, keys, passwords and salts are strings or byte vectors. */
+#if defined(USSR_TLS_OPENSSL) || defined(_WIN32)
+#ifdef _WIN32
+#include <wincrypt.h>
+#else
+#include <openssl/evp.h>
+#endif
+
+/* Bounded byte operations for pack streams. They take ordinary byte vectors.
+ * No Git protocol, filesystem or network state lives in this adapter. */
+static int oop_binary_codec(const char *command, ussr_argument_t *args,
+                            size_t count, ussr_value_t *out)
+{
+    ussr_value_t v[4];
+    size_t i, n = 0;
+    unsigned char *data = NULL, *buf = NULL;
+    int rc = -1;
+    *out = ussr_null();
+    if (count != (strcmp(command, "bytes_append") == 0 ? 4u :
+                  strcmp(command, "zlib_member") == 0 ? 3u : 1u))
+        return -1;
+    for (i = 0; i < count; ++i)
+        if (oop_eval(&args[i], &v[i]) != 0)
+            goto done;
+    if (count == 4) {
+        ussr_int_t start, len;
+        if (v[0].type != USSR_VECTOR || v[1].type != USSR_VECTOR ||
+            !oop_expect_integer(&v[2], &start) || !oop_expect_integer(&v[3], &len) ||
+            start < 0 || len < 0 || (uint64_t)start > v[1].data.vector->count ||
+            (uint64_t)len > v[1].data.vector->count - start)
+            goto done;
+        for (size_t j = 0; j < (size_t)len; ++j) {
+            ussr_value_t b = v[1].data.vector->items[start + j];
+            if (b.type != USSR_INTEGER || b.data.integer < 0 || b.data.integer > 255 ||
+                ussr_vector_push(v[0].data.vector, b) != 0)
+                goto done;
+        }
+        *out = ussr_integer(len);
+        rc = 0;
+        goto done;
+    }
+    if (count == 3) {
+        /* A DEFLATE stream for n output bytes may have arbitrarily many
+         * empty blocks. Reject excessively padded streams before allocation. */
+        ussr_int_t start, expected;
+        oop_inflate_t s = {0};
+        rc = 0;
+        if (v[0].type != USSR_VECTOR || !oop_expect_integer(&v[1], &start) ||
+            !oop_expect_integer(&v[2], &expected) || start < 0 || expected < 0 ||
+            expected > 16777216 || (uint64_t)start >= v[0].data.vector->count)
+            goto done;
+        n = v[0].data.vector->count - start;
+        if (n > (size_t)expected * 2 + 1024) n = (size_t)expected * 2 + 1024;
+        if (n < 6 || !(data = malloc(n))) goto done;
+        for (size_t j = 0; j < n; ++j) {
+            ussr_value_t b = v[0].data.vector->items[start + j];
+            if (b.type != USSR_INTEGER || b.data.integer < 0 || b.data.integer > 255)
+                goto done;
+            data[j] = (unsigned char)b.data.integer;
+        }
+        if ((data[0] & 15) != 8 || data[0] > 120 || (data[1] & 32) ||
+            (data[0] * 256 + data[1]) % 31) goto done;
+        s.in = data + 2;
+        s.inlen = n - 6;
+        s.outlen = (size_t)expected;
+        s.fixed_limit = 1;
+        if (!(buf = malloc(s.outlen + 1))) goto done;
+        s.out = buf;
+        if (oop_inflate_blocks(&s) || s.outcnt != s.outlen) goto done;
+        uint32_t a = 1, b = 0;
+        for (size_t j = 0; j < s.outcnt; ++j) {
+            a = (a + s.out[j]) % 65521;
+            b = (b + a) % 65521;
+        }
+        uint32_t check = 0;
+        for (size_t j = 0; j < 4; ++j)
+            check = (check << 8) | s.in[s.incnt + j];
+        if (check != ((b << 16) | a)) goto done;
+        rc = ussr_bytes_value(s.out, s.outcnt, out);
+        if (rc == 0)
+            rc = ussr_vector_push(out->data.vector, ussr_integer(start + s.incnt + 6));
+        goto done;
+    }
+    if (ussr_value_bytes(&v[0], &data, &n) || n > 134217728) goto done;
+#ifdef _WIN32
+    /* The Schannel build already links Crypt32. */
+    if (strcmp(command, "sha1_bytes") == 0) {
+        unsigned char digest[20];
+        DWORD length = sizeof(digest);
+        if (CryptHashCertificate(0, CALG_SHA1, 0, data, (DWORD)n, digest, &length))
+            rc = ussr_bytes_value(digest, length, out);
+    } else if (strcmp(command, "base64_bytes") == 0) {
+        DWORD length = (DWORD)(4 * ((n + 2) / 3) + 1);
+        if (!(buf = calloc(length, 1))) goto done;
+        if (n && !CryptBinaryToStringA(data, (DWORD)n, CRYPT_STRING_BASE64 | CRYPT_STRING_NOCRLF,
+                                       (char *)buf, &length)) goto done;
+        *out = ussr_string((const char *)buf);
+        rc = 0;
+    } else {
+        DWORD length = (DWORD)n;
+        if (!(buf = malloc(n + 1))) goto done;
+        rc = 0;
+        if (n && (n % 4 || !CryptStringToBinaryA((const char *)data, (DWORD)n,
+                     CRYPT_STRING_BASE64, buf, &length, NULL, NULL))) goto done;
+        rc = ussr_bytes_value(buf, length, out);
+    }
+#else
+    if (strcmp(command, "sha1_bytes") == 0) {
+        unsigned char digest[EVP_MAX_MD_SIZE];
+        unsigned int length;
+        if (EVP_Digest(data, n, digest, &length, EVP_sha1(), NULL))
+            rc = ussr_bytes_value(digest, length, out);
+    } else if (strcmp(command, "base64_bytes") == 0) {
+        if (!(buf = malloc(4 * ((n + 2) / 3) + 1))) goto done;
+        EVP_EncodeBlock(buf, data, (int)n);
+        *out = ussr_string((const char *)buf);
+        rc = 0;
+    } else {
+        if (!(buf = malloc(n + 1))) goto done;
+        int length = EVP_DecodeBlock(buf, data, (int)n);
+        rc = 0;
+        if (length < 0 || (n % 4) != 0) goto done;
+        if (n && data[n - 1] == '=') --length;
+        if (n && data[n - 2] == '=') --length;
+        if (length >= 0) rc = ussr_bytes_value(buf, (size_t)length, out);
+    }
+#endif
+done:
+    free(buf);
+    free(data);
+    while (i) ussr_value_free(&v[--i]);
+    return rc;
+}
+#endif
+
 static int oop_do_hash(const char *command, ussr_argument_t *arguments,
                        size_t argument_count, ussr_value_t *out_result)
 {
@@ -4687,6 +4827,52 @@ static int oop_do_list_dir(
     if (vector == NULL)
         return -1;
     *out_result = ussr_vector_value(vector);
+    return 0;
+}
+
+/* Classify one path without following the final component. */
+static int oop_path_kind(const char *command, ussr_argument_t *args,
+                         size_t count, ussr_value_t *out)
+{
+    ussr_value_t value;
+    const char *path;
+    int kind = -1; /* special file, link, or inaccessible */
+    int enable = strcmp(command, "make_executable") == 0;
+    if (count != 1 || !oop_path_argument(command, args, 0, &value, &path))
+        return -1;
+#ifdef _WIN32
+    DWORD attrs = GetFileAttributesA(path);
+    if (attrs == INVALID_FILE_ATTRIBUTES) {
+        DWORD error = GetLastError();
+        if (!enable && (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND))
+            kind = 0;
+    } else if (!(attrs & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DEVICE))) {
+        if (attrs & FILE_ATTRIBUTE_DIRECTORY)
+            kind = enable ? -1 : 1;
+        else
+            kind = enable ? 0 : 2;
+    }
+#else
+    struct stat st;
+    if (lstat(path, &st) != 0) {
+        if (!enable && errno == ENOENT) kind = 0;
+    } else if (S_ISDIR(st.st_mode) && !enable) {
+        kind = 1;
+    } else if (S_ISREG(st.st_mode)) {
+        if (enable) {
+            int fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+            if (fd >= 0) {
+                if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode))
+                    kind = fchmod(fd, (st.st_mode & 0777) | ((st.st_mode & 0444) >> 2));
+                close(fd);
+            }
+        } else {
+            kind = (st.st_mode & S_IXUSR) ? 3 : 2;
+        }
+    }
+#endif
+    ussr_value_free(&value);
+    *out = ussr_integer(kind);
     return 0;
 }
 
@@ -6148,6 +6334,12 @@ int ussr_oop_dispatch(
         status = oop_do_text_bytes(arguments, argument_count, out_result);
     else if (strcmp(command, "bytes_text") == 0)
         status = oop_do_bytes_text(arguments, argument_count, out_result);
+#if defined(USSR_TLS_OPENSSL) || defined(_WIN32)
+    else if (strcmp(command, "sha1_bytes") == 0 || strcmp(command, "bytes_append") == 0 ||
+             strcmp(command, "zlib_member") == 0 || strcmp(command, "base64_bytes") == 0 ||
+             strcmp(command, "unbase64_bytes") == 0)
+        status = oop_binary_codec(command, arguments, argument_count, out_result);
+#endif
     else if (strcmp(command, "sha256") == 0 ||
              strcmp(command, "md5") == 0 ||
              strcmp(command, "crc32") == 0 ||
@@ -6176,6 +6368,8 @@ int ussr_oop_dispatch(
         status = oop_do_fail(arguments, argument_count);
     else if (strcmp(command, "list_dir") == 0)
         status = oop_do_list_dir(arguments, argument_count, out_result);
+    else if (strcmp(command, "path_kind") == 0 || strcmp(command, "make_executable") == 0)
+        status = oop_path_kind(command, arguments, argument_count, out_result);
     else if (strcmp(command, "is_dir") == 0)
         status = oop_do_is_dir(arguments, argument_count, out_result);
     else if (strcmp(command, "getcwd") == 0)

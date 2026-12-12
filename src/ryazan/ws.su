@@ -207,50 +207,6 @@ ryazan_ws_frame(r): opcode text mask [
     ]
 ]
 
-_rzw_send_bytes(r): c bytes [
-    btget(sock): c "sock"
-    btget(tls): c "tls"
-    len(n): bytes
-    set(r): 0
-    set(off): 0
-    while(_): {r = 0 && off < n} [
-        vec(piece): ""
-        set(i): off
-        while(_): {i < n} [
-            at(b): bytes i
-            push(_): piece b
-            set(i): {i + 1}
-        ]
-        if(_): tls [
-            tls_send_bytes(sent): sock piece
-        ]
-        else(_): [
-            socket_send_bytes(sent): sock piece
-        ]
-        if(_): {sent < 0} [
-            set(r): {0 - 1}
-        ]
-        elif(_): {sent = 0} [
-            wait_writable(_): sock
-        ]
-        else(_): [
-            set(off): {off + sent}
-        ]
-    ]
-    if(_): {r = 0 && tls} [
-        set(fl): 2
-        while(_): {fl = 2} [
-            tls_flush(fl): sock
-            if(_): {fl = 2} [
-                wait_writable(_): sock
-            ]
-        ]
-        if(_): {fl < 0} [
-            set(r): {0 - 1}
-        ]
-    ]
-]
-
 # --- connections -----------------------------------------------------------
 
 _rzw_conn(r): sock tls [
@@ -370,13 +326,13 @@ ryazan_ws_path(r): c [
 ryazan_ws_send(r): c text [
     btget(client): c "client"
     ryazan_ws_frame(f): 1 text client
-    _rzw_send_bytes(r): c f
+    _rzh_send_bytes(r): c f
 ]
 
 ryazan_ws_ping(r): c data [
     btget(client): c "client"
     ryazan_ws_frame(f): 9 data client
-    _rzw_send_bytes(r): c f
+    _rzh_send_bytes(r): c f
 ]
 
 ryazan_ws_close(r): c code reason [
@@ -393,7 +349,7 @@ ryazan_ws_close(r): c code reason [
         set(i): {i + 1}
     ]
     ryazan_ws_frame(f): 8 payload client
-    _rzw_send_bytes(_): c f
+    _rzh_send_bytes(_): c f
     _rzh_close(r): c
 ]
 
@@ -540,14 +496,14 @@ ryazan_ws_recv(r): c [
         if(_): {op = 8} [
             btget(client): c "client"
             ryazan_ws_frame(answer): 8 payload client
-            _rzw_send_bytes(_): c answer
+            _rzh_send_bytes(_): c answer
             _rzh_close(_): c
             return(r): r
         ]
         elif(_): {op = 9} [
             btget(client): c "client"
             ryazan_ws_frame(pong): 10 payload client
-            _rzw_send_bytes(_): c pong
+            _rzh_send_bytes(_): c pong
         ]
         elif(_): {op = 10} [
             set(op): op
