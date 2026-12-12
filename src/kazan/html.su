@@ -5,8 +5,6 @@ $include "css.su"
 $include "javascript.su"
 
 kazan_rows(r): doc text href heading color size [
-    str_trim(text): text
-    if(_): {text = ""} [ return(r): 0 ]
     btget(rows): doc "rows"
     len(row): rows
     str_from_int(key): row
@@ -51,6 +49,8 @@ kz_clear_rows(r): doc [
     btput(_): doc "colors" colors
     btree(sizes):
     btput(_): doc "sizes" sizes
+    btree(preformatted):
+    btput(_): doc "preformatted" preformatted
     btree(backgrounds):
     btput(_): doc "backgrounds" backgrounds
     btree(headings):
@@ -63,6 +63,7 @@ kz_clear_rows(r): doc [
     btput(_): doc "image_urls" image_urls
     btree(actions):
     btput(_): doc "actions" actions
+    btput(_): doc "css_budget" 250000
     btput(_): doc "columns" 1
     btput(_): doc "background" 16448250
 ]
@@ -215,7 +216,10 @@ kz_collect(r): doc node assets [
         ]
     ]
     elif(_): {tag = "script"} [
+        btget(incomplete): node "incomplete" false
+        if(_): incomplete [ return(r): 0 ]
         btget(type): attrs "type" ""
+        str_trim(type): type
         str_lower(type): type
         if(_): {type = "" || type = "text/javascript" || type = "application/javascript"} [
             btget(src): attrs "src"
@@ -224,14 +228,18 @@ kz_collect(r): doc node assets [
         ]
     ]
     elif(_): {tag = "style"} [
-        push(_): assets node
+        btget(media): attrs "media" ""
+        kz_screen(screen): media
+        if(_): screen [ push(_): assets node ]
     ]
     elif(_): {tag = "link"} [
         btget(rel): attrs "rel" ""
         str_lower(rel): rel
         btget(href): attrs "href" ""
         bthas(disabled): attrs "disabled"
-        if(_): {rel = "stylesheet" && href != "" && disabled = false} [
+        btget(media): attrs "media" ""
+        kz_screen(screen): media
+        if(_): {screen && rel = "stylesheet" && href != "" && disabled = false} [
             btput(_): node "resource" href
             push(_): assets node
         ]
@@ -250,9 +258,44 @@ kz_flush(r): doc state [
     btget(text): state "text" ""
     if(_): {text = ""} [ return(r): 0 ]
     btput(_): state "text" ""
-    kz_space(text): text
-    str_trim(text): text
-    if(_): {text = ""} [ return(r): 0 ]
+    btget(pre): state "pre" false
+    if(_): pre [
+        str_replace(text): text "\r\n" "\n"
+        str_replace(text): text "\r" "\n"
+        str_replace(text): text "\t" "    "
+        btget(first): state "first" false
+        str_starts(newline): text "\n"
+        if(_): {first && newline} [
+            len(width): text
+            slice(text): text 1 {width - 1}
+        ]
+        btput(_): state "first" false
+        str_split(lines): text "\n"
+        len(n): lines
+        str_ends(last): text "\n"
+        if(_): last [ set(n): {n - 1} ]
+        set(i): 0
+        while(_): {i < n && i < 4096} [
+            at(line): lines i
+            kz_emit(_): doc state line true
+            set(i): {i + 1}
+        ]
+    ]
+    else(_): [
+        kz_space(text): text
+        str_trim(text): text
+        if(_): {text != ""} [ kz_emit(_): doc state text false ]
+    ]
+]
+
+kz_emit(r): doc state text pre [
+    if(_): pre [
+        btget(rows): doc "rows"
+        len(index): rows
+        str_from_int(key): index
+        btget(flags): doc "preformatted"
+        btput(_): flags key true
+    ]
     btget(link): state "link"
     btget(level): state "level"
     btget(color): state "color"
@@ -277,11 +320,13 @@ kz_render(r): doc node state ancestors form [
         btput(_): state "text" text
         return(r): 0
     ]
-    kz_one_of(skip): tag " head script style title base template noscript meta link "
+    kz_one_of(skip): tag " head script style title base template noscript meta link iframe noembed noframes datalist "
     if(_): skip [ return(r): 0 ]
     btget(attrs): node "attrs"
     bthas(hidden): attrs "hidden"
     if(_): hidden [ return(r): 0 ]
+    bthas(open): attrs "open"
+    if(_): {tag = "dialog" && open = false} [ return(r): 0 ]
     kz_keys(keys): node
     push(_): ancestors keys
     kz_style(style): doc node ancestors
@@ -290,6 +335,7 @@ kz_render(r): doc node state ancestors form [
         pop(_): ancestors
         return(r): 0
     ]
+    btget(old_pre): state "pre" false
     btget(old_link): state "link" ""
     btget(old_level): state "level" 0
     btget(old_size): state "size" 15
@@ -313,10 +359,14 @@ kz_render(r): doc node state ancestors form [
         btput(_): doc "columns" columns
         if(_): {bg != null} [ btput(_): doc "background" bg ]
     ]
-    kz_one_of(block): tag " #document body address article aside blockquote br div dl dt dd footer header hr li main nav ol p pre section table td th tr ul form "
+    kz_one_of(block): tag " #document body address article aside blockquote br details summary dialog figure figcaption div dl dt dd footer header hr li main nav ol p pre section table td th tr ul form "
     if(_): {display != ""} [ set(block): {display = "block"} ]
     set(split): {block || heading || link != old_link || color != old_color || size != old_size || bg != old_bg}
     if(_): split [ kz_flush(_): doc state ]
+    if(_): {tag = "pre"} [
+        btput(_): state "pre" true
+        btput(_): state "first" true
+    ]
     btput(_): state "link" link
     btput(_): state "level" level
     btput(_): state "size" size
@@ -324,7 +374,21 @@ kz_render(r): doc node state ancestors form [
     btput(_): state "background" bg
     if(_): {tag = "li"} [ btput(_): state "text" "- " ]
     if(_): {tag = "form"} [ kazan_new_form(form): doc attrs ]
-    if(_): {tag = "button" && form = null} [
+    if(_): {tag = "details" && open = false} [
+        btget(children): node "children"
+        len(n): children
+        set(i): 0
+        while(_): {i < n} [
+            at(child): children i
+            btget(kind): child "tag"
+            if(_): {kind = "summary"} [
+                kz_render(_): doc child state ancestors form
+                break(_):
+            ]
+            set(i): {i + 1}
+        ]
+    ]
+    elif(_): {tag = "button" && form = null} [
         kz_flush(_): doc state
         kz_text_content(caption): node
         kz_space(caption): caption
@@ -389,6 +453,7 @@ kz_render(r): doc node state ancestors form [
         ]
     ]
     if(_): split [ kz_flush(_): doc state ]
+    btput(_): state "pre" old_pre
     btput(_): state "link" old_link
     btput(_): state "level" old_level
     btput(_): state "size" old_size

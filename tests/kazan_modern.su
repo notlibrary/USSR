@@ -1,0 +1,90 @@
+$include "../src/kazan/html.su"
+
+# One small Wasm body with no locals. Cases here use single-byte sizes.
+check_wasm(r): source expected [
+    decode(code): source
+    len(n): code
+    kz_wasm_header(bytes): false
+    push(_): bytes {n + 3}
+    push(_): bytes 1
+    push(_): bytes {n + 1}
+    push(_): bytes 0
+    kz_extend(_): bytes code
+    kz_wasm_run(result): bytes null
+    if(_): {result != expected} [
+        print(_): source
+        fail(_): "Unexpected Wasm result"
+    ]
+]
+
+check_page(r): doc expected [
+    btget(rows): doc "rows"
+    str_join(text): rows "|"
+    if(_): {text != expected} [
+        print(_): text
+        fail(_): "Unexpected page layout"
+    ]
+]
+
+init(r): argc argv [
+    readfile(source): "tests/kazan/dashboard.html"
+    kazan_document(doc): source true
+    check_page(_): doc "Inbox|Unread 6|[ Toggle ]"
+    btget(title): doc "title"
+    btget(colors): doc "colors"
+    btget(color): colors "1"
+    if(_): {title != "Ready" || color != 660510} [ fail(_): "Dashboard cascade or condition failed" ]
+    btget(actions): doc "actions"
+    btget(handler): actions "2"
+    kz_activate(ok): doc handler
+    if(_): {ok = false} [ fail(_): "Toggle handler failed" ]
+    check_page(_): doc "Inbox|Read|[ Toggle ]"
+    kz_activate(ok): doc handler
+    if(_): {ok = false} [ fail(_): "Toggle handler failed" ]
+    check_page(_): doc "Inbox|Unread 6|[ Toggle ]"
+
+    readfile(source): "tests/kazan/guide.html"
+    kazan_document(doc): source true
+    check_page(_): doc "Getting started|Advanced|Example|if (a < b) {|  run();|}|Open dialog|Result|Language|USSR|Browser|Kazan"
+    btget(title): doc "title"
+    if(_): {title != "Developer guide"} [ fail(_): "Executed iframe fallback" ]
+
+    kazan_document(doc): "<p>OK</p><script>document.body.textContent='truncated'" true
+    check_page(_): doc "OK"
+    kazan_document(doc): "<p>OK</p><script>document.title='changed'; if(true){</script><script>const x=1;x=2;</script>" true
+    btget(ran): doc "scripts_run"
+    btget(title): doc "title"
+    if(_): {ran != 0 || title != ""} [ fail(_): "Invalid JavaScript ran" ]
+    kazan_document(doc): "<main>OK</main><script>if(false){document.getElementById('missing').textContent='oops';}else{document.title='safe';}</script>" true
+    btget(title): doc "title"
+    if(_): {title != "safe"} [ fail(_): "Wrong Wasm branch executed" ]
+    kazan_document(doc): "<style>p {color:blue;color:rgb(x);color:rgb(256,0,0)}</style><p>Valid</p>" true
+    btget(colors): doc "colors"
+    btget(color): colors "0"
+    if(_): {color != 255} [ fail(_): "Invalid CSS replaced a valid color" ]
+
+    # i32.eqz, signed vs unsigned comparisons, select, and bitwise operators.
+    check_wasm(_): "[65,0,69,11]" 1
+    check_wasm(_): "[65,127,65,1,72,11]" 1
+    check_wasm(_): "[65,127,65,1,73,11]" 0
+    check_wasm(_): "[65,7,65,9,65,0,27,11]" 9
+    check_wasm(_): "[65,6,65,3,113,65,8,114,65,2,115,11]" 8
+    # Store 21 with local.tee, read it back, and add the two operands.
+    kz_wasm_header(bytes): false
+    decode(body): "[13,1,11,1,1,127,65,21,34,0,32,0,106,11]"
+    kz_extend(_): bytes body
+    kz_wasm_run(value): bytes null
+    if(_): {value != 42} [ fail(_): "Wasm local.tee did not preserve its operand" ]
+    kz_wasm_run(value): "bad" null
+    if(_): {value != null} [ fail(_): "Wasm accepted a non-vector" ]
+    check_wasm(_): "[65,7,65,0,4,64,1,11,11]" null
+    # Reject a second else, missing end, mismatched arm heights,
+    # reading below the block floor, and an invalid immediate.
+    check_wasm(_): "[65,1,4,64,5,5,11,65,1,11]" null
+    check_wasm(_): "[65,1,4,64,11]" null
+    check_wasm(_): "[65,1,4,64,65,1,5,11,65,0,11]" null
+    check_wasm(_): "[65,7,65,0,4,64,26,65,7,11,11]" null
+    check_wasm(_): "[65,128,128,128,128,8,11]" null
+    print(_): "Kazan modern page tests passed."
+    set(r): 0
+]

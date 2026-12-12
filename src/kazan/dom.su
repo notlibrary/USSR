@@ -200,6 +200,7 @@ kz_raw(r): source pos n node tag [
     len(width): end
     set(stop): pos
     set(r): n
+    set(terminated): false
     while(_): {stop < n} [
         byte(b): source stop
         if(_): {b = 60 && stop + width < n} [
@@ -209,12 +210,20 @@ kz_raw(r): source pos n node tag [
                 byte(b): source {stop + width}
                 if(_): {b = 62 || b <= 32 || b = 47} [
                     str_find(close): source ">" {stop + width}
-                    if(_): {close >= 0} [ set(r): {close + 1} ]
+                    if(_): {close >= 0} [
+                        set(r): {close + 1}
+                        set(terminated): true
+                    ]
                     break(_):
                 ]
             ]
         ]
         set(stop): {stop + 1}
+    ]
+    # An unterminated script may have been cut by the page byte limit.
+    if(_): {tag = "script" && terminated = false} [
+        btput(_): node "incomplete" true
+        return(r): r
     ]
     slice(text): source pos {stop - pos}
     if(_): {tag = "title" || tag = "textarea"} [ kazan_entities(text): text ]
@@ -269,6 +278,7 @@ kz_dom(r): source [
     push(_): stack body
     set(parent): body
     set(before_body): true
+    set(inert): 0
     set(pos): 0
     len(n): source
     set(count): 0
@@ -288,6 +298,7 @@ kz_dom(r): source [
                 set(pos): {pos + 1}
             ]
             slice(text): source start {pos - start}
+            if(_): {inert > 0} [ continue(_): ]
             kazan_entities(text): text
             if(_): before_body [
                 str_trim(content): text
@@ -317,6 +328,10 @@ kz_dom(r): source [
             byte(b): source start
         ]
         if(_): {(b < 65 || b > 90) && (b < 97 || b > 122)} [
+            if(_): {inert > 0} [
+                set(pos): {pos + 1}
+                continue(_):
+            ]
             set(before_body): false
             kz_append_text(_): parent "<"
             set(pos): {pos + 1}
@@ -334,6 +349,18 @@ kz_dom(r): source [
         btget(attrs): node "attrs"
         kz_attributes(pos): source pos n attrs
         if(_): {pos < 0} [ break(_): ]
+        # Templates are inert. Count nested templates and tokenize raw text
+        # inside them so a string containing </template> cannot end the skip.
+        kz_one_of(raw): tag " script style title textarea noscript iframe xmp noembed noframes "
+        if(_): {tag = "template"} [
+            if(_): {closing = false} [ set(inert): {inert + 1} ]
+            elif(_): {inert > 0} [ set(inert): {inert - 1} ]
+            continue(_):
+        ]
+        if(_): {inert > 0} [
+            if(_): {raw && closing = false} [ kz_raw(pos): source pos n node tag ]
+            continue(_):
+        ]
         if(_): {tag = "html" || tag = "head" || tag = "body"} [
             if(_): {closing = false} [
                 if(_): {tag = "html"} [ btput(_): html "attrs" attrs ]
@@ -349,9 +376,20 @@ kz_dom(r): source [
             kz_close(parent): stack tag ""
             continue(_):
         ]
-        kz_one_of(block): tag " address article aside blockquote div dl fieldset footer form h1 h2 h3 h4 h5 h6 header hr main nav ol p pre section table ul "
+        kz_one_of(block): tag " address article aside blockquote details dialog div dl fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hr main nav ol p pre section table ul "
         if(_): block [ kz_close(parent): stack "p" " table html " ]
         if(_): {tag = "li"} [ kz_close(parent): stack "li" " ul ol " ]
+        if(_): {tag = "dt" || tag = "dd"} [
+            kz_close(parent): stack "dt" " dl "
+            kz_close(parent): stack "dd" " dl "
+        ]
+        if(_): {tag = "option"} [ kz_close(parent): stack "option" " select datalist " ]
+        kz_one_of(heading): tag " h1 h2 h3 h4 h5 h6 "
+        if(_): heading [
+            btget(current): parent "tag"
+            kz_one_of(previous): current " h1 h2 h3 h4 h5 h6 "
+            if(_): previous [ kz_close(parent): stack current "" ]
+        ]
         if(_): {tag = "tr"} [ kz_close(parent): stack "tr" " table " ]
         if(_): {tag = "td" || tag = "th"} [
             kz_close(parent): stack "td" " tr "
@@ -365,7 +403,6 @@ kz_dom(r): source [
         ]
         btget(children): container "children"
         push(_): children node
-        kz_one_of(raw): tag " script style title textarea noscript template "
         if(_): raw [
             kz_raw(pos): source pos n node tag
             continue(_):

@@ -32,6 +32,7 @@ kazan_reflow(r): state columns [
     btget(links): doc "links"
     btget(headings): doc "headings"
     btget(colors): doc "colors"
+    btget(preformatted): doc "preformatted"
     btget(backgrounds): doc "backgrounds"
     btget(sizes): doc "sizes"
     btget(column_count): doc "columns" 1
@@ -74,7 +75,8 @@ kazan_reflow(r): state columns [
         set(cell): base_cell
         if(_): {font > 0} [ set(cell): {base_cell * size / 15} ]
         str_trunc(wrap): {column_width / cell}
-        if(_): plain [
+        bthas(pre): preformatted key
+        if(_): {plain || pre} [
             vec(lines): ""
             push(_): lines text
         ]

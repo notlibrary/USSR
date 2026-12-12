@@ -1,0 +1,5 @@
+Kazan modern page tests passed.
+
+--- stderr ---
+
+--- exit 0 ---

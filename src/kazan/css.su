@@ -4,6 +4,8 @@ $once
 
 kz_selector(r): source [
     set(r): null
+    len(width): source
+    if(_): {width > 512} [ return(r): r ]
     str_trim(source): source
     re_replace(source): "\\s*>\\s*" source " > "
     kz_space(source): source
@@ -22,7 +24,7 @@ kz_selector(r): source [
             set(direct): true
             continue(_):
         ]
-        re_test(valid): "^(?:[A-Za-z][A-Za-z0-9_-]*|[*])?(?:[.#][A-Za-z0-9_-]+)*$" part
+        re_test(valid): "^(?:[A-Za-z][A-Za-z0-9_-]*|[*])?(?:[.#][A-Za-z0-9_-]+|\\[[A-Za-z_][A-Za-z0-9_-]*(?:=(?:[A-Za-z0-9_-]+|'[A-Za-z0-9_-]*'|\"[A-Za-z0-9_-]*\"))?\\])*$" part
         if(_): {valid = false || part = ""} [ return(r): r ]
         vec(tests): ""
         set(pos): 0
@@ -33,11 +35,29 @@ kz_selector(r): source [
             set(pos): {pos + 1}
             while(_): {pos < size} [
                 byte(b): part pos
-                if(_): {b = 46 || b = 35} [ break(_): ]
+                if(_): {b = 46 || b = 35 || b = 91} [ break(_): ]
                 set(pos): {pos + 1}
             ]
             slice(key): part start {pos - start}
-            if(_): {first = 35} [ set(weight): {weight + 10000} ]
+            if(_): {first = 91} [
+                slice(key): part {start + 1} {pos - start - 2}
+                str_find(eq): key "=" 0
+                if(_): {eq < 0} [
+                    str_lower(key): key
+                    concat(key): "[" key "]"
+                ]
+                else(_): [
+                    slice(name): key 0 eq
+                    str_lower(name): name
+                    len(width): key
+                    slice(value): key {eq + 1} {width - eq - 1}
+                    str_replace(value): value "'" ""
+                    str_replace(value): value "\"" ""
+                    concat(key): "[" name "=" value "]"
+                ]
+                set(weight): {weight + 100}
+            ]
+            elif(_): {first = 35} [ set(weight): {weight + 10000} ]
             elif(_): {first = 46} [ set(weight): {weight + 100} ]
             elif(_): {key != "*"} [
                 str_lower(key): key
@@ -64,6 +84,21 @@ kz_keys(r): node [
     if(_): {tag = "#document"} [ return(r): r ]
     btput(_): r tag true
     btput(_): r "*" true
+    btkeys(names): attrs
+    len(n): names
+    set(i): 0
+    while(_): {i < n} [
+        at(name): names i
+        concat(key): "[" name "]"
+        btput(_): r key true
+        btget(value): attrs name
+        len(width): value
+        if(_): {width <= 512} [
+            concat(key): "[" name "=" value "]"
+            btput(_): r key true
+        ]
+        set(i): {i + 1}
+    ]
     btget(id): attrs "id" ""
     if(_): {id != ""} [
         concat(key): "#" id
@@ -128,7 +163,7 @@ kz_declarations(r): source [
     str_split(parts): source ";"
     len(n): parts
     set(i): 0
-    while(_): {i < n} [
+    while(_): {i < n && i < 256} [
         at(part): parts i
         set(i): {i + 1}
         str_find(colon): part ":" 0
@@ -178,7 +213,49 @@ kz_declarations(r): source [
     ]
 ]
 
+kz_screen(r): media [
+    str_lower(media): media
+    str_trim(media): media
+    set(r): {media = ""}
+    str_split(parts): media ","
+    len(n): parts
+    set(i): 0
+    while(_): {i < n} [
+        at(part): parts i
+        str_trim(part): part
+        if(_): {part = "all" || part = "screen" || part = "only screen"} [ return(r): true ]
+        set(i): {i + 1}
+    ]
+]
+
+# Find the matching brace even inside unsupported nested at-rules. Quoted
+# braces in content and escaped characters do not change the nesting level.
+kz_css_end(r): source pos n [
+    set(depth): 1
+    set(quote): 0
+    while(_): {pos < n} [
+        byte(b): source pos
+        if(_): {b = 92} [ set(pos): {pos + 1} ]
+        elif(_): {quote != 0} [
+            if(_): {quote = b} [ set(quote): 0 ]
+        ]
+        elif(_): {b = 34 || b = 39} [ set(quote): b ]
+        elif(_): {b = 123} [ set(depth): {depth + 1} ]
+        elif(_): {b = 125} [
+            set(depth): {depth - 1}
+            if(_): {depth = 0} [ return(r): pos ]
+        ]
+        set(pos): {pos + 1}
+    ]
+    set(r): -1
+]
+
 kazan_css_add(r): doc source [
+    kz_css_rules(_): doc source 0
+]
+
+kz_css_rules(r): doc source depth [
+    if(_): {depth > 8} [ return(r): 0 ]
     btget(css): doc "css"
     btget(order): doc "rule_count" 0
     re_replace(source): "/[*][\\s\\S]*?[*]/" source ""
@@ -187,11 +264,31 @@ kazan_css_add(r): doc source [
     while(_): {pos < n && order < 1024} [
         str_find(open): source "{" pos
         if(_): {open < 0} [ break(_): ]
-        str_find(close): source "}" {open + 1}
+        kz_css_end(close): source {open + 1} n
         if(_): {close < 0} [ break(_): ]
         slice(group): source pos {open - pos}
         slice(body): source {open + 1} {close - open - 1}
         set(pos): {close + 1}
+        # Skip statement at-rules such as @charset before the first rule.
+        str_split(headers): group ";"
+        pop(group): headers
+        str_trim(group): group
+        str_starts(at_rule): group "@"
+        if(_): at_rule [
+            str_lower(group): group
+            str_starts(media): group "@media "
+            if(_): media [
+                len(width): group
+                slice(query): group 7 {width - 7}
+                kz_screen(screen): query
+                if(_): screen [
+                    btput(_): doc "rule_count" order
+                    kz_css_rules(_): doc body {depth + 1}
+                    btget(order): doc "rule_count"
+                ]
+            ]
+            continue(_):
+        ]
         kz_declarations(decls): body
         len(count): decls
         if(_): {count = 0} [ continue(_): ]
@@ -244,27 +341,33 @@ kz_style(r): doc node ancestors [
     btget(css): doc "css"
     len(depth): ancestors
     at(keys): ancestors {depth - 1}
+    # Bound repeated matching and cascading across the entire layout pass.
+    btget(remaining): doc "css_budget" 250000
     btkeys(names): keys
     len(n): names
     set(i): 0
-    while(_): {i < n} [
+    while(_): {i < n && remaining > 0} [
         at(key): names i
         set(i): {i + 1}
         btget(bucket): css key
         if(_): {bucket = null} [ continue(_): ]
         len(m): bucket
         set(j): 0
-        while(_): {j < m} [
+        while(_): {j < m && remaining > 0} [
             at(rule): bucket j
+            set(remaining): {remaining - 1}
             kz_matches(match): rule ancestors
             if(_): match [
                 btget(decls): rule "declarations"
+                len(cost): decls
+                set(remaining): {remaining - cost}
                 btget(priority): rule "priority"
                 kz_cascade(_): r priorities decls priority
             ]
             set(j): {j + 1}
         ]
     ]
+    btput(_): doc "css_budget" remaining
     btget(attrs): node "attrs"
     btget(inline): attrs "style" ""
     if(_): {inline != ""} [
@@ -278,6 +381,21 @@ kazan_css_color(r): value [
     str_lower(value): value
     len(n): value
     str_starts(hash): value "#"
+    str_starts(rgb): value "rgb("
+    if(_): rgb [
+        re_find(parts): "^rgb\\(\\s*([0-9]{1,3})\\s*,\\s*([0-9]{1,3})\\s*,\\s*([0-9]{1,3})\\s*\\)$" value
+        if(_): {parts = null} [ return(r): r ]
+        set(color): 0
+        set(i): 1
+        while(_): {i <= 3} [
+            at(channel): parts i
+            str_to_int(channel): channel 10
+            if(_): {channel > 255} [ return(r): r ]
+            set(color): {color * 256 + channel}
+            set(i): {i + 1}
+        ]
+        return(r): color
+    ]
     if(_): {hash && n = 7} [
         slice(digits): value 1 6
         re_test(valid): "^[0-9a-f]{6}$" digits "i"

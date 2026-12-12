@@ -16,6 +16,13 @@ $define KJ_SIZE 10
 $define KJ_DISPLAY 11
 $define KJ_BACKGROUND 12
 $define KJ_BODY 13
+$define KJ_TRUTH 14
+$define KJ_EQ 15
+$define KJ_NE 16
+$define KJ_LT 17
+$define KJ_GT 18
+$define KJ_LE 19
+$define KJ_GE 20
 $define KJ_WRITE 32
 
 kj_tokens(r): source [
@@ -24,7 +31,7 @@ kj_tokens(r): source [
     set(pos): 0
     set(r): null
     set(expected): 0
-    set(pattern): "[ \\t\\n\\r]+|//[^\\r\\n]*|/[*][\\s\\S]*?[*]/|[A-Za-z_$][A-Za-z_$0-9]*|[0-9]+|[.();=+*-]|'([^'\\\\\\r\\n]|\\\\.)*'|\"([^\"\\\\\\r\\n]|\\\\.)*\""
+    set(pattern): "[ \\t\\n\\r]+|//[^\\r\\n]*|/[*][\\s\\S]*?[*]/|[A-Za-z_$][A-Za-z_$0-9]*|[0-9]+|===|!==|<=|>=|[.();{}!<>=+*-]|'([^'\\\\\\r\\n]|\\\\.)*'|\"([^\"\\\\\\r\\n]|\\\\.)*\""
     while(_): {pos < n} [
         re_pos(span): pattern source pos
         if(_): {span = null} [ return(r): r ]
@@ -72,7 +79,10 @@ kj_call(r): code action [
 kj_literal(r): parser token [
     byte(b): token 0
     len(n): token
-    if(_): {b = 39 || b = 34} [
+    if(_): {token = "null"} [ set(value): null ]
+    elif(_): {token = "true"} [ set(value): true ]
+    elif(_): {token = "false"} [ set(value): false ]
+    elif(_): {b = 39 || b = 34} [
         set(value): ""
         set(i): 1
         set(start): i
@@ -193,6 +203,115 @@ kj_expr(r): parser depth precedence writable [
     set(r): true
 ]
 
+# A condition produces a raw Wasm i32, not a handle. Branches only
+# contain statements, so no value crosses the Wasm block boundary.
+kj_condition(r): parser [
+    btget(code): parser "code"
+    kj_next(open): parser
+    if(_): {open != "("} [ return(r): false ]
+    kj_peek(token): parser
+    set(invert): {token = "!"}
+    if(_): invert [ kj_next(_): parser ]
+    kj_expr(ok): parser 0 0 false
+    if(_): {ok = false} [ return(r): false ]
+    kj_next(op): parser
+    if(_): {op = ")"} [
+        kj_const(_): code 0
+        kj_call(_): code KJ_TRUTH
+        if(_): invert [ push(_): code 69 ]
+    ]
+    else(_): [
+        if(_): invert [ return(r): false ]
+        if(_): {op = "==="} [ set(action): KJ_EQ ]
+        elif(_): {op = "!=="} [ set(action): KJ_NE ]
+        elif(_): {op = "<"} [ set(action): KJ_LT ]
+        elif(_): {op = ">"} [ set(action): KJ_GT ]
+        elif(_): {op = "<="} [ set(action): KJ_LE ]
+        elif(_): {op = ">="} [ set(action): KJ_GE ]
+        else(_): [ return(r): false ]
+        kj_expr(ok): parser 0 0 false
+        kj_next(close): parser
+        if(_): {ok = false || close != ")"} [ return(r): false ]
+        kj_call(_): code action
+    ]
+    push(_): code 4
+    push(_): code 64
+    set(r): true
+]
+
+kj_statements(r): parser depth [
+    if(_): {depth > 16} [ return(r): false ]
+    btget(code): parser "code"
+    btget(vars): parser "vars"
+    btget(mutable): parser "mutable"
+    btget(tokens): parser "tokens"
+    kj_peek(token): parser
+    while(_): {token != "" && token != "}"} [
+        if(_): {token = "if"} [
+            kj_next(_): parser
+            kj_condition(ok): parser
+            kj_next(open): parser
+            if(_): {ok = false || open != "{"} [ return(r): false ]
+            kj_statements(ok): parser {depth + 1}
+            if(_): {ok = false} [ return(r): false ]
+            kj_peek(token): parser
+            if(_): {token = "else"} [
+                kj_next(_): parser
+                kj_next(open): parser
+                if(_): {open != "{"} [ return(r): false ]
+                push(_): code 5
+                kj_statements(ok): parser {depth + 1}
+                if(_): {ok = false} [ return(r): false ]
+            ]
+            push(_): code 11
+        ]
+        elif(_): {token != ";"} [
+            set(declare): {token = "const" || token = "let" || token = "var"}
+            btget(pos): parser "pos"
+            at(next): tokens {pos + 1}
+            set(assign): {next = "="}
+            if(_): declare [
+                # Keep bindings script-local until lexical scopes are supported.
+                if(_): {depth != 0} [ return(r): false ]
+                btget(count): parser "count"
+                kj_next(kind): parser
+                kj_next(name): parser
+                re_test(valid): "^[A-Za-z_$][A-Za-z_$0-9]*$" name
+                bthas(known): vars name
+                kj_next(equal): parser
+                kz_one_of(reserved): name " document true false null if else let const var "
+                if(_): {valid = false || known || reserved || equal != "=" || count >= 32} [ return(r): false ]
+            ]
+            elif(_): assign [
+                kj_next(name): parser
+                kj_next(_): parser
+                btget(index): mutable name
+                if(_): {index = null} [ return(r): false ]
+            ]
+            kj_expr(ok): parser 0 0 true
+            if(_): {ok = false} [ return(r): false ]
+            if(_): declare [
+                btput(_): vars name count
+                if(_): {kind != "const"} [ btput(_): mutable name count ]
+                btput(_): parser "count" {count + 1}
+                set(index): count
+            ]
+            if(_): {declare || assign} [
+                push(_): code 33
+                push(_): code index
+            ]
+            else(_): [ push(_): code 26 ]
+            kj_peek(token): parser
+            if(_): {token != "" && token != ";" && token != "}"} [ return(r): false ]
+        ]
+        if(_): {token = ";"} [ kj_next(_): parser ]
+        kj_peek(token): parser
+    ]
+    if(_): {depth = 0} [ return(r): {token = ""} ]
+    kj_next(close): parser
+    set(r): {close = "}"}
+]
+
 kazan_js_compile(r): source [
     set(r): null
     len(size): source
@@ -210,34 +329,11 @@ kazan_js_compile(r): source [
     btput(_): parser "vars" vars
     btput(_): parser "values" values
     btput(_): parser "code" code
-    set(count): 0
-    kj_peek(token): parser
-    while(_): {token != ""} [
-        if(_): {token != ";"} [
-            set(declare): {token = "const" || token = "let" || token = "var"}
-            if(_): declare [
-                kj_next(_): parser
-                kj_next(name): parser
-                re_test(valid): "^[A-Za-z_$][A-Za-z_$0-9]*$" name
-                bthas(known): vars name
-                kj_next(equal): parser
-                if(_): {valid = false || known || name = "document" || equal != "=" || count >= 32} [ return(r): r ]
-            ]
-            kj_expr(ok): parser 0 0 true
-            if(_): {ok = false} [ return(r): r ]
-            if(_): declare [
-                btput(_): vars name count
-                push(_): code 33
-                push(_): code count
-                set(count): {count + 1}
-            ]
-            else(_): [ push(_): code 26 ]
-            kj_peek(token): parser
-            if(_): {token != "" && token != ";"} [ return(r): r ]
-        ]
-        if(_): {token = ";"} [ kj_next(_): parser ]
-        kj_peek(token): parser
-    ]
+    btree(mutable):
+    btput(_): parser "mutable" mutable
+    btput(_): parser "count" 0
+    kj_statements(ok): parser 0
+    if(_): {ok = false} [ return(r): r ]
     kj_const(_): code 0
     push(_): code 11
     kz_wasm_pack(bytes): code
@@ -313,6 +409,8 @@ kj_property(r): doc node action value write [
         if(_): {semi >= 0} [ return(r): r ]
         btget(style): attrs "style" ""
         concat(style): style ";" name ":" value
+        len(width): style
+        if(_): {width > 16384} [ return(r): r ]
         btput(_): attrs "style" style
         set(r): value
     ]
@@ -330,6 +428,25 @@ kz_js_host(r): host left right action [
     btget(doc): host "doc"
     btget(budget): host "budget"
     set(value): null
+    if(_): {action >= KJ_TRUTH && action <= KJ_GE} [
+        if(_): {action = KJ_TRUTH} [
+            set(test): {a != null}
+            if(_): {ta = "integer"} [ set(test): {a != 0} ]
+            elif(_): {ta = "string"} [ set(test): {a != ""} ]
+            elif(_): {a = false} [ set(test): false ]
+        ]
+        elif(_): {action = KJ_EQ || action = KJ_NE} [
+            set(test): {ta = tb && a = b}
+            if(_): {action = KJ_NE} [ set(test): {test = false} ]
+        ]
+        elif(_): {ta != "integer" || tb != "integer"} [ return(r): null ]
+        elif(_): {action = KJ_LT} [ set(test): {a < b} ]
+        elif(_): {action = KJ_GT} [ set(test): {a > b} ]
+        elif(_): {action = KJ_LE} [ set(test): {a <= b} ]
+        else(_): [ set(test): {a >= b} ]
+        if(_): test [ return(r): 1 ]
+        return(r): 0
+    ]
     if(_): {action = KJ_ADD || action = KJ_SUB || action = KJ_MUL} [
         if(_): {ta = "integer" && tb = "integer"} [
             if(_): {action = KJ_ADD} [ set(value): {a + b} ]
@@ -355,6 +472,9 @@ kz_js_host(r): host left right action [
             ]
             vec(ancestors): ""
             kj_find(value): a ancestors b selector budget
+            # A missing element is a valid JS null, distinct from a host trap.
+            push(_): values value
+            return(r): n
         ]
         else(_): [
             set(write): {action >= KJ_WRITE}
@@ -362,6 +482,10 @@ kz_js_host(r): host left right action [
                 set(action): {action - KJ_WRITE}
                 kj_string(b): b
                 if(_): {b = null} [ return(r): r ]
+                # Check the output budget before mutating the DOM.
+                len(size): b
+                btget(remaining): budget "bytes"
+                if(_): {size > 65536 || size > remaining} [ return(r): r ]
             ]
             kj_property(value): doc a action b write
         ]

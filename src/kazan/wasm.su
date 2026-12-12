@@ -1,4 +1,4 @@
-# Kazan's straight-line WebAssembly profile. One exported main() -> i32.
+# Kazan's loop-free WebAssembly profile. One exported main() -> i32.
 # JS modules additionally import kazan.host(i32, i32, i32) -> i32.
 # The host receives two page-local value handles and an operation number.
 $once
@@ -69,6 +69,8 @@ kz_leb_read(r): bytes cursor signed [
 # before any host call. Unsupported modules are rejected as a whole.
 kz_wasm_validate(r): bytes imported [
     set(r): null
+    typeof(type): bytes
+    if(_): {type != "vector"} [ return(r): r ]
     len(n): bytes
     kz_wasm_header(header): imported
     len(h): header
@@ -108,36 +110,88 @@ kz_wasm_validate(r): bytes imported [
     ]
     btget(pos): cursor "pos"
     vec(ops): ""
+    # A frame stores the stack floor and the pending forward jump operand.
+    vec(frames): ""
+    set(floor): 0
     set(depth): 0
     while(_): {pos < n} [
         at(op): bytes pos
         set(pos): {pos + 1}
-        if(_): {op = 11} [
+        len(level): frames
+        if(_): {op = 11 && level = 0} [
             if(_): {depth = 1 && pos = n} [ set(r): ops ]
             return(r): r
         ]
+        if(_): {op = 4} [
+            # Only empty-result if blocks. Both arms must restore the floor.
+            if(_): {level >= 32 || depth <= floor || pos >= n} [ return(r): r ]
+            at(kind): bytes pos
+            if(_): {kind != 64} [ return(r): r ]
+            set(pos): {pos + 1}
+            push(_): ops op
+            len(slot): ops
+            push(_): ops 0
+            btree(frame):
+            btput(_): frame "outer" floor
+            btput(_): frame "slot" slot
+            push(_): frames frame
+            set(depth): {depth - 1}
+            set(floor): depth
+            continue(_):
+        ]
+        if(_): {op = 5 || op = 11} [
+            if(_): {level = 0 || depth != floor} [ return(r): r ]
+            at(frame): frames {level - 1}
+            btget(slot): frame "slot"
+            if(_): {op = 5} [
+                bthas(seen): frame "else"
+                if(_): seen [ return(r): r ]
+                btput(_): frame "else" true
+                push(_): ops op
+                len(next_slot): ops
+                btput(_): frame "slot" next_slot
+                push(_): ops 0
+            ]
+            else(_): [
+                pop(_): frames
+                btget(floor): frame "outer"
+            ]
+            len(target): ops
+            set(ops): slot target
+            continue(_):
+        ]
         push(_): ops op
-        if(_): {op = 65 || op = 32 || op = 33 || op = 16} [
+        if(_): {op = 65 || op = 32 || op = 33 || op = 34 || op = 16} [
             btput(_): cursor "pos" pos
             kz_leb_read(arg): bytes cursor {op = 65}
             if(_): {arg = null} [ return(r): r ]
             btget(pos): cursor "pos"
             push(_): ops arg
-            if(_): {(op = 32 || op = 33) && arg >= locals} [ return(r): r ]
+            if(_): {(op = 32 || op = 33 || op = 34) && arg >= locals} [ return(r): r ]
             if(_): {op = 16} [
-                if(_): {imported = false || arg != 0 || depth < 3} [ return(r): r ]
+                if(_): {imported = false || arg != 0 || depth < floor + 3} [ return(r): r ]
                 set(depth): {depth - 2}
+            ]
+            elif(_): {op = 34} [
+                if(_): {depth <= floor} [ return(r): r ]
             ]
             elif(_): {op = 33} [ set(depth): {depth - 1} ]
             else(_): [ set(depth): {depth + 1} ]
         ]
         elif(_): {op = 26} [ set(depth): {depth - 1} ]
-        elif(_): {op = 106 || op = 107 || op = 108} [
-            if(_): {depth < 2} [ return(r): r ]
+        elif(_): {op = 69} [
+            if(_): {depth <= floor} [ return(r): r ]
+        ]
+        elif(_): {op = 27} [
+            if(_): {depth < floor + 3} [ return(r): r ]
+            set(depth): {depth - 2}
+        ]
+        elif(_): {(op >= 106 && op <= 108) || (op >= 70 && op <= 79) || (op >= 113 && op <= 115)} [
+            if(_): {depth < floor + 2} [ return(r): r ]
             set(depth): {depth - 1}
         ]
         else(_): [ return(r): r ]
-        if(_): {depth < 0 || depth > 256} [ return(r): r ]
+        if(_): {depth < floor || depth > 256} [ return(r): r ]
     ]
 ]
 
@@ -151,7 +205,14 @@ kz_wasm_run(r): bytes host [
     while(_): {i < n} [
         at(op): ops i
         set(i): {i + 1}
-        if(_): {op = 65 || op = 32 || op = 33 || op = 16} [
+        if(_): {op = 4 || op = 5} [
+            at(target): ops i
+            set(i): {i + 1}
+            set(condition): 0
+            if(_): {op = 4} [ pop(condition): stack ]
+            if(_): {condition = 0} [ set(i): target ]
+        ]
+        elif(_): {op = 65 || op = 32 || op = 33 || op = 34 || op = 16} [
             at(arg): ops i
             set(i): {i + 1}
             if(_): {op = 65} [ push(_): stack arg ]
@@ -159,8 +220,9 @@ kz_wasm_run(r): bytes host [
                 btget(value): locals arg 0
                 push(_): stack value
             ]
-            elif(_): {op = 33} [
+            elif(_): {op = 33 || op = 34} [
                 pop(value): stack
+                if(_): {op = 34} [ push(_): stack value ]
                 btput(_): locals arg value
             ]
             else(_): [
@@ -173,10 +235,40 @@ kz_wasm_run(r): bytes host [
             ]
         ]
         elif(_): {op = 26} [ pop(_): stack ]
+        elif(_): {op = 69} [
+            pop(value): stack
+            if(_): {value = 0} [ push(_): stack 1 ]
+            else(_): [ push(_): stack 0 ]
+        ]
+        elif(_): {op = 27} [
+            pop(condition): stack
+            pop(b): stack
+            pop(a): stack
+            if(_): {condition = 0} [ push(_): stack b ]
+            else(_): [ push(_): stack a ]
+        ]
         else(_): [
             pop(b): stack
             pop(a): stack
-            if(_): {op = 106} [ set(value): {a + b} ]
+            if(_): {op >= 70 && op <= 79} [
+                if(_): {op = 73 || op = 75 || op = 77 || op = 79} [
+                    set(a): {a & 4294967295}
+                    set(b): {b & 4294967295}
+                ]
+                if(_): {op = 70} [ set(test): {a = b} ]
+                elif(_): {op = 71} [ set(test): {a != b} ]
+                elif(_): {op <= 73} [ set(test): {a < b} ]
+                elif(_): {op <= 75} [ set(test): {a > b} ]
+                elif(_): {op <= 77} [ set(test): {a <= b} ]
+                else(_): [ set(test): {a >= b} ]
+                if(_): test [ push(_): stack 1 ]
+                else(_): [ push(_): stack 0 ]
+                continue(_):
+            ]
+            if(_): {op = 113} [ set(value): {a & b} ]
+            elif(_): {op = 114} [ set(value): {a | b} ]
+            elif(_): {op = 115} [ set(value): {(a | b) - (a & b)} ]
+            elif(_): {op = 106} [ set(value): {a + b} ]
             elif(_): {op = 107} [ set(value): {a - b} ]
             else(_): [ set(value): {a * b} ]
             set(value): {value & 4294967295}
