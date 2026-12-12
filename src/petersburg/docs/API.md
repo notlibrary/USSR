@@ -68,7 +68,7 @@ a diagnostic.
 | `getfocus(window)` | Window handle | Handle of the window's focused text box or list, or `0` |
 | `alive(widget)` | Handle | `true` while the widget exists (and, for a window, is not closing) |
 | `mouseheld(widget)` | Handle | 1 while the left mouse button is held down in the widget's window, else 0; a `"motion"` callback uses it for drags |
-| `inject(widget, event, a, b, c)` | Handle, event name, three integers | Zero; feeds a synthetic event through the normal input path (for tests) |
+| `inject(widget, event, a, b, c)` | Handle, event name, three integers | Zero; feeds a synthetic event through the normal input path (for tests). For key events, `a` is the key code and `b` is the GLFW modifier mask |
 | `uilock()` / `uiunlock()` / `uiidle()` | None | Serialize callback handlers that share state; `uiidle` is `true` when no handler holds the lock |
 
 ## Events

@@ -31,7 +31,11 @@ field and omits the password field.
 
 Without a URL, Kazan opens the TPM forum. Use **New address** to clear
 the address field, then type an HTTP or HTTPS URL and press Enter or
-click **Go**. Use the mouse wheel, scrollbar tracks, or scrollbar
+click **Go**. Hold Backspace to delete repeatedly. Drag within the address
+field or use Shift+Left/Right to select part of the URL. Ctrl+A selects
+the whole address, Ctrl+C copies, and Ctrl+X cuts the selection.
+
+Use the mouse wheel, scrollbar tracks, or scrollbar
 thumbs to move through the document. Drag across text to select it,
 then press Ctrl+C or use **Copy selection**. Double-click a link to
 follow it. Links use their page text with an underline. Headings use
