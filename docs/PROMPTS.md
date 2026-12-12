@@ -1337,3 +1337,9 @@ WASM runtime
 Some of this components may be done in C or reused(WASM runtime DOM parser) other in USSR(JS to WASM compiler)
 If you know better scheme do it
 Do not parse HTML with regexps
+
+Now let's make `ver` USSR distributed VCS and git analog
+`ver(_): "clone URL" ver(_): "commit" ver(_): "diff" (_):"push" (_): "pull" ver(_): "branch" ver(_): "add"`
+Use dubna key-value to store repository data(diffs) do not use SQL(the environment just not have it) 
+A collection of tools working together as is with no predefined purpose
+Used to utilitarian support operation system kernels and programming languages 
