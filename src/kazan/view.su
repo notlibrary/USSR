@@ -32,9 +32,11 @@ kazan_reflow(r): state columns [
     btget(links): doc "links"
     btget(headings): doc "headings"
     btget(colors): doc "colors"
+    btget(backgrounds): doc "backgrounds"
     btget(sizes): doc "sizes"
     btget(column_count): doc "columns" 1
     btget(forms): doc "form_rows"
+    btget(actions): doc "actions"
     btget(images): doc "images"
     btget(plain): doc "plain"
     vec(visual): ""
@@ -50,6 +52,7 @@ kazan_reflow(r): state columns [
         str_from_int(key): i
         btget(link): links key ""
         btget(form): forms key null
+        btget(action): actions key ""
         btget(image): images key
         set(bitmap): null
         if(_): {image != null} [ btget(bitmap): image "bitmap" ]
@@ -59,7 +62,10 @@ kazan_reflow(r): state columns [
             continue(_):
         ]
         btget(level): headings key 0
-        btget(color): colors key 2503226
+        set(default_color): 2503226
+        if(_): {link != "" || form != null} [ set(default_color): 1529513 ]
+        btget(color): colors key default_color
+        btget(background): backgrounds key
         set(size): 15
         if(_): {level > 0} [ set(size): {23 - level} ]
         btget(css_size): sizes key 0
@@ -67,7 +73,7 @@ kazan_reflow(r): state columns [
         set(font): kazan_font?
         set(cell): base_cell
         if(_): {font > 0} [ set(cell): {base_cell * size / 15} ]
-        str_trunc(wrap): {column_width * base_cell / cell}
+        str_trunc(wrap): {column_width / cell}
         if(_): plain [
             vec(lines): ""
             push(_): lines text
@@ -90,6 +96,8 @@ kazan_reflow(r): state columns [
             push(_): row cell
             push(_): row color
             push(_): row null
+            push(_): row background
+            push(_): row action
             push(_): visual row
             set(j): {j + 1}
         ]
@@ -199,7 +207,8 @@ kazan_draw(r): [
     btput(_): state "cols" cols
     btput(_): state "column_count" column_count
     btput(_): state "per_column" per_column
-    canvasclear(_): c 16448250
+    btget(background): doc "background" 16448250
+    canvasclear(_): c background
     kazan_selection(sel): state
     set(first_row): {0 - 1}
     set(last_row): {0 - 1}
@@ -235,10 +244,13 @@ kazan_draw(r): [
                 at(size): row 4
                 at(row_cell): row 5
                 at(color): row 6
+                at(fill): row 8
+                at(action): row 9
+                if(_): {fill != null} [ canvasfill(_): c x y column_width KAZAN_LINE fill ]
                 str_trunc(row_cols): {column_width / row_cell}
                 kazan_clamp(from): left 0 n
                 kazan_clamp(to): {left + row_cols} from n
-                if(_): {form != null} [
+                if(_): {form != null || action != ""} [
                     canvasfill(_): c x y column_width {KAZAN_LINE - 2} 15199735
                 ]
                 if(_): {i >= first_row && i <= last_row} [
@@ -254,7 +266,6 @@ kazan_draw(r): [
                     utf8_index(start): line from
                     utf8_index(end): line to
                     slice(piece): line start {end - start}
-                    if(_): {link != "" || form != null} [ set(color): 1529513 ]
                     kazan_paint_text(_): c x y piece color size
                     if(_): {link != ""} [
                         canvasline(_): c x {y + size + 1} {x + (to - from) * row_cell} {y + size + 1} color
@@ -472,7 +483,26 @@ kazan_open_at(r): c x y [
     at(row): rows i
     at(link): row 1
     at(form): row 2
-    if(_): {form != null} [ kazan_open_form(r): form ]
+    at(bitmap): row 7
+    set(action): ""
+    if(_): {bitmap = null} [ at(action): row 9 ]
+    if(_): {action != ""} [
+        set(loading): kazan_loading?
+        if(_): loading [ return(r): 0 ]
+        btget(doc): state "doc"
+        kz_activate(ok): doc action
+        set(current): kazan_layout?
+        if(_): {current != state} [ return(r): 0 ]
+        btget(title): doc "title"
+        if(_): {title = ""} [ set(title): kazan_current? ]
+        settext(_): kazan_title? title
+        btput(_): state "columns" 0
+        btput(_): state "anchor" null
+        btput(_): state "end" null
+        kazan_draw(_):
+        if(_): {ok = false} [ settext(_): kazan_status? "Unsupported button script." ]
+    ]
+    elif(_): {form != null} [ kazan_open_form(r): form ]
     elif(_): {link != ""} [ kazan_follow(r): link ]
 ]
 

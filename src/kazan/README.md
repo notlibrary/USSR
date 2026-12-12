@@ -1,6 +1,6 @@
 # Kazan
 
-Kazan is USSR's static web browser. Ryazan handles HTTP and TLS. Kazan
+Kazan is USSR's web browser. Ryazan handles HTTP and TLS. Kazan
 lays out HTML on a Petersburg canvas and uses Petersburg widgets for
 form controls.
 
@@ -46,14 +46,64 @@ supports text fields, multiline text areas, masked passwords, checkboxes,
 hidden values, and submit and reset buttons. Press Enter in a text area
 to start a new line. Kazan submits GET, URL-encoded POST, and multipart
 POST with text fields. You can compose forum posts without attachments.
-Required file inputs, select menus, and JavaScript-driven controls are
-outside this version's scope.
+Required file inputs, select menus and scripted form submission are unsupported.
 
-Kazan displays static UTF-8 HTML, XHTML, and plain text. HTML wraps to
-the canvas width and long plain-text lines can scroll horizontally. Basic
-embedded CSS supports simple block-element selectors and inline
-`color`/`font-size` declarations, plus `body` `column-count` values from
-one to four. JavaScript and WebAssembly are outside Kazan's static renderer.
+Kazan displays UTF-8 HTML, XHTML interpreted as HTML, and plain text.
+HTML wraps to the canvas width. Long plain-text lines scroll horizontally.
+
+## Try a scripted page
+
+From the repository root, start a local server in one terminal and
+run Kazan in another.
+
+    python3 -m http.server 8080 --bind 127.0.0.1 --directory src/kazan
+
+    ./ussr src/kazan/kazan.su http://127.0.0.1:8080/demo.html
+
+The [demo](demo.html) displays a blue heading and green **WASM 42**.
+Double-click **Run script**. Kazan changes the text to **Clicked** and
+the page title to **Success** without fetching the page again.
+
+## Browser engine
+
+The engine runs entirely in USSR. The GUI and `--dump` use the same pipeline.
+
+1. `dom.su` scans HTML byte by byte and builds a tree of elements, attributes
+   and text. It handles quoted attributes, comments, common entities, raw
+   script and style contents, implied document elements and some optional
+   end tags. HTML recovery is partial. The parser limits input to 512 KiB,
+   24,000 scanning steps and 48 open nodes.
+2. `assets.su` fetches up to eight same-origin stylesheets and classic
+   scripts through Ryazan. External resources require the appropriate MIME
+   type, identity encoding and a direct HTTP 200 response. The limits are
+   64 KiB per stylesheet and 16 KiB per script.
+3. `javascript.su` compiles up to 32 scripts in document order after parsing.
+   Each script has its own locals. Use semicolons between statements.
+   Supported expressions include strings, small integers, parentheses,
+   `+`, `-`, `*` and initialized `const`, `let` and `var` declarations.
+   Scripts can use `document.body`, `getElementById`, `querySelector`,
+   `document.title`, `textContent`, `innerText`, `className` and writes to
+   `style.color`, `style.backgroundColor`, `style.fontSize` and `style.display`.
+   Unsupported syntax skips a script. Functions, loops, modules, timers,
+   fetch and the general browser event API are unavailable.
+4. `wasm.su` validates and interprets a restricted WebAssembly binary format.
+   The compiler emits an exported `main() -> i32` and a table of values.
+   The only import, `kazan.host`, takes two value handles and an operation
+   number. It performs DOM operations and JavaScript arithmetic. The runtime
+   also accepts the fixed import-free header with straight-line i32 constants,
+   locals, drop, addition, subtraction and multiplication. It cannot load
+   arbitrary Wasm applications. Page code has no USSR command interface.
+5. `css.su` applies embedded, linked and inline styles using specificity,
+   source order and `!important`. Selectors support tags, classes, IDs,
+   `*`, compounds, groups, descendants and direct children. Properties
+   include color, solid backgrounds, font size (8–48 px), display
+   (none, inline, block) and body column count (1–4).
+6. `html.su` and `view.su` lay out selectable rows and draw them on
+   Petersburg. Double-clicking a standalone button runs its `onclick`
+   script and repeats style and layout on the updated tree. Style changes
+   can split inline text into separate rows. Flexbox and grid are unsupported.
+
+## Images
 
 PNG, JPEG, and GIF display both inside pages and when opened directly.
 Images fit the canvas or column width and show their alt text if they

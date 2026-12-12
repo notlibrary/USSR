@@ -4,6 +4,7 @@ $include "../ryazan/http.su"
 $include "../petersburg/petersburg.su"
 $include "../petersburg/manual-events.su"
 $include "html.su"
+$include "assets.su"
 $include "view.su"
 $include "images.su"
 $include "forms.su"
@@ -200,9 +201,21 @@ kazan_response(r): response [
         set(html): false
     ]
     elif(_): {mime = ""} [
-        re_test(html): "^[\\s]*(<!doctype[\\s]+html|<html|<head|<body)" body "i"
+        len(n): body
+        kz_skip_space(start): body 0 n
+        set(width): {n - start}
+        if(_): {width > 32} [ set(width): 32 ]
+        slice(prefix): body start width
+        str_lower(prefix): prefix
+        str_starts(doctype): prefix "<!doctype"
+        str_starts(root): prefix "<html"
+        str_starts(head): prefix "<head"
+        str_starts(content): prefix "<body"
+        set(html): {doctype || root || head || content}
     ]
-    kazan_document(doc): body html
+    kz_prepare(doc): body html
+    if(_): html [ kazan_load_assets(_): doc url ]
+    kz_finish(_): doc
     btput(_): r "document" doc
 ]
 

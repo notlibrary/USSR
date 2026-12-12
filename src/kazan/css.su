@@ -1,0 +1,305 @@
+# Compile selector groups once. Index each rule by its rightmost simple
+# selector so an unrelated element never walks the whole stylesheet.
+$once
+
+kz_selector(r): source [
+    set(r): null
+    str_trim(source): source
+    re_replace(source): "\\s*>\\s*" source " > "
+    kz_space(source): source
+    str_split(parts): source " "
+    len(n): parts
+    if(_): {n = 0 || n > 16} [ return(r): r ]
+    vec(chain): ""
+    set(i): 0
+    set(weight): 0
+    set(direct): false
+    while(_): {i < n} [
+        at(part): parts i
+        set(i): {i + 1}
+        if(_): {part = ">"} [
+            if(_): {direct || i = 1 || i = n} [ return(r): r ]
+            set(direct): true
+            continue(_):
+        ]
+        re_test(valid): "^(?:[A-Za-z][A-Za-z0-9_-]*|[*])?(?:[.#][A-Za-z0-9_-]+)*$" part
+        if(_): {valid = false || part = ""} [ return(r): r ]
+        vec(tests): ""
+        set(pos): 0
+        len(size): part
+        while(_): {pos < size} [
+            set(start): pos
+            byte(first): part pos
+            set(pos): {pos + 1}
+            while(_): {pos < size} [
+                byte(b): part pos
+                if(_): {b = 46 || b = 35} [ break(_): ]
+                set(pos): {pos + 1}
+            ]
+            slice(key): part start {pos - start}
+            if(_): {first = 35} [ set(weight): {weight + 10000} ]
+            elif(_): {first = 46} [ set(weight): {weight + 100} ]
+            elif(_): {key != "*"} [
+                str_lower(key): key
+                set(weight): {weight + 1}
+            ]
+            push(_): tests key
+        ]
+        btree(step):
+        btput(_): step "tests" tests
+        btput(_): step "direct" direct
+        push(_): chain step
+        set(direct): false
+    ]
+    btree(r):
+    btput(_): r "key" key
+    btput(_): r "chain" chain
+    btput(_): r "weight" weight
+]
+
+kz_keys(r): node [
+    btree(r):
+    btget(tag): node "tag"
+    btget(attrs): node "attrs"
+    if(_): {tag = "#document"} [ return(r): r ]
+    btput(_): r tag true
+    btput(_): r "*" true
+    btget(id): attrs "id" ""
+    if(_): {id != ""} [
+        concat(key): "#" id
+        btput(_): r key true
+    ]
+    btget(classes): attrs "class" ""
+    if(_): {classes != ""} [
+        kz_space(classes): classes
+        str_split(parts): classes " "
+        len(n): parts
+        set(i): 0
+        while(_): {i < n} [
+            at(part): parts i
+            concat(key): "." part
+            btput(_): r key true
+            set(i): {i + 1}
+        ]
+    ]
+]
+
+kz_matches(r): selector ancestors [
+    btget(chain): selector "chain"
+    len(i): chain
+    len(j): ancestors
+    # For A > B C, retry an earlier B if the nearest B has no parent A.
+    # The rightmost compound always has to match the element itself.
+    set(retry): 0
+    set(resume): 0
+    set(r): false
+    while(_): {i > 0 && j > 0} [
+        at(step): chain {i - 1}
+        btget(tests): step "tests"
+        set(j): {j - 1}
+        at(keys): ancestors j
+        len(k): tests
+        set(match): true
+        while(_): {k > 0 && match} [
+            set(k): {k - 1}
+            at(key): tests k
+            bthas(match): keys key
+        ]
+        if(_): match [
+            btget(direct): step "direct"
+            set(i): {i - 1}
+            if(_): {direct = false} [
+                set(retry): i
+                set(resume): j
+            ]
+        ]
+        elif(_): {retry = 0} [ return(r): r ]
+        else(_): [
+            set(resume): {resume - 1}
+            set(j): resume
+            set(i): retry
+        ]
+    ]
+    set(r): {i = 0}
+]
+
+kz_declarations(r): source [
+    vec(r): ""
+    str_split(parts): source ";"
+    len(n): parts
+    set(i): 0
+    while(_): {i < n} [
+        at(part): parts i
+        set(i): {i + 1}
+        str_find(colon): part ":" 0
+        if(_): {colon < 1} [ continue(_): ]
+        slice(name): part 0 colon
+        str_trim(name): name
+        str_lower(name): name
+        len(size): part
+        slice(value): part {colon + 1} {size - colon - 1}
+        str_lower(value): value
+        str_trim(value): value
+        str_ends(important): value "!important"
+        if(_): important [
+            len(size): value
+            slice(value): value 0 {size - 10}
+            str_trim(value): value
+        ]
+        if(_): {name = "color" || name = "background-color" || name = "background"} [
+            if(_): {name = "background"} [ set(name): "background-color" ]
+            kazan_css_color(value): value
+            if(_): {value = null} [ continue(_): ]
+        ]
+        elif(_): {name = "font-size" || name = "column-count"} [
+            if(_): {name = "font-size"} [
+                str_ends(px): value "px"
+                if(_): px [
+                    len(size): value
+                    slice(value): value 0 {size - 2}
+                ]
+            ]
+            len(size): value
+            if(_): {size > 2} [ continue(_): ]
+            str_to_int(value): value 10
+            if(_): {value = null} [ continue(_): ]
+            if(_): {name = "font-size" && (value < 8 || value > 48)} [ continue(_): ]
+            if(_): {name = "column-count" && (value < 1 || value > 4)} [ continue(_): ]
+        ]
+        elif(_): {name = "display"} [
+            if(_): {value != "none" && value != "block" && value != "inline"} [ continue(_): ]
+        ]
+        else(_): [ continue(_): ]
+        btree(decl):
+        btput(_): decl "name" name
+        btput(_): decl "value" value
+        btput(_): decl "important" important
+        push(_): r decl
+    ]
+]
+
+kazan_css_add(r): doc source [
+    btget(css): doc "css"
+    btget(order): doc "rule_count" 0
+    re_replace(source): "/[*][\\s\\S]*?[*]/" source ""
+    len(n): source
+    set(pos): 0
+    while(_): {pos < n && order < 1024} [
+        str_find(open): source "{" pos
+        if(_): {open < 0} [ break(_): ]
+        str_find(close): source "}" {open + 1}
+        if(_): {close < 0} [ break(_): ]
+        slice(group): source pos {open - pos}
+        slice(body): source {open + 1} {close - open - 1}
+        set(pos): {close + 1}
+        kz_declarations(decls): body
+        len(count): decls
+        if(_): {count = 0} [ continue(_): ]
+        str_split(selectors): group ","
+        len(m): selectors
+        set(i): 0
+        while(_): {i < m && order < 1024} [
+            at(part): selectors i
+            set(i): {i + 1}
+            kz_selector(rule): part
+            if(_): {rule = null} [ continue(_): ]
+            set(order): {order + 1}
+            btget(key): rule "key"
+            btget(weight): rule "weight"
+            btput(_): rule "priority" {weight * 1025 + order}
+            btput(_): rule "declarations" decls
+            btget(bucket): css key
+            if(_): {bucket = null} [
+                vec(bucket): ""
+                btput(_): css key bucket
+            ]
+            push(_): bucket rule
+        ]
+    ]
+    btput(_): doc "rule_count" order
+]
+
+kz_cascade(r): style priorities decls priority [
+    len(n): decls
+    set(i): 0
+    while(_): {i < n} [
+        at(decl): decls i
+        btget(name): decl "name"
+        btget(value): decl "value"
+        btget(important): decl "important"
+        set(rank): priority
+        if(_): important [ set(rank): {rank + 100000000000} ]
+        btget(old): priorities name 0
+        if(_): {rank >= old} [
+            btput(_): priorities name rank
+            btput(_): style name value
+        ]
+        set(i): {i + 1}
+    ]
+]
+
+kz_style(r): doc node ancestors [
+    btree(r):
+    btree(priorities):
+    btget(css): doc "css"
+    len(depth): ancestors
+    at(keys): ancestors {depth - 1}
+    btkeys(names): keys
+    len(n): names
+    set(i): 0
+    while(_): {i < n} [
+        at(key): names i
+        set(i): {i + 1}
+        btget(bucket): css key
+        if(_): {bucket = null} [ continue(_): ]
+        len(m): bucket
+        set(j): 0
+        while(_): {j < m} [
+            at(rule): bucket j
+            kz_matches(match): rule ancestors
+            if(_): match [
+                btget(decls): rule "declarations"
+                btget(priority): rule "priority"
+                kz_cascade(_): r priorities decls priority
+            ]
+            set(j): {j + 1}
+        ]
+    ]
+    btget(attrs): node "attrs"
+    btget(inline): attrs "style" ""
+    if(_): {inline != ""} [
+        kz_declarations(decls): inline
+        kz_cascade(_): r priorities decls 10000000000
+    ]
+    btput(_): node "style" r
+]
+kazan_css_color(r): value [
+    set(r): null
+    str_lower(value): value
+    len(n): value
+    str_starts(hash): value "#"
+    if(_): {hash && n = 7} [
+        slice(digits): value 1 6
+        re_test(valid): "^[0-9a-f]{6}$" digits "i"
+        if(_): valid [ str_to_int(r): digits 16 ]
+    ]
+    elif(_): {hash && n = 4} [
+        slice(digits): value 1 3
+        slice(a): value 1 1
+        slice(b): value 2 1
+        slice(c): value 3 1
+        re_test(valid): "^[0-9a-f]{3}$" digits "i"
+        if(_): valid [
+            str_to_int(a): a 16
+            str_to_int(b): b 16
+            str_to_int(c): c 16
+            set(r): {a * 17 * 65536 + b * 17 * 256 + c * 17}
+        ]
+    ]
+    elif(_): {value = "black"} [ set(r): 0 ]
+    elif(_): {value = "white"} [ set(r): 16777215 ]
+    elif(_): {value = "red"} [ set(r): 16711680 ]
+    elif(_): {value = "green"} [ set(r): 32768 ]
+    elif(_): {value = "blue"} [ set(r): 255 ]
+    elif(_): {value = "gray" || value = "grey"} [ set(r): 8421504 ]
+]

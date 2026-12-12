@@ -1,0 +1,408 @@
+# A small JS frontend. Local variables hold i32 handles into a page's
+# literal/value table. Calls use only the DOM adapter below, never USSR eval.
+$once
+$include "wasm.su"
+
+$define KJ_ID 1
+$define KJ_QUERY 2
+$define KJ_ADD 3
+$define KJ_SUB 4
+$define KJ_MUL 5
+$define KJ_TEXT 6
+$define KJ_TITLE 7
+$define KJ_CLASS 8
+$define KJ_COLOR 9
+$define KJ_SIZE 10
+$define KJ_DISPLAY 11
+$define KJ_BACKGROUND 12
+$define KJ_BODY 13
+$define KJ_WRITE 32
+
+kj_tokens(r): source [
+    vec(tokens): ""
+    len(n): source
+    set(pos): 0
+    set(r): null
+    set(expected): 0
+    set(pattern): "[ \\t\\n\\r]+|//[^\\r\\n]*|/[*][\\s\\S]*?[*]/|[A-Za-z_$][A-Za-z_$0-9]*|[0-9]+|[.();=+*-]|'([^'\\\\\\r\\n]|\\\\.)*'|\"([^\"\\\\\\r\\n]|\\\\.)*\""
+    while(_): {pos < n} [
+        re_pos(span): pattern source pos
+        if(_): {span = null} [ return(r): r ]
+        at(start): span 0
+        at(pos): span 1
+        if(_): {start != expected} [ return(r): r ]
+        set(expected): pos
+        byte(b): source start
+        if(_): {b > 32 && b != 47} [
+            slice(token): source start {pos - start}
+            push(_): tokens token
+            len(count): tokens
+            if(_): {count > 1024} [ return(r): r ]
+        ]
+    ]
+    push(_): tokens ""
+    set(r): tokens
+]
+
+kj_peek(r): parser [
+    btget(tokens): parser "tokens"
+    btget(pos): parser "pos"
+    at(r): tokens pos
+]
+
+kj_next(r): parser [
+    kj_peek(r): parser
+    if(_): {r != ""} [
+        btget(pos): parser "pos"
+        btput(_): parser "pos" {pos + 1}
+    ]
+]
+
+kj_const(r): code index [
+    push(_): code 65
+    kz_leb_emit(_): code index true
+]
+
+kj_call(r): code action [
+    kj_const(_): code action
+    push(_): code 16
+    push(_): code 0
+]
+
+kj_literal(r): parser token [
+    byte(b): token 0
+    len(n): token
+    if(_): {b = 39 || b = 34} [
+        set(value): ""
+        set(i): 1
+        set(start): i
+        while(_): {i < n - 1} [
+            byte(c): token i
+            if(_): {c = 92} [
+                slice(part): token start {i - start}
+                set(i): {i + 1}
+                slice(ch): token i 1
+                if(_): {ch = "n"} [ set(ch): "\n" ]
+                elif(_): {ch = "t"} [ set(ch): "\t" ]
+                elif(_): {ch = "r"} [ set(ch): "\r" ]
+                elif(_): {ch != "'" && ch != "\"" && ch != "\\"} [ return(r): false ]
+                concat(value): value part ch
+                set(start): {i + 1}
+            ]
+            set(i): {i + 1}
+        ]
+        slice(part): token start {n - 1 - start}
+        concat(value): value part
+    ]
+    else(_): [
+        if(_): {n > 9} [ return(r): false ]
+        str_to_int(value): token 10
+        if(_): {value = null} [ return(r): false ]
+    ]
+    btget(values): parser "values"
+    len(index): values
+    push(_): values value
+    btget(code): parser "code"
+    kj_const(_): code index
+    set(r): true
+]
+
+# An element reference, followed by a property read or assignment.
+kj_member(r): parser depth writable [
+    btget(code): parser "code"
+    kj_next(_): parser
+    kj_next(name): parser
+    if(_): {name = "getElementById" || name = "querySelector"} [
+        kj_next(open): parser
+        if(_): {open != "("} [ return(r): false ]
+        kj_expr(ok): parser {depth + 1} 0 false
+        kj_next(close): parser
+        if(_): {ok = false || close != ")"} [ return(r): false ]
+        if(_): {name = "getElementById"} [ kj_call(_): code KJ_ID ]
+        else(_): [ kj_call(_): code KJ_QUERY ]
+        return(r): true
+    ]
+    if(_): {name = "style"} [
+        kj_next(dot): parser
+        if(_): {dot != "."} [ return(r): false ]
+        kj_next(prop): parser
+        if(_): {prop = "color"} [ set(action): KJ_COLOR ]
+        elif(_): {prop = "fontSize"} [ set(action): KJ_SIZE ]
+        elif(_): {prop = "display"} [ set(action): KJ_DISPLAY ]
+        elif(_): {prop = "backgroundColor"} [ set(action): KJ_BACKGROUND ]
+        else(_): [ return(r): false ]
+    ]
+    elif(_): {name = "textContent" || name = "innerText"} [ set(action): KJ_TEXT ]
+    elif(_): {name = "title"} [ set(action): KJ_TITLE ]
+    elif(_): {name = "className"} [ set(action): KJ_CLASS ]
+    elif(_): {name = "body"} [ set(action): KJ_BODY ]
+    else(_): [ return(r): false ]
+    kj_peek(next): parser
+    if(_): {next = "=" && writable && action != KJ_BODY} [
+        kj_next(_): parser
+        kj_expr(ok): parser {depth + 1} 0 false
+        if(_): {ok = false} [ return(r): false ]
+        set(action): {action + KJ_WRITE}
+    ]
+    else(_): [ kj_const(_): code 0 ]
+    kj_call(_): code action
+    set(r): true
+]
+
+kj_expr(r): parser depth precedence writable [
+    if(_): {depth > 24} [ return(r): false ]
+    btget(code): parser "code"
+    btget(vars): parser "vars"
+    kj_next(token): parser
+    if(_): {token = ""} [ return(r): false ]
+    if(_): {token = "("} [
+        kj_expr(ok): parser {depth + 1} 0 false
+        kj_next(close): parser
+        if(_): {ok = false || close != ")"} [ return(r): false ]
+    ]
+    elif(_): {token = "document"} [ kj_const(_): code 0 ]
+    else(_): [
+        btget(index): vars token
+        if(_): {index != null} [
+            push(_): code 32
+            push(_): code index
+        ]
+        else(_): [
+            kj_literal(ok): parser token
+            if(_): {ok = false} [ return(r): false ]
+        ]
+    ]
+    kj_peek(next): parser
+    while(_): {next = "."} [
+        kj_member(ok): parser depth writable
+        if(_): {ok = false} [ return(r): false ]
+        kj_peek(next): parser
+    ]
+    while(_): {next = "+" || next = "-" || next = "*"} [
+        set(rank): 1
+        if(_): {next = "*"} [ set(rank): 2 ]
+        if(_): {rank <= precedence} [ break(_): ]
+        kj_next(op): parser
+        kj_expr(ok): parser {depth + 1} rank false
+        if(_): {ok = false} [ return(r): false ]
+        if(_): {op = "+"} [ kj_call(_): code KJ_ADD ]
+        elif(_): {op = "-"} [ kj_call(_): code KJ_SUB ]
+        else(_): [ kj_call(_): code KJ_MUL ]
+        kj_peek(next): parser
+    ]
+    set(r): true
+]
+
+kazan_js_compile(r): source [
+    set(r): null
+    len(size): source
+    if(_): {size > 16384} [ return(r): r ]
+    kj_tokens(tokens): source
+    if(_): {tokens = null} [ return(r): r ]
+    btree(parser):
+    btree(vars):
+    vec(values): ""
+    push(_): values null
+    # One group of 32 i32 locals.
+    decode(code): "[1,32,127]"
+    btput(_): parser "tokens" tokens
+    btput(_): parser "pos" 0
+    btput(_): parser "vars" vars
+    btput(_): parser "values" values
+    btput(_): parser "code" code
+    set(count): 0
+    kj_peek(token): parser
+    while(_): {token != ""} [
+        if(_): {token != ";"} [
+            set(declare): {token = "const" || token = "let" || token = "var"}
+            if(_): declare [
+                kj_next(_): parser
+                kj_next(name): parser
+                re_test(valid): "^[A-Za-z_$][A-Za-z_$0-9]*$" name
+                bthas(known): vars name
+                kj_next(equal): parser
+                if(_): {valid = false || known || name = "document" || equal != "=" || count >= 32} [ return(r): r ]
+            ]
+            kj_expr(ok): parser 0 0 true
+            if(_): {ok = false} [ return(r): r ]
+            if(_): declare [
+                btput(_): vars name count
+                push(_): code 33
+                push(_): code count
+                set(count): {count + 1}
+            ]
+            else(_): [ push(_): code 26 ]
+            kj_peek(token): parser
+            if(_): {token != "" && token != ";"} [ return(r): r ]
+        ]
+        if(_): {token = ";"} [ kj_next(_): parser ]
+        kj_peek(token): parser
+    ]
+    kj_const(_): code 0
+    push(_): code 11
+    kz_wasm_pack(bytes): code
+    btree(r):
+    btput(_): r "bytes" bytes
+    btput(_): r "values" values
+]
+
+kj_find(r): node ancestors id selector budget [
+    set(r): null
+    btget(tag): node "tag"
+    if(_): {tag = "#text"} [ return(r): r ]
+    btget(left): budget "queries"
+    if(_): {left <= 0} [ return(r): r ]
+    btput(_): budget "queries" {left - 1}
+    if(_): {selector = null} [
+        btget(attrs): node "attrs"
+        btget(actual): attrs "id" ""
+        if(_): {id != "" && actual = id} [ return(r): node ]
+    ]
+    else(_): [
+        kz_keys(keys): node
+        push(_): ancestors keys
+        kz_matches(match): selector ancestors
+        if(_): {match && tag != "#document"} [ return(r): node ]
+    ]
+    btget(children): node "children"
+    len(n): children
+    set(i): 0
+    while(_): {i < n} [
+        at(child): children i
+        kj_find(r): child ancestors id selector budget
+        if(_): {r != null} [ return(r): r ]
+        btget(left): budget "queries"
+        if(_): {left <= 0} [ break(_): ]
+        set(i): {i + 1}
+    ]
+    if(_): {selector != null} [ pop(_): ancestors ]
+]
+
+kj_string(r): value [
+    typeof(t): value
+    set(r): null
+    if(_): {t = "integer"} [ str_from_int(r): value ]
+    elif(_): {t = "string"} [ set(r): value ]
+]
+
+kj_property(r): doc node action value write [
+    set(r): null
+    btget(tag): node "tag"
+    btget(attrs): node "attrs"
+    if(_): {action = KJ_TITLE && tag = "#document"} [
+        if(_): write [ btput(_): doc "title" value ]
+        btget(r): doc "title"
+    ]
+    elif(_): {action = KJ_TEXT && tag != "#document"} [
+        if(_): write [
+            vec(children): ""
+            btput(_): node "children" children
+            kz_append_text(_): node value
+            if(_): {tag = "title"} [ btput(_): doc "title" value ]
+        ]
+        kz_text_content(r): node
+    ]
+    elif(_): {action = KJ_CLASS && tag != "#document"} [
+        if(_): write [ btput(_): attrs "class" value ]
+        btget(r): attrs "class" ""
+    ]
+    elif(_): {action >= KJ_COLOR && action <= KJ_BACKGROUND && write && tag != "#document"} [
+        str_split(names): "color font-size display background-color" " "
+        at(name): names {action - KJ_COLOR}
+        str_find(semi): value ";" 0
+        if(_): {semi >= 0} [ return(r): r ]
+        btget(style): attrs "style" ""
+        concat(style): style ";" name ":" value
+        btput(_): attrs "style" style
+        set(r): value
+    ]
+]
+
+kz_js_host(r): host left right action [
+    set(r): null
+    btget(values): host "values"
+    len(n): values
+    if(_): {left < 0 || right < 0 || left >= n || right >= n} [ return(r): r ]
+    at(a): values left
+    at(b): values right
+    typeof(ta): a
+    typeof(tb): b
+    btget(doc): host "doc"
+    btget(budget): host "budget"
+    set(value): null
+    if(_): {action = KJ_ADD || action = KJ_SUB || action = KJ_MUL} [
+        if(_): {ta = "integer" && tb = "integer"} [
+            if(_): {action = KJ_ADD} [ set(value): {a + b} ]
+            elif(_): {action = KJ_SUB} [ set(value): {a - b} ]
+            else(_): [ set(value): {a * b} ]
+            if(_): {value < 0 - 2147483648 || value > 2147483647} [ return(r): r ]
+        ]
+        elif(_): {action = KJ_ADD} [
+            kj_string(x): a
+            kj_string(y): b
+            if(_): {x = null || y = null} [ return(r): r ]
+            concat(value): x y
+        ]
+    ]
+    elif(_): {ta = "btree"} [
+        if(_): {action = KJ_ID || action = KJ_QUERY || action = KJ_BODY} [
+            if(_): {action = KJ_BODY} [ set(b): "body" ]
+            elif(_): {tb != "string"} [ return(r): r ]
+            set(selector): null
+            if(_): {action != KJ_ID} [
+                kz_selector(selector): b
+                if(_): {selector = null} [ return(r): r ]
+            ]
+            vec(ancestors): ""
+            kj_find(value): a ancestors b selector budget
+        ]
+        else(_): [
+            set(write): {action >= KJ_WRITE}
+            if(_): write [
+                set(action): {action - KJ_WRITE}
+                kj_string(b): b
+                if(_): {b = null} [ return(r): r ]
+            ]
+            kj_property(value): doc a action b write
+        ]
+    ]
+    if(_): {value = null} [ return(r): r ]
+    typeof(t): value
+    if(_): {t = "string"} [
+        len(size): value
+        btget(remaining): budget "bytes"
+        if(_): {size > 65536 || size > remaining} [ return(r): r ]
+        btput(_): budget "bytes" {remaining - size}
+    ]
+    push(_): values value
+    set(r): n
+]
+
+kz_scripts(r): doc scripts [
+    btree(budget):
+    btput(_): budget "queries" 50000
+    btput(_): budget "bytes" 262144
+    btget(root): doc "dom"
+    len(n): scripts
+    set(i): 0
+    set(ran): 0
+    while(_): {i < n && i < 32} [
+        at(script): scripts i
+        set(i): {i + 1}
+        bthas(external): script "resource"
+        if(_): external [ btget(source): script "loaded" "" ]
+        else(_): [ kz_text_content(source): script ]
+        str_trim(source): source
+        if(_): {source = ""} [ continue(_): ]
+        kazan_js_compile(module): source
+        if(_): {module = null} [ continue(_): ]
+        btget(values): module "values"
+        set(values): 0 root
+        btput(_): module "doc" doc
+        btput(_): module "budget" budget
+        btget(bytes): module "bytes"
+        kz_wasm_run(status): bytes module
+        if(_): {status = 0} [ set(ran): {ran + 1} ]
+    ]
+    btput(_): doc "scripts_run" ran
+]

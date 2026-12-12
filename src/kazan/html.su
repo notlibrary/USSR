@@ -1,58 +1,8 @@
-# Kazan's static HTML reader. A document contains display rows and a sparse
-# map from row numbers to link destinations.
+# Project the styled DOM onto Kazan's selectable canvas rows.
 $once
-$include "../libs/strings.su"
-
-kazan_entities(r): text [
-    set(r): ""
-    set(pos): 0
-    set(entity): "&(#x[0-9a-f]{1,6}|#[0-9]{1,7}|amp|lt|gt|quot|apos|nbsp|ndash|mdash|hellip|copy);"
-    re_pos(m): entity text pos "i"
-    typeof(t): m
-    while(_): {t = "vector"} [
-        at(start): m 0
-        at(end): m 1
-        at(first): m 2
-        at(last): m 3
-        slice(prefix): text pos {start - pos}
-        slice(name): text first {last - first}
-        str_lower(name): name
-        str_starts(hex): name "#x"
-        str_starts(numeric): name "#"
-        if(_): numeric [
-            set(skip): 1
-            set(radix): 10
-            if(_): hex [
-                set(skip): 2
-                set(radix): 16
-            ]
-            slice(digits): name skip {last - first - skip}
-            str_to_int(cp): digits radix
-            if(_): {cp = 0 || cp > 1114111 || (cp >= 55296 && cp <= 57343)} [
-                set(cp): 65533
-            ]
-            str_utf8_char(value): cp
-        ]
-        else(_): [
-            str_split(names): "amp lt gt quot apos nbsp ndash mdash hellip copy" " "
-            str_split(values): "&|<|>|\"|'| |–|—|…|©" "|"
-            set(i): 0
-            at(candidate): names i
-            while(_): {candidate != name} [
-                set(i): {i + 1}
-                at(candidate): names i
-            ]
-            at(value): values i
-        ]
-        concat(r): r prefix value
-        set(pos): end
-        re_pos(m): entity text pos "i"
-        typeof(t): m
-    ]
-    len(n): text
-    slice(tail): text pos {n - pos}
-    concat(r): r tail
-]
+$include "dom.su"
+$include "css.su"
+$include "javascript.su"
 
 kazan_rows(r): doc text href heading color size [
     str_trim(text): text
@@ -79,145 +29,53 @@ kazan_rows(r): doc text href heading color size [
     push(_): rows text
 ]
 
-kazan_css_add(r): doc source [
-    btget(css): doc "css"
-    set(pos): 0
-    set(pattern): "[ \\t\\r\\n]*([A-Za-z][A-Za-z0-9]*)[ \\t\\r\\n]*\\{([^}]*)\\}"
-    re_find(rule): pattern source pos "i"
-    typeof(t): rule
-    while(_): {t = "vector"} [
-        at(selector): rule 1
-        at(declarations): rule 2
-        str_lower(selector): selector
-        btput(_): css selector declarations
-        re_pos(span): pattern source pos "i"
-        at(pos): span 1
-        re_find(rule): pattern source pos "i"
-        typeof(t): rule
-    ]
+kazan_attribute(r): attrs name [
+    btget(r): attrs name ""
 ]
 
-kazan_css_value(r): declarations property [
-    set(r): null
-    typeof(t): declarations
-    if(_): {t != "string"} [ return(r): r ]
-    concat(pattern): "(?:^|;)[ \\t\\r\\n]*" property "[ \\t\\r\\n]*:[ \\t\\r\\n]*([^;]+)"
-    re_find(value): pattern declarations 0 "i"
-    typeof(t): value
-    if(_): {t = "vector"} [
-        at(r): value 1
-        str_trim(r): r
-    ]
-]
-
-kazan_css_get(r): doc tag token property [
-    kazan_attr_value(inline): token "style"
-    kazan_css_value(r): inline property
-    typeof(t): r
-    if(_): {t = "string"} [ return(r): r ]
-    btget(css): doc "css"
-    btget(declarations): css tag ""
-    kazan_css_value(r): declarations property
-]
-
-kazan_css_color(r): value [
-    set(r): null
-    str_lower(value): value
-    len(n): value
-    str_starts(hash): value "#"
-    if(_): {hash && n = 7} [
-        slice(digits): value 1 6
-        re_test(valid): "^[0-9a-f]{6}$" digits "i"
-        if(_): valid [ str_to_int(r): digits 16 ]
-    ]
-    elif(_): {hash && n = 4} [
-        slice(digits): value 1 3
-        slice(a): value 1 1
-        slice(b): value 2 1
-        slice(c): value 3 1
-        re_test(valid): "^[0-9a-f]{3}$" digits "i"
-        if(_): valid [
-            str_to_int(a): a 16
-            str_to_int(b): b 16
-            str_to_int(c): c 16
-            set(r): {a * 17 * 65536 + b * 17 * 256 + c * 17}
-        ]
-    ]
-    elif(_): {value = "black"} [ set(r): 0 ]
-    elif(_): {value = "white"} [ set(r): 16777215 ]
-    elif(_): {value = "red"} [ set(r): 16711680 ]
-    elif(_): {value = "green"} [ set(r): 32768 ]
-    elif(_): {value = "blue"} [ set(r): 255 ]
-    elif(_): {value = "gray" || value = "grey"} [ set(r): 8421504 ]
-]
-
-kazan_attribute(r): tag name [
-    kazan_attr_value(r): tag name
-    if(_): {r = null} [ set(r): "" ]
-]
-
-kazan_attr_value(r): tag name [
-    # Scan complete attributes so a quoted value cannot impersonate href.
-    set(pattern): "[^ \\t\\r\\n\\f=/>]+(?:[ \\t\\r\\n\\f]*=[ \\t\\r\\n\\f]*(?:\"[^\"]*\"|'[^']*'|[^ \\t\\r\\n\\f>]+))?"
-    re_find(head): "^</?[A-Za-z][A-Za-z0-9:-]*" tag
-    at(start): head 0
-    len(pos): start
-    set(r): null
-    re_find(m): pattern tag pos
-    typeof(t): m
-    while(_): {t = "vector"} [
-        at(attr): m 0
-        str_lower(flag): attr
-        if(_): {flag = name} [ return(r): "" ]
-        re_find(p): "^([^ \\t\\r\\n\\f=]+)[ \\t\\r\\n\\f]*=[ \\t\\r\\n\\f]*(?:\"([^\"]*)\"|'([^']*)'|([^ \\t\\r\\n\\f>]+))$" attr
-        typeof(pt): p
-        if(_): {pt = "vector"} [
-            at(key): p 1
-            str_lower(key): key
-            if(_): {key = name} [
-                set(i): 2
-                while(_): {i <= 4} [
-                    at(value): p i
-                    typeof(vt): value
-                    if(_): {vt = "string"} [
-                        kazan_entities(r): value
-                        return(r): r
-                    ]
-                    set(i): {i + 1}
-                ]
-            ]
-        ]
-        re_pos(span): pattern tag pos
-        at(pos): span 1
-        re_find(m): pattern tag pos
-        typeof(t): m
-    ]
+kazan_attr_value(r): attrs name [
+    btget(r): attrs name
 ]
 
 kazan_document(r): source html [
-    btree(r):
+    kz_prepare(r): source html
+    kz_finish(_): r
+]
+
+kz_clear_rows(r): doc [
     vec(rows): ""
     btree(links):
-    btput(_): r "rows" rows
-    btput(_): r "links" links
+    btput(_): doc "rows" rows
+    btput(_): doc "links" links
     btree(colors):
-    btput(_): r "colors" colors
+    btput(_): doc "colors" colors
     btree(sizes):
-    btput(_): r "sizes" sizes
+    btput(_): doc "sizes" sizes
+    btree(backgrounds):
+    btput(_): doc "backgrounds" backgrounds
+    btree(headings):
+    btput(_): doc "headings" headings
+    btree(forms):
+    btput(_): doc "form_rows" forms
+    btree(images):
+    btput(_): doc "images" images
+    vec(image_urls): ""
+    btput(_): doc "image_urls" image_urls
+    btree(actions):
+    btput(_): doc "actions" actions
+    btput(_): doc "columns" 1
+    btput(_): doc "background" 16448250
+]
+
+kz_prepare(r): source html [
+    btree(r):
+    kz_clear_rows(_): r
+    btget(rows): r "rows"
     btree(css):
     btput(_): r "css" css
-    btree(headings):
-    btput(_): r "headings" headings
-    btree(forms):
-    btput(_): r "form_rows" forms
-    btree(images):
-    btput(_): r "images" images
-    vec(image_urls): ""
-    btput(_): r "image_urls" image_urls
     btput(_): r "plain" {html = false}
     btput(_): r "base" ""
     btput(_): r "title" ""
-    btput(_): r "columns" 1
     len(size): source
     set(limit): 524288
     if(_): {size > limit} [
@@ -237,195 +95,13 @@ kazan_document(r): source html [
         ]
     ]
     else(_): [
-        kazan_html(_): r source
+        kz_dom(root): source
+        btput(_): r "dom" root
+        vec(assets): ""
+        btput(_): r "assets" assets
+        kz_collect(_): r root assets
     ]
-    if(_): {size > limit} [
-        push(_): rows "[Page preview truncated]"
-    ]
-]
-
-kazan_html(r): doc source [
-    # Match quoted tag attributes as units and consume raw-text elements
-    # through their closing tag. A literal '<' still makes progress.
-    set(pattern): "<!--[\\s\\S]*?(?:-->|$)|<![^>]*>|</?[A-Za-z][A-Za-z0-9:-]*(?:\"[^\"]*\"|'[^']*'|[^'\"<>])*>|[^<]+|<"
-    set(pos): 0
-    set(text): ""
-    set(href): ""
-    set(heading): 0
-    set(style_color): null
-    set(style_size): 15
-    set(body_color): null
-    set(form): null
-    re_find(m): pattern source pos
-    typeof(t): m
-    while(_): {t = "vector"} [
-        at(token): m 0
-        len(n): token
-        set(pos): {pos + n}
-        re_find(tag): "^<(/?)([A-Za-z][A-Za-z0-9:-]*)" token
-        typeof(tt): tag
-        if(_): {tt = "vector"} [
-            at(close): tag 1
-            at(name): tag 2
-            str_lower(name): name
-            re_test(raw): "^(script|style|title|noscript|template)$" name
-            re_test(block): "^(address|article|aside|blockquote|br|div|dl|dt|dd|footer|header|hr|h[1-6]|li|main|nav|ol|p|pre|section|table|td|th|tr|ul)$" name
-            if(_): {raw && close = ""} [
-                concat(endtag): "</" name "[ \\t\\r\\n]*>"
-                re_pos(end): endtag source pos "i"
-                typeof(et): end
-                if(_): {et != "vector"} [
-                    len(pos): source
-                ]
-                else(_): [
-                    if(_): {name = "style"} [
-                        at(stop): end 0
-                        slice(css_source): source pos {stop - pos}
-                        kazan_css_add(_): doc css_source
-                    ]
-                    if(_): {name = "title"} [
-                        at(stop): end 0
-                        slice(title): source pos {stop - pos}
-                        kazan_entities(title): title
-                        re_replace(title): "[\\s]+" title " "
-                        str_trim(title): title
-                        btput(_): doc "title" title
-                    ]
-                    at(pos): end 1
-                ]
-            ]
-            elif(_): {name = "base" && close = ""} [
-                btget(base): doc "base"
-                if(_): {base = ""} [
-                    kazan_attribute(base): token "href"
-                    btput(_): doc "base" base
-                ]
-            ]
-            elif(_): {name = "body" && close = ""} [
-                kazan_rows(_): doc text href heading style_color style_size
-                set(text): ""
-                kazan_css_get(value): doc name token "color"
-                if(_): {value != null} [
-                    kazan_css_color(color): value
-                    if(_): {color != null} [
-                        set(body_color): color
-                        set(style_color): color
-                    ]
-                ]
-                kazan_css_get(value): doc name token "column-count"
-                if(_): {value != null} [
-                    re_test(valid): "^[1-4]$" value
-                    if(_): valid [
-                        str_to_int(columns): value 10
-                        btput(_): doc "columns" columns
-                    ]
-                ]
-            ]
-            elif(_): {name = "form"} [
-                kazan_rows(_): doc text href heading style_color style_size
-                set(text): ""
-                if(_): {close = "" && form = null} [ kazan_new_form(form): doc token ]
-                elif(_): {close != ""} [ set(form): null ]
-            ]
-            elif(_): {form != null && close = "" && (name = "input" || name = "button")} [
-                set(caption): ""
-                if(_): {name = "button"} [
-                    re_pos(end): "</button[\\s]*>" source pos "i"
-                    if(_): {end != null} [
-                        at(stop): end 0
-                        slice(caption): source pos {stop - pos}
-                        re_replace(caption): "<[^>]*>" caption ""
-                        kazan_entities(caption): caption
-                        str_trim(caption): caption
-                        at(pos): end 1
-                    ]
-                ]
-                kazan_form_control(_): form token name caption ""
-            ]
-            elif(_): {form != null && close = "" && name = "textarea"} [
-                re_pos(end): "</textarea[\\s]*>" source pos "i"
-                len(stop): source
-                if(_): {end != null} [ at(stop): end 0 ]
-                slice(value): source pos {stop - pos}
-                kazan_entities(value): value
-                re_replace(value): "\\r\\n?" value "\r"
-                str_replace(value): value "\r" "\n"
-                re_replace(value): "^\\n" value ""
-                set(pos): stop
-                if(_): {end != null} [ at(pos): end 1 ]
-                kazan_form_control(_): form token name "" value
-            ]
-            elif(_): {form != null && close = "" && name = "select"} [
-                btput(_): form "unsupported" true
-            ]
-            elif(_): {block || name = "a"} [
-                kazan_rows(_): doc text href heading style_color style_size
-                set(text): ""
-                if(_): {name = "a"} [
-                    set(href): ""
-                    if(_): {close = ""} [
-                        kazan_attribute(href): token "href"
-                    ]
-                ]
-                else(_): [
-                    re_test(is_heading): "^h[1-6]$" name
-                    if(_): is_heading [
-                        set(heading): 0
-                        if(_): {close = ""} [
-                            slice(level): name 1 1
-                            str_to_int(heading): level 10
-                        ]
-                    ]
-                    set(style_color): body_color
-                    set(style_size): 15
-                    if(_): {heading > 0} [ set(style_size): {23 - heading} ]
-                    if(_): {close = ""} [
-                        kazan_css_get(value): doc name token "color"
-                        if(_): {value != null} [
-                            kazan_css_color(color): value
-                            if(_): {color != null} [ set(style_color): color ]
-                        ]
-                        kazan_css_get(value): doc name token "font-size"
-                        if(_): {value != null} [
-                            re_test(valid): "^[0-9]{1,2}(px)?$" value "i"
-                            if(_): valid [
-                                re_replace(value): "[^0-9].*$" value ""
-                                str_to_int(size): value 10
-                                if(_): {size >= 8 && size <= 48} [ set(style_size): size ]
-                            ]
-                        ]
-                    ]
-                ]
-                if(_): {name = "li" && close = ""} [
-                    set(text): "- "
-                ]
-            ]
-            elif(_): {name = "img" && close = ""} [
-                kazan_attribute(src): token "src"
-                kazan_attribute(alt): token "alt"
-                if(_): {src != ""} [
-                    kazan_rows(_): doc text href heading style_color style_size
-                    set(text): ""
-                    kazan_image_row(image): doc alt href
-                    btput(_): image "src" src
-                    btget(pending): doc "image_urls"
-                    push(_): pending image
-                ]
-                elif(_): {alt != ""} [ concat(text): text " [" alt "] " ]
-            ]
-        ]
-        else(_): [
-            str_starts(hidden): token "<!"
-            if(_): {hidden = false} [
-                kazan_entities(plain): token
-                re_replace(plain): "[\\s]+" plain " "
-                concat(text): text plain
-            ]
-        ]
-        re_find(m): pattern source pos
-        typeof(t): m
-    ]
-    kazan_rows(_): doc text href heading style_color style_size
+    btput(_): r "truncated" {size > limit}
 ]
 
 kazan_new_form(r): doc tag [
@@ -470,7 +146,7 @@ kazan_form_control(r): form tag element caption initial [
     ]
     kazan_attribute(aria_hidden): tag "aria-hidden"
     if(_): {aria_hidden = "true" && kind = "text"} [ set(kind): "hidden" ]
-    re_test(supported): "^(text|textarea|password|search|email|url|tel|number|checkbox|hidden|submit|reset|button)$" kind
+    kz_one_of(supported): kind " text textarea password search email url tel number checkbox hidden submit reset button "
     if(_): {supported = false} [
         btput(_): form "unsupported" true
         return(r): 0
@@ -519,4 +195,259 @@ kazan_image_row(r): doc alt href [
     set(text): "[Image]"
     if(_): {alt != ""} [ concat(text): "[" alt "]" ]
     kazan_rows(_): doc text href 0 null 0
+]
+
+kz_collect(r): doc node assets [
+    btget(tag): node "tag"
+    if(_): {tag = "#text"} [ return(r): 0 ]
+    btget(attrs): node "attrs"
+    if(_): {tag = "title"} [
+        kz_text_content(title): node
+        kz_space(title): title
+        str_trim(title): title
+        btput(_): doc "title" title
+    ]
+    elif(_): {tag = "base"} [
+        btget(base): doc "base"
+        if(_): {base = ""} [
+            btget(base): attrs "href" ""
+            btput(_): doc "base" base
+        ]
+    ]
+    elif(_): {tag = "script"} [
+        btget(type): attrs "type" ""
+        str_lower(type): type
+        if(_): {type = "" || type = "text/javascript" || type = "application/javascript"} [
+            btget(src): attrs "src"
+            if(_): {src != null} [ btput(_): node "resource" src ]
+            push(_): assets node
+        ]
+    ]
+    elif(_): {tag = "style"} [
+        push(_): assets node
+    ]
+    elif(_): {tag = "link"} [
+        btget(rel): attrs "rel" ""
+        str_lower(rel): rel
+        btget(href): attrs "href" ""
+        bthas(disabled): attrs "disabled"
+        if(_): {rel = "stylesheet" && href != "" && disabled = false} [
+            btput(_): node "resource" href
+            push(_): assets node
+        ]
+    ]
+    btget(children): node "children"
+    len(n): children
+    set(i): 0
+    while(_): {i < n} [
+        at(child): children i
+        kz_collect(_): doc child assets
+        set(i): {i + 1}
+    ]
+]
+
+kz_flush(r): doc state [
+    btget(text): state "text" ""
+    if(_): {text = ""} [ return(r): 0 ]
+    btput(_): state "text" ""
+    kz_space(text): text
+    str_trim(text): text
+    if(_): {text = ""} [ return(r): 0 ]
+    btget(link): state "link"
+    btget(level): state "level"
+    btget(color): state "color"
+    btget(size): state "size"
+    btget(bg): state "background"
+    if(_): {bg != null} [
+        btget(rows): doc "rows"
+        len(index): rows
+        str_from_int(key): index
+        btget(backgrounds): doc "backgrounds"
+        btput(_): backgrounds key bg
+    ]
+    kazan_rows(_): doc text link level color size
+]
+
+kz_render(r): doc node state ancestors form [
+    btget(tag): node "tag"
+    if(_): {tag = "#text"} [
+        btget(text): state "text" ""
+        btget(data): node "data"
+        concat(text): text data
+        btput(_): state "text" text
+        return(r): 0
+    ]
+    kz_one_of(skip): tag " head script style title base template noscript meta link "
+    if(_): skip [ return(r): 0 ]
+    btget(attrs): node "attrs"
+    bthas(hidden): attrs "hidden"
+    if(_): hidden [ return(r): 0 ]
+    kz_keys(keys): node
+    push(_): ancestors keys
+    kz_style(style): doc node ancestors
+    btget(display): style "display" ""
+    if(_): {display = "none"} [
+        pop(_): ancestors
+        return(r): 0
+    ]
+    btget(old_link): state "link" ""
+    btget(old_level): state "level" 0
+    btget(old_size): state "size" 15
+    btget(old_color): state "color"
+    btget(old_bg): state "background"
+    set(link): old_link
+    set(level): old_level
+    set(size): old_size
+    if(_): {tag = "a"} [ btget(link): attrs "href" "" ]
+    kz_one_of(heading): tag " h1 h2 h3 h4 h5 h6 "
+    if(_): heading [
+        byte(digit): tag 1
+        set(level): {digit - 48}
+        set(size): {23 - level}
+    ]
+    btget(size): style "font-size" size
+    btget(color): style "color" old_color
+    btget(bg): style "background-color" old_bg
+    if(_): {tag = "body"} [
+        btget(columns): style "column-count" 1
+        btput(_): doc "columns" columns
+        if(_): {bg != null} [ btput(_): doc "background" bg ]
+    ]
+    kz_one_of(block): tag " #document body address article aside blockquote br div dl dt dd footer header hr li main nav ol p pre section table td th tr ul form "
+    if(_): {display != ""} [ set(block): {display = "block"} ]
+    set(split): {block || heading || link != old_link || color != old_color || size != old_size || bg != old_bg}
+    if(_): split [ kz_flush(_): doc state ]
+    btput(_): state "link" link
+    btput(_): state "level" level
+    btput(_): state "size" size
+    btput(_): state "color" color
+    btput(_): state "background" bg
+    if(_): {tag = "li"} [ btput(_): state "text" "- " ]
+    if(_): {tag = "form"} [ kazan_new_form(form): doc attrs ]
+    if(_): {tag = "button" && form = null} [
+        kz_flush(_): doc state
+        kz_text_content(caption): node
+        kz_space(caption): caption
+        str_trim(caption): caption
+        btget(handler): attrs "onclick" ""
+        bthas(disabled): attrs "disabled"
+        if(_): {disabled = false && handler != ""} [
+            btget(actions): doc "actions"
+            btget(rows): doc "rows"
+            len(index): rows
+            str_from_int(key): index
+            btput(_): actions key handler
+        ]
+        concat(caption): "[ " caption " ]"
+        kazan_rows(_): doc caption "" level color size
+    ]
+    elif(_): {form != null && (tag = "input" || tag = "button" || tag = "textarea")} [
+        set(caption): ""
+        set(initial): ""
+        if(_): {tag = "button"} [
+            kz_text_content(caption): node
+            str_trim(caption): caption
+        ]
+        if(_): {tag = "textarea"} [ kz_text_content(initial): node ]
+        kazan_form_control(_): form attrs tag caption initial
+    ]
+    elif(_): {form != null && tag = "select"} [ btput(_): form "unsupported" true ]
+    elif(_): {tag = "img"} [
+        btget(src): attrs "src" ""
+        btget(alt): attrs "alt" ""
+        if(_): {src != ""} [
+            kz_flush(_): doc state
+            kazan_image_row(image): doc alt link
+            btget(saved): node "image"
+            if(_): {saved = null} [ btput(_): node "image" image ]
+            else(_): [
+                btget(images): doc "images"
+                btget(rows): doc "rows"
+                len(count): rows
+                str_from_int(key): {count - 1}
+                btput(_): images key saved
+                set(image): saved
+            ]
+            btput(_): image "src" src
+            btget(pending): doc "image_urls"
+            push(_): pending image
+        ]
+        elif(_): {alt != ""} [
+            btget(text): state "text" ""
+            concat(text): text " [" alt "] "
+            btput(_): state "text" text
+        ]
+    ]
+    else(_): [
+        btget(children): node "children"
+        len(n): children
+        set(i): 0
+        while(_): {i < n} [
+            at(child): children i
+            kz_render(_): doc child state ancestors form
+            set(i): {i + 1}
+        ]
+    ]
+    if(_): split [ kz_flush(_): doc state ]
+    btput(_): state "link" old_link
+    btput(_): state "level" old_level
+    btput(_): state "size" old_size
+    btput(_): state "color" old_color
+    btput(_): state "background" old_bg
+    pop(_): ancestors
+]
+
+kz_finish(r): doc [
+    btget(root): doc "dom"
+    if(_): {root != null} [
+        btget(assets): doc "assets"
+        vec(scripts): ""
+        len(n): assets
+        set(i): 0
+        while(_): {i < n} [
+            at(node): assets i
+            btget(tag): node "tag"
+            if(_): {tag = "script"} [ push(_): scripts node ]
+            set(i): {i + 1}
+        ]
+        kz_scripts(_): doc scripts
+        set(i): 0
+        while(_): {i < n} [
+            at(node): assets i
+            btget(tag): node "tag"
+            if(_): {tag = "style" || tag = "link"} [
+                if(_): {tag = "style"} [ kz_text_content(css): node ]
+                else(_): [ btget(css): node "loaded" "" ]
+                if(_): {css != ""} [ kazan_css_add(_): doc css ]
+            ]
+            set(i): {i + 1}
+        ]
+    ]
+    kz_layout(_): doc
+]
+
+kz_layout(r): doc [
+    btget(root): doc "dom"
+    if(_): {root != null} [
+        vec(ancestors): ""
+        btree(state):
+        kz_render(_): doc root state ancestors null
+    ]
+    btget(truncated): doc "truncated"
+    if(_): truncated [
+        btget(rows): doc "rows"
+        push(_): rows "[Page preview truncated]"
+    ]
+]
+
+kz_activate(r): doc source [
+    kz_node(script): "script"
+    kz_append_text(_): script source
+    vec(scripts): ""
+    push(_): scripts script
+    kz_scripts(_): doc scripts
+    btget(ran): doc "scripts_run"
+    kz_clear_rows(_): doc
+    kz_layout(_): doc
+    set(r): {ran = 1}
 ]

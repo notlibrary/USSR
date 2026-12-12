@@ -77,7 +77,7 @@ Newer subprojects (each has a `box.uno` in `src/<name>/`; all of them have code 
 - kremlin.su - GUI desktop manager, a full-screen desktop on ~/kremlin (working: `src/kremlin`)
 - novgorod.su - anonymous HTTPS image forum for programmers with lightweight markup (working: `src/novgorod`)
 - ryazan.su - secure socket library: TLS and HTTPS on Schannel or OpenSSL (working: `src/ryazan`; ukraine.su serves HTTPS and `prompt(_):` reaches AI providers through it)
-- kazan.su - static HTTP and HTTPS browser with Ryazan, a USSR HTML reader and Petersburg ([Kazan](src/kazan/README.md))
+- kazan.su - HTTP and HTTPS browser with Ryazan, DOM, CSS, limited JavaScript via WebAssembly and Petersburg ([Kazan](src/kazan/README.md))
 - tatarstan.su - three-pane plain-text IMAP and SMTP mail client ([Tatarstan](src/tatarstan/README.md))
 - siberia.su - GUI spreadsheet: formulas, flat ODF (.fods) and CSV (working: `src/siberia`)
 - novosibirsk.su - GUI document editor with system fonts, split from Siberia: flat ODF text (.fodt) and .txt (working: `src/novosibirsk`)
@@ -311,7 +311,7 @@ With usa the second wave is done and USSR is complete. Its programs:
 - tula.su - GUI 2D CAD with DXF
 - klin.su - GUI calculator: casual, scientific and programmer modes
 - ryazan.su - TLS and HTTPS on Schannel or OpenSSL
-- kazan.su - static web browser
+- kazan.su - web browser
 - tatarstan.su - GUI plain text mail client
 - kremlin.su - GUI full-screen desktop on ~/kremlin
 - novgorod.su - anonymous HTTPS image forum (ROUND stack)
