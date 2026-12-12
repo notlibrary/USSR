@@ -65,7 +65,7 @@ and other statistical parameters you can imagine
 The project uses real existing geographical toponyms or cultural significant objects to name it's scripts 
 e.g. tula.su - 2D CAD ural.su - package manager ukraine.su - httpd daemon and framework tver.su - file manager russia.su - bootstrapped interpreter petersburg.su - gui library 
 kiev.su - main USSR configuration file etc
-few exceptions are Mbl.su - text editor and no-name std library with shared functions package called library
+few exceptions are Mbl.su - text editor ver - SCM version control system git analog and no-name std library with shared functions package called library
 install.su - Moscow kernel installer and top level packages fonts tests docs highlight
 
 Newer subprojects (each has a `box.uno` in `src/<name>/`; all of them have code now: the second wave is finished):
