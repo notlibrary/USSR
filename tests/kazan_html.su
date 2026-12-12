@@ -103,6 +103,46 @@ init(r): argc argv [
     if(_): {unsupported || encoding != "multipart/form-data" || count != 5 || kind != "textarea" || value != "A & B\nSecond" || trap_kind != "hidden" || secret_kind != "password"} [
         fail(_): "Kazan forum form parsing failed"
     ]
+    kazan_document(doc): "<style>p {color:red} main > p.result {color:#123456 !important} .hide {display:none}</style><body><main><p id=x class=result style='color:blue'>Pending<p class=hide>Hidden</p><button onclick=\"document.getElementById('x').textContent='Clicked'; document.title='Success'\">Run</button></main><script>const el = document.querySelector('main > #x'); el.textContent = 'Привет ' + (6 * 7);</script></body>" true
+    btget(rows): doc "rows"
+    str_join(text): rows "|"
+    btget(colors): doc "colors"
+    btget(color): colors "0"
+    if(_): {text != "Привет 42|[ Run ]" || color != 1193046} [
+        fail(_): "Kazan DOM, CSS cascade or script execution failed"
+    ]
+    btget(actions): doc "actions"
+    btget(handler): actions "1"
+    kz_activate(ok): doc handler
+    btget(rows): doc "rows"
+    at(text): rows 0
+    btget(title): doc "title"
+    if(_): {ok = false || text != "Clicked" || title != "Success"} [
+        fail(_): "Kazan button did not update the DOM"
+    ]
+    kazan_document(doc): "<title>Safe</title><script>document.title='Wrong'; if (x < y) {}</script><p>Visible</p>" true
+    btget(title): doc "title"
+    if(_): {title != "Safe"} [ fail(_): "Partially compiled script ran" ]
+
+    kazan_document(doc): "<head><title>Example</title><style>body.ready > p {color:red}</style><p>Fragment<script>document.body.className='ready';</script>" true
+    btget(colors): doc "colors"
+    btget(color): colors "0"
+    if(_): {color != 16711680} [ fail(_): "Implied body or dynamic class failed" ]
+
+    kazan_document(doc): "<style>main > div span {color:blue}</style><main><div><div><span>Nested</span></div></div></main>" true
+    btget(colors): doc "colors"
+    btget(color): colors "0"
+    if(_): {color != 255} [ fail(_): "Mixed CSS combinators matched the wrong ancestor" ]
+
+    # Independent Wasm main() returning 6 * 7. Reject a missing end instruction.
+    kz_wasm_header(binary): false
+    decode(body): "[9,1,7,0,65,6,65,7,108,11]"
+    kz_extend(_): binary body
+    kz_wasm_run(value): binary null
+    if(_): {value != 42} [ fail(_): "Wasm i32 multiplication failed" ]
+    pop(_): binary
+    kz_wasm_run(value): binary null
+    if(_): {value != null} [ fail(_): "Truncated Wasm module was accepted" ]
     print(_): "Kazan HTML tests passed."
     set(r): 0
 ]

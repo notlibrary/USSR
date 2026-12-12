@@ -1,0 +1,16 @@
+<!doctype html>
+<html>
+<head>
+<title>Kazan Test</title>
+<style>body { background: #f5f7fb } h1 { color:#314cab } .result {color:green; font-size:18px} main > .hide { display:none }</style>
+</head>
+<body>
+<main>
+<h1>DOM browser</h1>
+<p id="answer" class="result">Pending</p>
+<button onclick="document.getElementById('answer').textContent='Clicked'; document.title='Success'">Run script</button>
+<p class="hide">Hidden</p>
+<script>document.querySelector('#answer').textContent = 'WASM ' + (6 * 7);</script>
+</main>
+</body>
+</html>

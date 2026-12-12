@@ -1,0 +1,417 @@
+# A document owns its nodes. No parent references, so replacing children
+# also releases the detached subtree. The open-element stack is temporary.
+$once
+$include "../libs/strings.su"
+
+kz_one_of(r): word words [
+    concat(key): " " word " "
+    str_find(index): words key 0
+    set(r): {index >= 0}
+]
+
+kz_space(r): text [
+    vec(pieces): ""
+    len(n): text
+    set(i): 0
+    set(start): 0
+    while(_): {i < n} [
+        byte(b): text i
+        if(_): {b = 32 || (b >= 9 && b <= 13)} [
+            slice(part): text start {i - start}
+            push(_): pieces part
+            set(i): {i + 1}
+            while(_): {i < n} [
+                byte(b): text i
+                if(_): {b != 32 && (b < 9 || b > 13)} [ break(_): ]
+                set(i): {i + 1}
+            ]
+            set(start): i
+        ]
+        else(_): [ set(i): {i + 1} ]
+    ]
+    slice(tail): text start {n - start}
+    push(_): pieces tail
+    str_join(r): pieces " "
+]
+
+kazan_entities(r): text [
+    len(n): text
+    vec(pieces): ""
+    set(start): 0
+    set(i): 0
+    while(_): {i < n} [
+        byte(b): text i
+        set(i): {i + 1}
+        if(_): {b != 38} [ continue(_): ]
+        set(j): i
+        while(_): {j < n && j - i <= 9} [
+            byte(b): text j
+            if(_): {b = 59 || b = 38 || b <= 32} [ break(_): ]
+            set(j): {j + 1}
+        ]
+        if(_): {b != 59 || j = i} [ continue(_): ]
+        slice(name): text i {j - i}
+        set(value): null
+        str_starts(numeric): name "#"
+        if(_): numeric [
+            set(base): 10
+            set(skip): 1
+            if(_): {j > i + 1} [
+                byte(b): name 1
+                if(_): {b = 120 || b = 88} [
+                    set(base): 16
+                    set(skip): 2
+                ]
+            ]
+            slice(digits): name skip {j - i - skip}
+            str_to_int(cp): digits base
+            if(_): {cp != null} [
+                if(_): {cp <= 0 || cp > 1114111 || (cp >= 55296 && cp <= 57343)} [ set(cp): 65533 ]
+                str_utf8_char(value): cp
+            ]
+        ]
+        else(_): [
+            str_lower(name): name
+            str_split(names): "amp lt gt quot apos nbsp ndash mdash hellip copy reg trade laquo raquo" " "
+            str_split(values): "&|<|>|\"|'| |–|—|…|©|®|™|«|»" "|"
+            len(count): names
+            set(k): 0
+            while(_): {k < count} [
+                at(candidate): names k
+                if(_): {name = candidate} [
+                    at(value): values k
+                    break(_):
+                ]
+                set(k): {k + 1}
+            ]
+        ]
+        if(_): {value != null} [
+            slice(part): text start {i - start - 1}
+            push(_): pieces part
+            push(_): pieces value
+            set(i): {j + 1}
+            set(start): i
+        ]
+    ]
+    slice(part): text start {n - start}
+    push(_): pieces part
+    str_join(r): pieces ""
+]
+
+kz_node(r): tag [
+    btree(r):
+    btput(_): r "tag" tag
+    btree(attrs):
+    btput(_): r "attrs" attrs
+    vec(children): ""
+    btput(_): r "children" children
+]
+
+kz_append_text(r): parent text [
+    if(_): {text = ""} [ return(r): 0 ]
+    btree(node):
+    btput(_): node "tag" "#text"
+    btput(_): node "data" text
+    btget(children): parent "children"
+    push(_): children node
+]
+
+kz_text_content(r): node [
+    btget(tag): node "tag"
+    if(_): {tag = "#text"} [
+        btget(r): node "data"
+        return(r): r
+    ]
+    btget(children): node "children"
+    len(n): children
+    vec(pieces): ""
+    set(i): 0
+    while(_): {i < n} [
+        at(child): children i
+        kz_text_content(value): child
+        push(_): pieces value
+        set(i): {i + 1}
+    ]
+    str_join(r): pieces ""
+]
+
+kz_skip_space(r): source pos n [
+    set(r): pos
+    while(_): {r < n} [
+        byte(b): source r
+        if(_): {b != 32 && (b < 9 || b > 13)} [ break(_): ]
+        set(r): {r + 1}
+    ]
+]
+
+# Read through the end of a tag, retaining the first occurrence of each
+# attribute. Quoted values may contain both angle brackets.
+kz_attributes(r): source pos n attrs [
+    while(_): {pos < n} [
+        kz_skip_space(pos): source pos n
+        if(_): {pos >= n} [ break(_): ]
+        byte(b): source pos
+        if(_): {b = 62} [ return(r): {pos + 1} ]
+        if(_): {b = 47 || b = 61} [
+            set(pos): {pos + 1}
+            continue(_):
+        ]
+        set(start): pos
+        while(_): {pos < n} [
+            byte(b): source pos
+            if(_): {b <= 32 || b = 47 || b = 61 || b = 62} [ break(_): ]
+            set(pos): {pos + 1}
+        ]
+        if(_): {start = pos} [
+            set(pos): {pos + 1}
+            continue(_):
+        ]
+        slice(key): source start {pos - start}
+        str_lower(key): key
+        set(value): ""
+        kz_skip_space(pos): source pos n
+        if(_): {pos >= n} [ break(_): ]
+        byte(b): source pos
+        if(_): {b = 61} [
+            kz_skip_space(pos): source {pos + 1} n
+            if(_): {pos >= n} [ break(_): ]
+            byte(quote): source pos
+            if(_): {quote = 34 || quote = 39} [ set(pos): {pos + 1} ]
+            else(_): [ set(quote): 0 ]
+            set(start): pos
+            while(_): {pos < n} [
+                byte(b): source pos
+                if(_): {b = quote || (quote = 0 && (b <= 32 || b = 62))} [ break(_): ]
+                set(pos): {pos + 1}
+            ]
+            slice(value): source start {pos - start}
+            kazan_entities(value): value
+            if(_): {quote != 0} [ set(pos): {pos + 1} ]
+        ]
+        bthas(known): attrs key
+        if(_): {known = false} [ btput(_): attrs key value ]
+    ]
+    set(r): -1
+]
+
+# Raw text terminates only on a matching end tag with a name boundary.
+kz_raw(r): source pos n node tag [
+    concat(end): "</" tag
+    len(width): end
+    set(stop): pos
+    set(r): n
+    set(terminated): false
+    while(_): {stop < n} [
+        byte(b): source stop
+        if(_): {b = 60 && stop + width < n} [
+            slice(part): source stop width
+            str_lower(part): part
+            if(_): {part = end} [
+                byte(b): source {stop + width}
+                if(_): {b = 62 || b <= 32 || b = 47} [
+                    str_find(close): source ">" {stop + width}
+                    if(_): {close >= 0} [
+                        set(r): {close + 1}
+                        set(terminated): true
+                    ]
+                    break(_):
+                ]
+            ]
+        ]
+        set(stop): {stop + 1}
+    ]
+    # An unterminated script may have been cut by the page byte limit.
+    if(_): {tag = "script" && terminated = false} [
+        btput(_): node "incomplete" true
+        return(r): r
+    ]
+    slice(text): source pos {stop - pos}
+    if(_): {tag = "title" || tag = "textarea"} [ kazan_entities(text): text ]
+    if(_): {tag = "textarea"} [
+        str_replace(text): text "\r\n" "\n"
+        str_replace(text): text "\r" "\n"
+        str_starts(first): text "\n"
+        if(_): first [
+            len(size): text
+            slice(text): text 1 {size - 1}
+        ]
+    ]
+    kz_append_text(_): node text
+]
+
+kz_close(r): stack name boundary [
+    len(depth): stack
+    set(i): {depth - 1}
+    while(_): {i > 0} [
+        at(node): stack i
+        btget(tag): node "tag"
+        if(_): {tag = name} [
+            while(_): {depth > i} [
+                pop(_): stack
+                set(depth): {depth - 1}
+            ]
+            break(_):
+        ]
+        if(_): {boundary != ""} [
+            kz_one_of(stop): tag boundary
+            if(_): stop [ break(_): ]
+        ]
+        set(i): {i - 1}
+    ]
+    at(r): stack {depth - 1}
+]
+
+kz_dom(r): source [
+    kz_node(r): "#document"
+    vec(stack): ""
+    push(_): stack r
+    # Keep a single document element, head and body even for HTML fragments.
+    kz_node(html): "html"
+    kz_node(head_node): "head"
+    kz_node(body): "body"
+    btget(children): r "children"
+    push(_): children html
+    btget(children): html "children"
+    push(_): children head_node
+    push(_): children body
+    push(_): stack html
+    push(_): stack body
+    set(parent): body
+    set(before_body): true
+    set(inert): 0
+    set(pos): 0
+    len(n): source
+    set(count): 0
+    while(_): {pos < n} [
+        if(_): {count >= 24000} [
+            kz_append_text(_): parent "[DOM node limit reached]"
+            break(_):
+        ]
+        set(count): {count + 1}
+        byte(b): source pos
+        if(_): {b != 60 || pos + 1 = n} [
+            set(start): pos
+            set(pos): {pos + 1}
+            while(_): {pos < n} [
+                byte(b): source pos
+                if(_): {b = 60} [ break(_): ]
+                set(pos): {pos + 1}
+            ]
+            slice(text): source start {pos - start}
+            if(_): {inert > 0} [ continue(_): ]
+            kazan_entities(text): text
+            if(_): before_body [
+                str_trim(content): text
+                if(_): {content = ""} [ continue(_): ]
+                set(before_body): false
+            ]
+            kz_append_text(_): parent text
+            continue(_):
+        ]
+        byte(b): source {pos + 1}
+        if(_): {b = 33 || b = 63} [
+            set(end): ">"
+            if(_): {pos + 4 <= n} [
+                slice(head): source pos 4
+                if(_): {head = "<!--"} [ set(end): "-->" ]
+            ]
+            len(width): end
+            str_find(stop): source end {pos + width + 1}
+            if(_): {stop < 0} [ break(_): ]
+            set(pos): {stop + width}
+            continue(_):
+        ]
+        set(closing): {b = 47}
+        set(start): {pos + 1}
+        if(_): {closing && start + 1 < n} [
+            set(start): {start + 1}
+            byte(b): source start
+        ]
+        if(_): {(b < 65 || b > 90) && (b < 97 || b > 122)} [
+            if(_): {inert > 0} [
+                set(pos): {pos + 1}
+                continue(_):
+            ]
+            set(before_body): false
+            kz_append_text(_): parent "<"
+            set(pos): {pos + 1}
+            continue(_):
+        ]
+        set(pos): start
+        while(_): {pos < n} [
+            byte(b): source pos
+            if(_): {b <= 32 || b = 47 || b = 62} [ break(_): ]
+            set(pos): {pos + 1}
+        ]
+        slice(tag): source start {pos - start}
+        str_lower(tag): tag
+        kz_node(node): tag
+        btget(attrs): node "attrs"
+        kz_attributes(pos): source pos n attrs
+        if(_): {pos < 0} [ break(_): ]
+        # Templates are inert. Count nested templates and tokenize raw text
+        # inside them so a string containing </template> cannot end the skip.
+        kz_one_of(raw): tag " script style title textarea noscript iframe xmp noembed noframes "
+        if(_): {tag = "template"} [
+            if(_): {closing = false} [ set(inert): {inert + 1} ]
+            elif(_): {inert > 0} [ set(inert): {inert - 1} ]
+            continue(_):
+        ]
+        if(_): {inert > 0} [
+            if(_): {raw && closing = false} [ kz_raw(pos): source pos n node tag ]
+            continue(_):
+        ]
+        if(_): {tag = "html" || tag = "head" || tag = "body"} [
+            if(_): {closing = false} [
+                if(_): {tag = "html"} [ btput(_): html "attrs" attrs ]
+                elif(_): {tag = "head"} [ btput(_): head_node "attrs" attrs ]
+                else(_): [
+                    btput(_): body "attrs" attrs
+                    set(before_body): false
+                ]
+            ]
+            continue(_):
+        ]
+        if(_): closing [
+            kz_close(parent): stack tag ""
+            continue(_):
+        ]
+        kz_one_of(block): tag " address article aside blockquote details dialog div dl fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hr main nav ol p pre section table ul "
+        if(_): block [ kz_close(parent): stack "p" " table html " ]
+        if(_): {tag = "li"} [ kz_close(parent): stack "li" " ul ol " ]
+        if(_): {tag = "dt" || tag = "dd"} [
+            kz_close(parent): stack "dt" " dl "
+            kz_close(parent): stack "dd" " dl "
+        ]
+        if(_): {tag = "option"} [ kz_close(parent): stack "option" " select datalist " ]
+        kz_one_of(heading): tag " h1 h2 h3 h4 h5 h6 "
+        if(_): heading [
+            btget(current): parent "tag"
+            kz_one_of(previous): current " h1 h2 h3 h4 h5 h6 "
+            if(_): previous [ kz_close(parent): stack current "" ]
+        ]
+        if(_): {tag = "tr"} [ kz_close(parent): stack "tr" " table " ]
+        if(_): {tag = "td" || tag = "th"} [
+            kz_close(parent): stack "td" " tr "
+            kz_close(parent): stack "th" " tr "
+        ]
+        set(container): parent
+        if(_): before_body [
+            kz_one_of(metadata): tag " base link meta noscript script style template title "
+            if(_): metadata [ set(container): head_node ]
+            else(_): [ set(before_body): false ]
+        ]
+        btget(children): container "children"
+        push(_): children node
+        if(_): raw [
+            kz_raw(pos): source pos n node tag
+            continue(_):
+        ]
+        kz_one_of(void): tag " area base br col embed hr img input link meta param source track wbr "
+        len(depth): stack
+        if(_): {void = false && depth < 48} [
+            push(_): stack node
+            set(parent): node
+        ]
+    ]
+]

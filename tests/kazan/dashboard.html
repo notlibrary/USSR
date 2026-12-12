@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dashboard</title>
+  <style>
+    [data-state] { color: red }
+    @media screen {
+      main > article[data-state="active"] .ready { color: rgb(10, 20, 30); }
+    }
+    @media print { .ready { display:none } .ready { color:white !important } }
+    @supports (display:grid) { .ready { display:none } .ready { color:red !important } }
+    [aria-hidden=true] { display:none }
+  </style>
+  <style media="print">main { display:none }</style>
+  <script type="application/ld+json">{"name":"Dashboard"}</script>
+</head>
+<body>
+  <template><template>Inner</template><script>document.title='Wrong';</script>Outer</template>
+  <main>
+    <article data-state="active">
+      <h2>Inbox</h2>
+      <p id="status" aria-live="polite">Loading</p>
+      <p aria-hidden="true">Decorative</p>
+      <button onclick="const e=document.querySelector('#status'); if(e.textContent==='Unread 6'){e.textContent='Read'}else{e.textContent='Unread 6'}">Toggle</button>
+    </article>
+  </main>
+  <script>
+    const status = document.querySelector('article[data-state=active] [aria-live]');
+    let count = 3;
+    if (status !== null) {
+      if (count < 4) { count = count * 2; } else { count = 0; }
+      status.textContent = 'Unread ' + count;
+      status.className = 'ready';
+    }
+    if (!document.getElementById('missing')) { document.title = 'Ready'; }
+  </script>
+</body>
+</html>

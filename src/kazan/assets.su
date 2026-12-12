@@ -1,0 +1,80 @@
+# Read a bounded same-origin resource. Never navigate or follow a redirect
+# while loading a stylesheet or script. A failed request leaves the DOM usable.
+$once
+
+kazan_asset_text(r): url script [
+    set(r): ""
+    btree(opts):
+    btput(_): opts "stream" true
+    btput(_): opts "max_redirects" 0
+    btput(_): opts "timeout" 5
+    btput(_): opts "connect_timeout" 2500
+    set(jar): kazan_cookies?
+    if(_): {jar != null} [ btput(_): opts "cookies" jar ]
+    ryazan_fetch(response): "GET" url "Accept-Encoding: identity" "" opts
+    typeof(kind): response
+    if(_): {kind != "btree"} [ return(r): r ]
+    btget(conn): response "stream"
+    if(_): {conn = null} [ return(r): r ]
+    btget(status): response "status"
+    ryazan_resp_header(type): response "content-type"
+    str_lower(type): type
+    ryazan_resp_header(encoding): response "content-encoding"
+    str_lower(encoding): encoding
+    if(_): script [
+        re_test(ok): "^(text|application)/(javascript|ecmascript)(;|$)" type
+        set(limit): 16384
+    ]
+    else(_): [
+        re_test(ok): "^text/css(;|$)" type
+        set(limit): 65536
+    ]
+    if(_): {status = 200 && ok && (encoding = "" || encoding = "identity")} [
+        vec(data): ""
+        set(total): 0
+        ryazan_stream_next(chunk): conn
+        while(_): {chunk != null} [
+            len(n): chunk
+            if(_): {n = 0} [
+                bytes_text(text): data
+                if(_): {text != null} [ set(r): text ]
+                break(_):
+            ]
+            set(total): {total + n}
+            if(_): {total > limit} [ break(_): ]
+            kz_extend(_): data chunk
+            ryazan_stream_next(chunk): conn
+        ]
+    ]
+    ryazan_stream_close(_): conn
+]
+
+kazan_load_assets(r): doc url [
+    btget(assets): doc "assets"
+    len(n): assets
+    if(_): {n = 0} [ return(r): 0 ]
+    kazan_document_base(base): doc url
+    ryazan_url_parse(page): url
+    if(_): {page = null} [ return(r): 0 ]
+    _rzh_origin(origin): page
+    str_lower(origin): origin
+    set(i): 0
+    set(requests): 0
+    while(_): {i < n && requests < 8} [
+        at(node): assets i
+        set(i): {i + 1}
+        btget(src): node "resource" ""
+        if(_): {src = ""} [ continue(_): ]
+        kazan_resolve(address): base src
+        if(_): {address = ""} [ continue(_): ]
+        ryazan_url_parse(parsed): address
+        if(_): {parsed = null} [ continue(_): ]
+        _rzh_origin(other): parsed
+        str_lower(other): other
+        if(_): {origin != other} [ continue(_): ]
+        set(requests): {requests + 1}
+        btget(tag): node "tag"
+        kazan_asset_text(text): address {tag = "script"}
+        btput(_): node "loaded" text
+    ]
+]
