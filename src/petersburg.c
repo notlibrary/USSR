@@ -114,7 +114,9 @@ typedef struct petersburg_widget
     int preferred_height;
     int multiline;
     int masked;
-    int text_selected;
+    size_t text_caret;
+    size_t text_anchor;
+    double text_offset;
     int laid_out;
     int expand;
     int grid_row;
@@ -180,6 +182,7 @@ static petersburg_event_t petersburg_events[64];
 static size_t petersburg_event_head;
 static size_t petersburg_event_count;
 static petersburg_widget_t *petersburg_focus;
+static long petersburg_dragging_textbox;
 static long petersburg_dragging_toolbar;
 static long petersburg_hovered_button;
 static long petersburg_hovered_window;
@@ -306,6 +309,8 @@ static petersburg_widget_t *petersburg_add(
         free(widget);
         return NULL;
     }
+    if (type == PETERSBURG_TEXTBOX)
+        widget->text_caret = widget->text_anchor = strlen(widget->text);
     widget->id = petersburg_next_id++;
     widget->parent_id = parent_id;
     widget->type = type;
@@ -772,6 +777,131 @@ static void petersburg_font_text(float x, float y, const char *text,
     }
     glDisable(GL_BLEND);
     glDisable(GL_TEXTURE_2D);
+}
+
+#define PETERSBURG_TEXTBOX_INSET 10
+
+/* The caret and anchor are UTF-8 byte offsets, always on a character
+ * boundary. The same advances are used for drawing and mouse hit tests. */
+static size_t petersburg_textbox_prev(const char *text, size_t pos)
+{
+    while (pos > 0 && ((unsigned char)text[--pos] & 0xc0) == 0x80)
+        ;
+    return pos;
+}
+
+static size_t petersburg_textbox_next(const char *text, size_t pos)
+{
+    if (text[pos] != '\0')
+        while (((unsigned char)text[++pos] & 0xc0) == 0x80)
+            ;
+    return pos;
+}
+
+static const ttf_font_t *petersburg_textbox_font(const char *text)
+{
+    const unsigned char *p = (const unsigned char *)text;
+    while (*p != '\0' && *p < 0x80)
+        ++p;
+    return *p != '\0' ? petersburg_font(1) : NULL;
+}
+
+static double petersburg_textbox_width(const char *text, size_t end,
+                                       const ttf_font_t *font)
+{
+    const unsigned char *p = (const unsigned char *)text;
+    long units = 0;
+    if (font == NULL)
+        return end * 7.0;
+    while (p < (const unsigned char *)text + end)
+        units += ttf_advance(font, ttf_glyph_index(font, ttf_utf8_next(&p)));
+    return units * petersburg_font_scale(font, 16);
+}
+
+static size_t petersburg_textbox_hit(const petersburg_widget_t *widget, double x)
+{
+    const char *text = widget->text;
+    const ttf_font_t *font = petersburg_textbox_font(text);
+    size_t pos = 0;
+    double pen = widget->x + PETERSBURG_TEXTBOX_INSET - widget->text_offset;
+    while (text[pos] != '\0')
+    {
+        size_t next = petersburg_textbox_next(text, pos);
+        double width = petersburg_textbox_width(text + pos, next - pos, font);
+        if (x < pen + width / 2)
+            break;
+        pen += width;
+        pos = next;
+    }
+    return pos;
+}
+
+static void petersburg_textbox_selection(const petersburg_widget_t *widget,
+                                        size_t *start, size_t *end)
+{
+    if (widget->text_anchor <= widget->text_caret)
+    {
+        *start = widget->text_anchor;
+        *end = widget->text_caret;
+    }
+    else
+    {
+        *start = widget->text_caret;
+        *end = widget->text_anchor;
+    }
+}
+
+static void petersburg_render_textbox(petersburg_widget_t *widget,
+                                       int framebuffer_height)
+{
+    const char *text = widget->text;
+    const ttf_font_t *font = petersburg_textbox_font(text);
+    int inset = PETERSBURG_TEXTBOX_INSET;
+    int visible = widget->width - 2 * inset;
+    double caret = petersburg_textbox_width(text, widget->text_caret, font);
+    double x;
+
+    if (visible <= 1 || widget->height <= 14)
+        return;
+    double max_offset = petersburg_textbox_width(text, strlen(text), font) - visible + 1;
+    if (widget->text_offset > max_offset)
+        widget->text_offset = max_offset > 0 ? max_offset : 0;
+    if (widget == petersburg_focus)
+    {
+        if (caret < widget->text_offset)
+            widget->text_offset = caret;
+        else if (caret > widget->text_offset + visible - 1)
+            widget->text_offset = caret - visible + 1;
+    }
+    x = widget->x + inset - widget->text_offset;
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(widget->x + inset, framebuffer_height - widget->y - widget->height + 1,
+              visible, widget->height - 2);
+    if (widget == petersburg_focus && widget->text_anchor != widget->text_caret)
+    {
+        size_t start, end;
+        double left, right;
+        petersburg_textbox_selection(widget, &start, &end);
+        left = petersburg_textbox_width(text, start, font);
+        right = petersburg_textbox_width(text, end, font);
+        glColor3f(0.18f, 0.34f, 0.57f);
+        petersburg_rect((float)(x + left), widget->y + 6,
+                        (float)(right - left), widget->height - 12);
+    }
+    if (font != NULL)
+        petersburg_font_text((float)x, widget->y + 8, text, 0xF2F5FA, 1, 16,
+                             widget->x + widget->width - inset);
+    else
+        petersburg_text((float)x, widget->y + 12, text, 0.95f, 0.96f, 0.98f,
+                        (int)(visible + widget->text_offset));
+
+    if (widget == petersburg_focus)
+    {
+        glColor3f(0.9f, 0.95f, 1.0f);
+        petersburg_rect((float)(x + caret), widget->y + 7, 1,
+                        widget->height - 14);
+    }
+    glDisable(GL_SCISSOR_TEST);
 }
 
 static void petersburg_layout_flow(petersburg_widget_t *window, int top)
@@ -1729,7 +1859,8 @@ static void petersburg_render_window(petersburg_widget_t *window)
                 glColor3f(0.44f, 0.67f, 0.96f);
                 petersburg_rect(widget->x, widget->y, widget->width, widget->height);
             }
-            if (widget == petersburg_focus && widget->text_selected)
+            if (widget == petersburg_focus && (widget->multiline || widget->masked) &&
+                widget->text_anchor != widget->text_caret)
                 glColor3f(0.18f, 0.34f, 0.57f);
             else
                 glColor3f(0.07f, 0.08f, 0.11f);
@@ -1801,15 +1932,7 @@ static void petersburg_render_window(petersburg_widget_t *window)
                 }
                 break;
             }
-            while (*p != '\0' && *p < 0x80)
-                ++p;
-            if (*p != '\0' && petersburg_font_count > 0)
-                petersburg_font_text(widget->x + inset, widget->y + 8, widget->text,
-                                     0xF2F5FA, 1, 16, widget->x + widget->width - inset);
-            else
-                petersburg_text(widget->x + inset, widget->y + 12,
-                                widget->text, 0.95f, 0.96f, 0.98f,
-                                widget->width - inset * 2);
+            petersburg_render_textbox(widget, height);
             break;
         }
         case PETERSBURG_CHECKBOX:
@@ -2191,6 +2314,14 @@ static void petersburg_cursor_pos(GLFWwindow *native, double x, double y)
         x *= (double)framebuffer_width / logical_width;
         y *= (double)framebuffer_height / logical_height;
     }
+    if (petersburg_focus != NULL &&
+        petersburg_dragging_textbox == petersburg_focus->id &&
+        petersburg_focus->parent_id == window->id &&
+        glfwGetMouseButton(native, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS)
+    {
+        petersburg_focus->text_caret = petersburg_textbox_hit(petersburg_focus, x);
+        petersburg_dirty = 1;
+    }
     petersburg_cursor_x = (int)x;
     petersburg_cursor_y = (int)y;
     if (petersburg_dragging_toolbar != 0 &&
@@ -2300,7 +2431,6 @@ static void petersburg_mouse_button(GLFWwindow *native, int button,
     petersburg_widget_t *widget;
     double mouse_x;
     double mouse_y;
-    (void)modifiers;
     petersburg_dirty = 1;
     if (action == GLFW_RELEASE && button == GLFW_MOUSE_BUTTON_LEFT)
     {
@@ -2427,6 +2557,7 @@ static void petersburg_mouse_button(GLFWwindow *native, int button,
                 ordered[i]->toolbar_order = (int)i;
             dragged->toolbar_dragging = 0;
         }
+        petersburg_dragging_textbox = 0;
         petersburg_dragging_toolbar = 0;
         return;
     }
@@ -2492,21 +2623,26 @@ static void petersburg_mouse_button(GLFWwindow *native, int button,
                                  (long)(mouse_y - widget->y), 0);
             return;
         }
-        if (widget->type == PETERSBURG_TEXTBOX ||
-            widget->type == PETERSBURG_LIST)
-        {
-            widget->text_selected = 0;
-            petersburg_focus = widget;
-        }
-        else
-            petersburg_focus = NULL;
+        petersburg_widget_t *previous_focus = petersburg_focus;
+        petersburg_focus = widget->type == PETERSBURG_TEXTBOX ||
+                          widget->type == PETERSBURG_LIST ? widget : NULL;
         if (widget->type == PETERSBURG_CHECKBOX)
         {
             widget->checked = !widget->checked;
             petersburg_queue_event(widget, 1);
         }
         else if (widget->type == PETERSBURG_TEXTBOX)
-            petersburg_focus = widget;
+        {
+            if (widget->multiline || widget->masked)
+                widget->text_anchor = widget->text_caret = strlen(widget->text);
+            else
+            {
+                widget->text_caret = petersburg_textbox_hit(widget, mouse_x);
+                if (previous_focus != widget || !(modifiers & GLFW_MOD_SHIFT))
+                    widget->text_anchor = widget->text_caret;
+                petersburg_dragging_textbox = widget->id;
+            }
+        }
         else if (widget->type == PETERSBURG_LIST ||
                  widget->type == PETERSBURG_COMBOBOX)
         {
@@ -2610,24 +2746,62 @@ static void petersburg_mouse_button(GLFWwindow *native, int button,
     petersburg_focus = NULL;
 }
 
-static void petersburg_textbox_append(const char *encoded, size_t length)
+static void petersburg_textbox_replace(petersburg_widget_t *widget,
+                                       size_t start, size_t end,
+                                       const char *insert, size_t length)
 {
-    size_t old_length;
-    char *text;
-    old_length = petersburg_focus->text_selected ? 0 : strlen(petersburg_focus->text);
-    if (old_length > SIZE_MAX - length - 1)
+    size_t old_length = strlen(widget->text);
+    size_t remaining = old_length - (end - start);
+    char *text = widget->text;
+
+    if ((start == end && length == 0) || length > SIZE_MAX - remaining - 1)
         return;
-    text = realloc(petersburg_focus->text, old_length + length + 1);
-    if (text == NULL)
+    if (remaining + length > old_length)
     {
-        fprintf(stderr, "USSR: Petersburg could not grow text-box content\n");
-        petersburg_last_error = 1;
-        return;
+        text = realloc(widget->text, remaining + length + 1);
+        if (text == NULL)
+        {
+            fprintf(stderr, "USSR: Petersburg could not grow text-box content\n");
+            petersburg_last_error = 1;
+            return;
+        }
     }
-    memcpy(text + old_length, encoded, length + 1);
-    petersburg_focus->text = text;
-    petersburg_focus->text_selected = 0;
-    petersburg_queue_event(petersburg_focus, 1);
+    memmove(text + start + length, text + end, old_length - end + 1);
+    if (length > 0)
+        memcpy(text + start, insert, length);
+    widget->text = text;
+    widget->text_anchor = widget->text_caret = start + length;
+    petersburg_queue_event(widget, 1);
+}
+
+static void petersburg_textbox_insert(petersburg_widget_t *widget,
+                                      const char *text, size_t length)
+{
+    size_t start, end;
+    petersburg_textbox_selection(widget, &start, &end);
+    petersburg_textbox_replace(widget, start, end, text, length);
+}
+
+static int petersburg_clipboard_write(GLFWwindow *window, const char *text)
+{
+#ifdef MOSCOW_GUI_SHIM_H
+    (void)window;
+    return desktop_clip_write("text", text, text);
+#else
+    glfwGetError(NULL);
+    glfwSetClipboardString(window, text);
+    return glfwGetError(NULL) == GLFW_NO_ERROR ? 0 : 1;
+#endif
+}
+
+static const char *petersburg_clipboard_read(GLFWwindow *window)
+{
+#ifdef MOSCOW_GUI_SHIM_H
+    (void)window;
+    return desktop_clip_read("text");
+#else
+    return glfwGetClipboardString(window);
+#endif
 }
 
 static void petersburg_character(GLFWwindow *native, unsigned int codepoint)
@@ -2664,16 +2838,14 @@ static void petersburg_character(GLFWwindow *native, unsigned int codepoint)
         }
         encoded[0] = (char)((0xFFu << (8 - length)) | codepoint);
     }
-    petersburg_textbox_append(encoded, length);
+    petersburg_textbox_insert(petersburg_focus, encoded, length);
 }
 
 static void petersburg_key(GLFWwindow *native, int key, int scancode,
                            int action, int modifiers)
 {
     petersburg_widget_t *window = petersburg_window_for(native);
-    size_t length;
     (void)scancode;
-    (void)modifiers;
     petersburg_dirty = 1;
     if (petersburg_input_blocked(native))
     {
@@ -2707,13 +2879,9 @@ static void petersburg_key(GLFWwindow *native, int key, int scancode,
     }
     if (action != GLFW_PRESS && action != GLFW_REPEAT)
         return;
-    /* a held key repeats (GLFW_REPEAT) like a new press, so holding an
-       arrow keeps moving; widgets below still act on the first press */
+    /* Send presses and repeat events to the window's key handler. */
     petersburg_queue_key(window, key);
     if (petersburg_focus == NULL)
-        return;
-    /* only a list repeats: a held arrow keeps moving its selection */
-    if (action != GLFW_PRESS && petersburg_focus->type != PETERSBURG_LIST)
         return;
     if (petersburg_focus->type == PETERSBURG_LIST)
     {
@@ -2731,74 +2899,81 @@ static void petersburg_key(GLFWwindow *native, int key, int scancode,
     if (petersburg_focus->type != PETERSBURG_TEXTBOX || window == NULL ||
         petersburg_focus->parent_id != window->id)
         return;
-#ifdef MOSCOW_GUI_SHIM_H
+    petersburg_widget_t *textbox = petersburg_focus;
+    size_t start, end;
+    petersburg_textbox_selection(textbox, &start, &end);
     if (modifiers & GLFW_MOD_CONTROL)
     {
+        if (action != GLFW_PRESS)
+            return;
         if (key == 'A')
-            petersburg_focus->text_selected = 1;
-        else if ((key == 'C' || key == 'X') && !petersburg_focus->masked &&
-                 petersburg_focus->text[0] != '\0')
         {
-            if (desktop_clip_write("text", petersburg_focus->text,
-                                   petersburg_focus->text) == 0 && key == 'X')
+            textbox->text_anchor = 0;
+            textbox->text_caret = strlen(textbox->text);
+        }
+        else if ((key == 'C' || key == 'X') && !textbox->masked && start < end)
+        {
+            char *copy = malloc(end - start + 1);
+            if (copy != NULL)
             {
-                petersburg_focus->text[0] = '\0';
-                petersburg_focus->text_selected = 0;
-                petersburg_queue_event(petersburg_focus, 1);
+                memcpy(copy, textbox->text + start, end - start);
+                copy[end - start] = '\0';
+                if (petersburg_clipboard_write(native, copy) == 0 && key == 'X')
+                    petersburg_textbox_replace(textbox, start, end, "", 0);
+                free(copy);
             }
         }
         else if (key == 'V')
         {
-            const char *paste = desktop_clip_read("text");
-            if (paste && *paste)
+            const char *paste = petersburg_clipboard_read(native);
+            if (paste != NULL && *paste != '\0')
             {
-                if (petersburg_focus->multiline)
-                    petersburg_textbox_append(paste, strlen(paste));
-                else
-                {
-                    size_t n = 0;
-                    while (paste[n] && paste[n] != '\r' && paste[n] != '\n')
-                        ++n;
-                    char *line = malloc(n + 1);
-                    if (line)
-                    {
-                        memcpy(line, paste, n);
-                        line[n] = '\0';
-                        if (n)
-                            petersburg_textbox_append(line, n);
-                        free(line);
-                    }
-                }
+                size_t count = 0;
+                while (paste[count] && (textbox->multiline ||
+                       (paste[count] != '\r' && paste[count] != '\n')))
+                    ++count;
+                if (count > 0)
+                    petersburg_textbox_insert(textbox, paste, count);
             }
         }
         return;
     }
-    if (petersburg_focus->text_selected && (key == GLFW_KEY_BACKSPACE ||
-                                           key == GLFW_KEY_DELETE))
+    if (key == GLFW_KEY_BACKSPACE || key == GLFW_KEY_DELETE)
     {
-        petersburg_focus->text_selected = 0;
-        petersburg_focus->text[0] = '\0';
-        petersburg_queue_event(petersburg_focus, 1);
+        if (start == end)
+        {
+            if (key == GLFW_KEY_BACKSPACE)
+                start = petersburg_textbox_prev(textbox->text, start);
+            else
+                end = petersburg_textbox_next(textbox->text, end);
+        }
+        petersburg_textbox_replace(textbox, start, end, "", 0);
         return;
     }
-#endif
-    if (petersburg_focus->multiline && (key == GLFW_KEY_ENTER || key == GLFW_KEY_KP_ENTER))
+    if (textbox->multiline && action == GLFW_PRESS &&
+        (key == GLFW_KEY_ENTER || key == GLFW_KEY_KP_ENTER))
     {
-        petersburg_textbox_append("\n", 1);
+        petersburg_textbox_insert(textbox, "\n", 1);
         return;
     }
-    if (key != GLFW_KEY_BACKSPACE)
+    if (textbox->multiline || textbox->masked)
         return;
-    length = strlen(petersburg_focus->text);
-    if (length == 0)
+
+    int extend = (modifiers & GLFW_MOD_SHIFT) != 0;
+    if (key == GLFW_KEY_HOME)
+        textbox->text_caret = 0;
+    else if (key == GLFW_KEY_END)
+        textbox->text_caret = strlen(textbox->text);
+    else if (key == GLFW_KEY_LEFT)
+        textbox->text_caret = !extend && start != end ? start :
+            petersburg_textbox_prev(textbox->text, textbox->text_caret);
+    else if (key == GLFW_KEY_RIGHT)
+        textbox->text_caret = !extend && start != end ? end :
+            petersburg_textbox_next(textbox->text, textbox->text_caret);
+    else
         return;
-    do
-    {
-        --length;
-    } while (length > 0 &&
-             ((unsigned char)petersburg_focus->text[length] & 0xC0) == 0x80);
-    petersburg_focus->text[length] = '\0';
-    petersburg_queue_event(petersburg_focus, 1);
+    if (!extend)
+        textbox->text_anchor = textbox->text_caret;
 }
 
 static void petersburg_window_focus(GLFWwindow *native, int focused)
@@ -2806,6 +2981,8 @@ static void petersburg_window_focus(GLFWwindow *native, int focused)
     petersburg_widget_t *window = petersburg_window_for(native);
     petersburg_dirty = 1;
 
+    if (!focused)
+        petersburg_dragging_textbox = 0;
     if (window != NULL)
         petersburg_queue(window, window->focus_callback, 1,
                          focused ? 1 : 0, 0, 0);
@@ -3771,7 +3948,7 @@ static int petersburg_inject(
         widget->type == PETERSBURG_WINDOW)
         petersburg_key(widget->native_window, (int)a, 0,
                        event_name[3] == 'u' ? GLFW_RELEASE :
-                       event_name[3] == 'r' ? GLFW_REPEAT : GLFW_PRESS, 0);
+                       event_name[3] == 'r' ? GLFW_REPEAT : GLFW_PRESS, (int)b);
     else if (strcmp(event_name, "focus") == 0 &&
              widget->type == PETERSBURG_WINDOW)
         petersburg_window_focus(widget->native_window, a != 0);
@@ -4148,7 +4325,8 @@ int ussr_petersburg_dispatch(
         }
         free(widget->text);
         widget->text = copy;
-        widget->text_selected = 0;
+        widget->text_offset = 0;
+        widget->text_anchor = widget->text_caret = strlen(copy);
         if (widget->type == PETERSBURG_LIST ||
             widget->type == PETERSBURG_COMBOBOX)
         {
@@ -4700,13 +4878,7 @@ int ussr_petersburg_dispatch(
             fprintf(stderr, "USSR: %s expects a window and text\n", name);
             return -1;
         }
-#ifdef MOSCOW_GUI_SHIM_H
-        *out = ussr_integer(desktop_clip_write("text", text, text));
-#else
-        glfwGetError(NULL);
-        glfwSetClipboardString(widget->native_window, text);
-        *out = ussr_integer(glfwGetError(NULL) == GLFW_NO_ERROR ? 0 : 1);
-#endif
+        *out = ussr_integer(petersburg_clipboard_write(widget->native_window, text));
         return 1;
     }
     if (strcmp(name, "petersburg_mouse_held") == 0)

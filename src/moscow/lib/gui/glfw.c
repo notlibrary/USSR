@@ -84,6 +84,7 @@ static struct
     GLFWwindow *dragging;
     int drag_dx, drag_dy;
     unsigned char keys[GLFW_KEYS];
+    long backspace_repeat_at;
     int e0;
     int shift, ctrl, alt;
     int russian_layout, layout_chord;
@@ -742,6 +743,7 @@ static void glfw_focus(GLFWwindow *w)
     if (old == w)
         return;
     glfw.focused = w;
+    glfw.backspace_repeat_at = 0;
     glfw.dirty = 1;
     if (old != NULL && old->focus != NULL)
         old->focus(old, 0);
@@ -1249,6 +1251,13 @@ static void glfw_key_event(int key, int down)
         return;
     action = !down ? GLFW_RELEASE : glfw.keys[key] ? GLFW_REPEAT : GLFW_PRESS;
     glfw.keys[key] = (unsigned char)down;
+    if (key == GLFW_KEY_BACKSPACE)
+    {
+        /* Apply the same repeat timing to a USB hold and PS/2 typematic. */
+        if (action == GLFW_REPEAT)
+            return;
+        glfw.backspace_repeat_at = down ? moscow_ticks() + 45 : 0;
+    }
     if (key == GLFW_KEY_LEFT_SHIFT || key == GLFW_KEY_RIGHT_SHIFT)
         glfw.shift = glfw.keys[GLFW_KEY_LEFT_SHIFT] || glfw.keys[GLFW_KEY_RIGHT_SHIFT];
     if (key == GLFW_KEY_LEFT_CONTROL || key == GLFW_KEY_RIGHT_CONTROL)
@@ -1540,6 +1549,18 @@ static void glfw_input(void)
         int key = scan & 0x100 ? glfw_extended(code) :
                   code < sizeof glfw_scan / sizeof glfw_scan[0] ? glfw_scan[code] : 0;
         glfw_key_event(key, (scan & 0x80) == 0);
+    }
+    long now = moscow_ticks();
+    GLFWwindow *window = glfw.focused;
+    if (glfw.backspace_repeat_at != 0 && glfw.keys[GLFW_KEY_BACKSPACE] &&
+        now >= glfw.backspace_repeat_at && window != NULL)
+    {
+        int mods = glfw_mods();
+        glfw.backspace_repeat_at = now + 5;
+        if ((glfw_key_filter == NULL ||
+             !glfw_key_filter(window, GLFW_KEY_BACKSPACE, GLFW_REPEAT, mods, 0)) &&
+            window->key != NULL)
+            window->key(window, GLFW_KEY_BACKSPACE, 0, GLFW_REPEAT, mods);
     }
     if (glfw.usb_mouse)
         usb_mouse_input();

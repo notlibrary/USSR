@@ -1,0 +1,63 @@
+$include "../../src/petersburg/petersburg.su"
+
+check_text(r): textbox expected label [
+    gettext(actual): textbox
+    if(_): {actual != expected} [
+        concat(error): label ": expected " expected ", got " actual
+        fail(_): error
+    ]
+    concat(message): "PASS " label
+    print(_): message
+]
+
+init(r): argc argv [
+    createwindow(window): "Textbox editing test" 520 200
+    textbox(url): window "https://example.test"
+    textbox(clipboard): window ""
+    show(_): window
+    setfocus(_): url
+
+    inject(_): window "key" 259 0 0
+    inject(_): window "keyrepeat" 259 0 0
+    inject(_): window "keyrepeat" 259 0 0
+    check_text(_): url "https://example.t" "held Backspace repeats"
+
+    settext(_): url "https://example.test"
+    inject(_): window "key" 268 0 0
+    set(i): 0
+    while(_): {i < 8} [
+        inject(_): window "key" 262 0 0
+        add(i): i 1
+    ]
+    set(i): 0
+    while(_): {i < 7} [
+        inject(_): window "key" 262 1 0
+        add(i): i 1
+    ]
+    inject(_): window "key" 67 2 0
+    check_text(_): url "https://example.test" "Ctrl+C preserves the URL"
+    setfocus(_): clipboard
+    inject(_): window "key" 86 2 0
+    check_text(_): clipboard "example" "Ctrl+C copies only the selection"
+
+    setfocus(_): url
+    inject(_): window "key" 88 2 0
+    check_text(_): url "https://.test" "Ctrl+X removes only the selection"
+    inject(_): window "key" 86 2 0
+    check_text(_): url "https://example.test" "Ctrl+V inserts at the caret"
+
+    inject(_): window "key" 65 2 0
+    inject(_): window "key" 67 2 0
+    settext(_): clipboard ""
+    setfocus(_): clipboard
+    inject(_): window "key" 86 2 0
+    check_text(_): clipboard "https://example.test" "Ctrl+A selects the full URL"
+
+    settext(_): url "aé🌿"
+    setfocus(_): url
+    inject(_): window "key" 259 0 0
+    inject(_): window "keyrepeat" 259 0 0
+    check_text(_): url "a" "Backspace removes complete UTF-8 characters"
+    close(_): window
+    set(r): 0
+]
