@@ -1,0 +1,222 @@
+# Ver object store. Only Dubna's standalone KV layer is included.
+$once
+$include "../dubna/kv.su"
+$include "../libs/paths.su"
+$include "../libs/encoding.su"
+
+ver_error(r): text [
+    concat(msg): "ver: " text "\n"
+    write_stderr(_): msg
+    set(r): 1
+]
+
+ver_name(r): name [
+    re_test(r): "^[A-Za-z0-9_][A-Za-z0-9._/-]{0,119}$" name
+    re_test(bad): "(^|/)[.]|[.]$|//|/$|[.][.]" name
+    if(_): bad [ set(r): false ]
+]
+
+ver_id(r): id [
+    re_test(r): "^[0-9a-f]{64}$" id
+    if(_): {id = "-"} [ set(r): true ]
+]
+
+# Validate local and incoming paths before joining them to a work tree.
+ver_safe(r): path [
+    len(n): path
+    if(_): {n = 0 || n > 1024} [ return(r): false ]
+    re_test(bad): "[\\x00-\\x1f\\x7f\\\\:*?\"<>|]|^/|//|/$|[. ](/|$)" path
+    if(_): bad [ return(r): false ]
+    str_lower(lower): path
+    re_test(bad): "(^|/)([.](git|ver)(/|$)|(con|prn|aux|nul|com[0-9]|lpt[0-9])([./]|$))" lower
+    set(r): {bad = false}
+]
+
+ver_put(r): repo key value [
+    btget(db): repo "db"
+    btput(_): repo "dirty" true
+    dubna_kv_put(rc): db key value
+    if(_): {rc != 0} [ btput(_): repo "failed" true ]
+    set(r): rc
+]
+
+ver_get(r): repo key [
+    btget(db): repo "db"
+    dubna_kv_get(r): db key
+]
+
+ver_object(r): repo kind data [
+    sha256_hex(r): data
+    concat(key): kind r
+    ver_get(old): repo key
+    if(_): {old = null} [ ver_put(_): repo key data ]
+]
+
+ver_ref(r): repo name [
+    concat(key): "ref/" name
+    ver_get(r): repo key
+]
+
+ver_open(r): root create [
+    set(r): null
+    path_join(dir): root ".ver"
+    path_join(path): dir "repo.kv"
+    if(_): create [
+        make_dir(rc): dir
+        if(_): {rc != 0} [ return(r): null ]
+    ]
+    else(_): [
+        file_exists(found): path
+        if(_): {found = false} [ return(r): null ]
+    ]
+    path_join(lock): dir "lock"
+    make_dir(rc): lock
+    if(_): {rc != 0} [ return(r): null ]
+    dubna_kv_open(db): path
+    if(_): {db = null} [ remove_dir(_): lock return(r): null ]
+    btree(r):
+    btput(_): r "db" db
+    btput(_): r "root" root
+    btput(_): r "lock" lock
+    if(_): create [
+        ver_put(_): r "format" "ver1"
+        ver_put(_): r "head" "main"
+        ver_put(_): r "ref/main" "-"
+        ver_put(_): r "stage" ""
+    ]
+    ver_get(format): r "format"
+    if(_): {format != "ver1"} [
+        dubna_kv_close(_): db
+        remove_dir(_): lock
+        return(r): null
+    ]
+]
+
+ver_close(r): repo status [
+    set(r): status
+    btget(db): repo "db"
+    btget(lock): repo "lock"
+    btget(failed): repo "failed" false
+    btget(dirty): repo "dirty" false
+    if(_): {status = 0 && dirty} [
+        set(rc): -1
+        if(_): {failed = false} [ dubna_kv_commit(rc): db ]
+        if(_): {rc != 0} [ ver_error(r): "Dubna transaction failed" ]
+    ]
+    dubna_kv_close(_): db
+    ver_finish_files(_): repo {r = 0}
+    remove_dir(_): lock
+]
+
+# A delta is a tab-separated list of "blob-id path" records, sorted
+# by path. "-" removes a path. Commits prepend parent and time/message.
+ver_encode(r): changes [
+    vec(lines): ""
+    btkeys(paths): changes
+    len(n): paths
+    set(i): 0
+    while(_): {i < n} [
+        at(path): paths i
+        btget(id): changes path
+        concat(line): id " " path
+        push(_): lines line
+        set(i): {i + 1}
+    ]
+    str_join(r): lines "\t"
+]
+
+ver_decode(r): data [
+    btree(r):
+    if(_): {data = ""} [ return(r): r ]
+    str_split(lines): data "\t"
+    len(n): lines
+    set(i): 0
+    while(_): {i < n} [
+        at(line): lines i
+        str_split_max(parts): line " " 2
+        len(count): parts
+        if(_): {count != 2} [ return(r): null ]
+        at(id): parts 0
+        at(path): parts 1
+        ver_id(valid): id
+        ver_safe(safe): path
+        bthas(duplicate): r path
+        if(_): {valid = false || safe = false || duplicate} [ return(r): null ]
+        btput(_): r path id
+        set(i): {i + 1}
+    ]
+]
+
+ver_commit_data(r): repo id [
+    concat(key): "c/" id
+    ver_get(text): repo key
+    if(_): {text = null} [ return(r): null ]
+    sha256_hex(hash): text
+    if(_): {hash != id} [ return(r): null ]
+    str_split_max(r): text "\t" 3
+    len(n): r
+    if(_): {n != 3} [ return(r): null ]
+    at(parent): r 0
+    ver_id(ok): parent
+    if(_): {ok = false} [ return(r): null ]
+]
+
+# Walk newest first. The first record for a path determines its value.
+# Optionally collect reachable objects for transport, excluding the index.
+ver_tree(r): repo tip objects [
+    btree(r):
+    btree(seen):
+    set(id): tip
+    while(_): {id != "-"} [
+        ver_commit_data(parts): repo id
+        if(_): {parts = null} [ return(r): null ]
+        if(_): {objects != null} [
+            concat(key): "c/" id
+            btput(_): objects key true
+        ]
+        at(id): parts 0
+        at(delta): parts 2
+        ver_decode(changes): delta
+        if(_): {changes = null || delta = ""} [ return(r): null ]
+        btkeys(paths): changes
+        len(n): paths
+        set(i): 0
+        while(_): {i < n} [
+            at(path): paths i
+            btget(blob): changes path
+            if(_): {objects != null && blob != "-"} [
+                concat(key): "b/" blob
+                btput(_): objects key true
+            ]
+            bthas(done): seen path
+            if(_): {done = false} [
+                btput(_): seen path true
+                if(_): {blob != "-"} [ btput(_): r path blob ]
+            ]
+            set(i): {i + 1}
+        ]
+    ]
+]
+
+ver_contains(r): repo tip base [
+    while(_): {tip != base && tip != "-"} [
+        ver_commit_data(parts): repo tip
+        if(_): {parts = null} [ return(r): false ]
+        at(tip): parts 0
+    ]
+    set(r): {tip = base}
+]
+
+ver_state(r): repo [
+    ver_get(head): repo "head"
+    ver_ref(tip): repo head
+    ver_tree(tree): repo tip null
+    ver_get(data): repo "stage"
+    ver_decode(stage): data
+    if(_): {tree = null || stage = null} [ ver_error(r): "invalid history or stage" return(r): r ]
+    btput(_): repo "tree" tree
+    btput(_): repo "stage" stage
+    btput(_): repo "tip" tip
+    btput(_): repo "head" head
+    set(r): 0
+]
