@@ -1327,3 +1327,13 @@ Also deploy script should not make postgres role if it is already created
 We must do full stack here without apache2 help
 The systemd service name should be round not novgorod
 It must stop apache2 before start self
+
+Let's make a real browser from kazan
+DOM parser
+CSS rules execution
+JavaScript compiler to WASM
+WASM runtime
+
+Some of this components may be done in C or reused(WASM runtime DOM parser) other in USSR(JS to WASM compiler)
+If you know better scheme do it
+Do not parse HTML with regexps
