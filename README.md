@@ -313,6 +313,7 @@ With usa the second wave is done and USSR is complete. Its programs:
 - klin.su - GUI calculator: casual, scientific and programmer modes
 - ryazan.su - TLS and HTTPS on Schannel or OpenSSL
 - kazan.su - web browser
+- ver.su - distributed version control with Dubna KV ([Ver](src/ver/README.md))
 - tatarstan.su - GUI plain text mail client
 - kremlin.su - GUI full-screen desktop on ~/kremlin
 - novgorod.su - anonymous HTTPS image forum (ROUND stack)
