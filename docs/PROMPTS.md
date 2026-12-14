@@ -1343,3 +1343,9 @@ Now let's make `ver` USSR distributed VCS and git analog
 Use dubna key-value to store repository data(diffs) do not use SQL(the environment just not have it) 
 A collection of tools working together as is with no predefined purpose
 Used to utilitarian support operation system kernels and programming languages 
+
+The problem we can't securely upload to the USSR Moscow server
+let's make bftpd(best file transfer protocol daemon)
+and SCP for kaliningrad using kal --scp option
+utilizing ssh connection to copy files Secure Copy Protocol
+Also add cal program to china which shows calendar for current month in console
