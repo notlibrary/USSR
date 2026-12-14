@@ -32,6 +32,11 @@ sys_khv_tick(r): args [
     if(_): {state != "running"} [ return(r): -1 ]
     k_khv(r): 2 slot
     if(_): {r = 1} [ btput(_): kh_status slot "halted" ]
+    elif(_): {r >= 65536} [
+        encode(port): {r - 65536}
+        concat(msg): "Unhandled guest I/O port " port
+        btput(_): kh_status slot msg
+    ]
     elif(_): {r != 0} [
         encode(code): {r - 256}
         concat(msg): "SVM exit " code

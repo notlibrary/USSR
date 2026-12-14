@@ -6,6 +6,8 @@ KHV_REGS    equ 0x13000
 KHV_OUTPUT  equ 0x13100
 KHV_LENGTH  equ 0x13080
 KHV_INPUT   equ 0x13088
+KHV_CMOS_INDEX equ 0x13089
+KHV_CMOS    equ 0x13600
 KHV_HSAVE   equ 0x1000
 KHV_HOST    equ 0x2000
 KHV_IOPM    equ 0x3000
@@ -364,17 +366,21 @@ bi_k_khv:
         mov rdx, [rbx+0x78]
         mov eax, edx
         test eax, 0x0c                 ; no strings or REP
-        jnz .fault
+        jnz .io_fault
         mov rax, [rbx+0x80]             ; IOIO next RIP
         mov [rbx+0x578], rax
         mov eax, edx
         shr eax, 16
+        cmp ax, 0x70
+        je .cmos
+        cmp ax, 0x71
+        je .cmos
         test dl, 1
         jnz .input
         cmp ax, 0x3f8
         je .output
         cmp ax, 0xe9
-        jne .fault
+        jne .io_fault
 .output:
         mov al, [rbx+0x5f8]
         cmp al, 13
@@ -399,11 +405,38 @@ bi_k_khv:
         inc ecx
         mov [rbx+KHV_LENGTH], ecx
         jmp .next
+.cmos:
+        ; Guest-local CMOS scratch registers. Never touch host CMOS or NMI.
+        mov ecx, edx
+        and ecx, 0x70
+        cmp ecx, 0x10                  ; IOIO byte width
+        jne .io_fault
+        movzx ecx, byte [rbx+KHV_CMOS_INDEX]
+        cmp ax, 0x70
+        jne .cmos_data
+        test dl, 1
+        jnz .cmos_index_read
+        mov al, [rbx+0x5f8]
+        and al, 0x7f
+        mov [rbx+KHV_CMOS_INDEX], al
+        jmp .next
+.cmos_index_read:
+        mov eax, ecx
+        jmp .in
+.cmos_data:
+        test dl, 1
+        jnz .cmos_read
+        mov al, [rbx+0x5f8]
+        mov [rbx+KHV_CMOS+rcx], al
+        jmp .next
+.cmos_read:
+        mov al, [rbx+KHV_CMOS+rcx]
+        jmp .in
 .input:
         cmp ax, 0x3fd
         je .lsr
         cmp ax, 0x3f8
-        jne .fault
+        jne .io_fault
         xor eax, eax
         xchg al, [rbx+KHV_INPUT]
         jmp .in
@@ -412,11 +445,11 @@ bi_k_khv:
         setne al
         or al, 0x60
 .in:
-        test dl, 0x20
+        test dl, 0x40                  ; dword input clears upper RAX
         jz .narrow
         mov qword [rbx+0x5f8], 0
 .narrow:
-        test dl, 0x10
+        test dl, 0x20                  ; word input replaces AX
         jz .byte
         mov byte [rbx+0x5f9], 0
 .byte:
@@ -432,6 +465,11 @@ bi_k_khv:
         jmp .finish
 .halt:
         mov eax, 1
+        jmp .finish
+.io_fault:
+        mov eax, [rbx+0x78]
+        shr eax, 16
+        add eax, 0x10000
         jmp .finish
 .fault:
         movzx eax, word [rbx+0x70]
