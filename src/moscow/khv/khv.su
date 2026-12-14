@@ -141,7 +141,7 @@ room_save(r): widget [
     gettext(bits): room_bits
     kh_tree_mode(text): memory rom bits
     kh_parse(tree): text
-    if(_): {tree = null} [ settext(_): room_error "Use 32 or 64 bits, 1-16 MiB and a local NAME.bin." return(r): 1 ]
+    if(_): {tree = null} [ settext(_): room_error "Use 16, 32 or 64 bits, 1-16 MiB and a local NAME.bin." return(r): 1 ]
     concat(path): "/home/ted/khv/" name ".uno"
     file_exists(exists): path
     if(_): {exists && room_editing = false} [ settext(_): room_error "Name already in use." return(r): 1 ]
@@ -175,7 +175,7 @@ room_config(r): widget [
     textbox(room_ram): room_dialog memory
     label(_): room_dialog "Boot ROM in /home/ted/khv"
     textbox(room_rom): room_dialog rom
-    label(_): room_dialog "CPU mode (32 or 64 bits)"
+    label(_): room_dialog "CPU mode (16 reset, 32 protected, 64 long)"
     textbox(room_bits): room_dialog bits
     label(room_error): room_dialog "1 vCPU   /   COM1"
     toolbar(bar): room_dialog

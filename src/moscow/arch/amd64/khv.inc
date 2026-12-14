@@ -152,6 +152,8 @@ bi_k_khv:
         cmp qword [rdi+64], T_INT
         jne .out
         mov r11, [rdi+72]
+        cmp r11, 16
+        je .valid_mode
         cmp r11, 32
         je .valid_mode
         cmp r11, 64
@@ -221,6 +223,8 @@ bi_k_khv:
         stosq
         add rax, 4096
         loop .pt
+        cmp r11, 16
+        je .reset
         ; Start with paging enabled. Identity map the guest with 4 KiB
         ; pages, including the ROM at 7c00. Page tables are guest RAM.
         cmp r11, 64
@@ -292,9 +296,45 @@ bi_k_khv:
         or dword [rbx+0x548], 1 << 5   ; CR4.PAE
         or dword [rbx+0x4d0], (1 << 8) | (1 << 10) ; EFER.LME | LMA
 .copy_rom:
+        lea rdi, [rbx+KHV_RAM+0x7c00]
+        jmp .copy_setup
+.reset:
+        ; Alias the last 64 KiB of the first MiB at the top of 32-bit
+        ; physical space. The reset fetch is at CS.base + IP = fffffff0.
+        lea rax, [rbx+0x14000+7]
+        mov [rbx+KHV_PDPT+3*8], rax
+        lea rax, [rbx+0x15000+7]
+        mov [rbx+0x14000+511*8], rax
+        lea rax, [rbx+KHV_RAM+0xf0000+5]
+        lea rdi, [rbx+0x15000+496*8]
+        mov ecx, 16
+.reset_alias:
+        stosq
+        add rax, 4096
+        loop .reset_alias
+%assign khv_seg 0x400
+%rep 6
+        mov word [rbx+khv_seg+2], 0x93
+        mov dword [rbx+khv_seg+4], 0xffff
+%assign khv_seg khv_seg+16
+%endrep
+        mov word [rbx+0x410], 0xf000
+        mov word [rbx+0x412], 0x9b
+        mov dword [rbx+0x418], 0xffff0000
+        mov word [rbx+0x464], 0xffff
+        mov word [rbx+0x484], 0x3ff
+        mov word [rbx+0x492], 0x8b
+        mov dword [rbx+0x4d0], 1 << 12
+        mov dword [rbx+0x558], 0x60000010
+        mov dword [rbx+0x560], 0x400
+        mov dword [rbx+0x568], 0xffff0ff0
+        mov dword [rbx+0x570], 2
+        mov dword [rbx+0x578], 0xfff0
+        lea rdi, [rbx+KHV_RAM+0x100000]
+        sub rdi, [r10+VEC_COUNT]      ; align ROM to the reset vector
+.copy_setup:
         mov rcx, [r10+VEC_COUNT]
         mov rsi, [r10+VEC_ITEMS]
-        lea rdi, [rbx+KHV_RAM+0x7c00]
 .copy:
         mov al, [rsi+8]
         stosb

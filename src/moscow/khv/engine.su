@@ -72,6 +72,10 @@ kh_start(r): slot name [
     if(_): {worker = null || bytes = null} [ return(r): "cannot load vCPU or ROM" ]
     at(mode): tree 1
     str_to_int(bits): mode 10
+    if(_): {bits = 16} [
+        len(length): bytes
+        if(_): {length != 65536} [ return(r): "reset mode requires a 64 KiB ROM" ]
+    ]
     k_khv(rc): 1 slot size bytes bits
     if(_): {rc != 0} [ return(r): "cannot reserve guest memory" ]
     vec(argv): ""
