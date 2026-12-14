@@ -1,4 +1,5 @@
 $include "device.su"
+$include "iso.su"
 
 global(_): kh_host kh_names kh_tasks kh_status
 
@@ -109,6 +110,15 @@ sys_khv(r): args [
     if(_): {action = "host"} [ return(r): kh_host ]
     if(_): {kh_host != 1} [ return(r): "requires bare-metal Moscow with AMD-V and NPT" ]
     if(_): {mo_role != "ted"} [ return(r): "master admin required" ]
+    if(_): {action = "inspect-iso" && n = 2} [
+        at(path): args 1
+        typeof(kind): path
+        if(_): {kind != "string"} [ return(r): "expected ISO path" ]
+        mo_fs(fs):
+        if(_): {fs = null} [ return(r): "no disk" ]
+        kh_iso_boot(r): fs path
+        return(r): r
+    ]
     if(_): {n < 2} [ return(r): "expected guest name" ]
     at(name): args 1
     typeof(t): name
