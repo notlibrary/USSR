@@ -25,7 +25,7 @@
 #                              fetched once); CLANG= and LLD= override
 #   Linux, gcc, flex, bison,   /bin/ussr, /bin/ural, /bin/moscow_native and /bin/kal-ssh:
 #   perl, curl                 static PIE against musl, with zlib, OpenSSL,
-#                              curl and SQLite, all fetched once; also smtpd
+#                              curl and SQLite, all fetched once; also smtpd and bftpd
 #   cmake (and the above)      /bin/daemons/sshd, built with libssh
 #   clang, lld-link            BOOTX64.EFI, the UEFI loader (efi/loader.c),
 #                              and the ISO's EFI system partition image
@@ -164,7 +164,7 @@ RUSSIA_RU := Mbl Mbltishi kremlin
 CHINA_RU := china $(basename $(notdir $(wildcard $(CHINA)/*/*.su)))
 BIN_RU := $(NATIVE_RU) $(RUSSIA_RU) $(CHINA_RU)
 DAEMON_RU := crond ntpd dnsd
-DAEMON_NATIVE := sshd smtpd
+DAEMON_NATIVE := sshd smtpd bftpd
 
 $(OUT)/boot.bin: $(ARCH_SRC)
 	mkdir -p $(OUT)
@@ -302,7 +302,7 @@ NATIVE_TOOLS := gcc make flex bison perl curl
 NATIVE_OK := $(if $(filter Linux,$(shell uname -s)),$(if $(strip $(foreach t,$(NATIVE_TOOLS),$(if $(call have,$(t)),,$(t)))),,yes))
 
 ifeq ($(NATIVE_OK),yes)
-PROGS := $(NATIVE)/ussr $(NATIVE)/ural $(NATIVE)/moscow_native $(NATIVE)/kal-ssh $(NATIVE)/smtpd
+PROGS := $(NATIVE)/ussr $(NATIVE)/ural $(NATIVE)/moscow_native $(NATIVE)/kal-ssh $(NATIVE)/smtpd $(NATIVE)/bftpd
 ifeq ($(call have,$(CMAKE)),yes)
 PROGS += $(NATIVE)/sshd
 else
@@ -373,7 +373,7 @@ $(NATIVE)/libssh-build/src/libssh.a: $(DL)/$(LIBSSH).tar.xz $(DEPS)/lib/libssl.a
 	    -DWITH_EXAMPLES=OFF -DWITH_SYMBOL_VERSIONING=OFF
 	$(CMAKE) --build $(NATIVE)/libssh-build --parallel $(JOBS)
 
-$(NATIVE)/sshd.o: $(HERE)/daemons/sshd/sshd.c $(ROOT)/src/ssh_console.h $(NATIVE)/libssh-build/src/libssh.a
+$(NATIVE)/sshd.o: $(HERE)/daemons/sshd/sshd.c $(HERE)/daemons/credentials.h $(ROOT)/src/kaliningrad/scp.h $(ROOT)/src/ssh_console.h $(NATIVE)/libssh-build/src/libssh.a
 	$(MUSL_GCC) -fPIE -O2 -Wall -Wextra -DUSSR_MOSCOW -I$(ROOT)/src -I$(DEPS)/include \
 	    -I$(NATIVE)/$(LIBSSH)/include -I$(NATIVE)/libssh-build/include -c $< -o $@
 
@@ -386,11 +386,16 @@ $(NATIVE)/sshd: $(NATIVE)/ussr $(NATIVE)/sshd.o $(NATIVE)/libssh-build/src/libss
 	cp $(NATIVE)/src/sshd $@
 	strip $@ 2>/dev/null || true
 
+$(NATIVE)/bftpd: $(HERE)/daemons/bftpd/bftpd.c $(HERE)/daemons/credentials.h $(DEPS)/lib/libssl.a
+	$(MUSL_GCC) -std=c11 -O2 -fPIE -Wall -Wextra -I$(DEPS)/include $(PIE) -o $@ $< \
+	    -L$(DEPS)/lib -lssl -lcrypto $(MLIB)/crtn.o
+	strip $@ 2>/dev/null || true
+
 $(NATIVE)/smtpd: $(HERE)/daemons/smtpd/smtpd.c | $(MUSL_GCC)
 	$(MUSL_GCC) -std=c11 -O2 -fPIE -Wall -Wextra $(PIE) -o $@ $< $(MLIB)/crtn.o
 	strip $@ 2>/dev/null || true
 
-$(NATIVE)/kal-ssh: $(ROOT)/src/kaliningrad/kal_ssh.c $(DEPS)/lib/libssh2.a
+$(NATIVE)/kal-ssh: $(ROOT)/src/kaliningrad/kal_ssh.c $(ROOT)/src/kaliningrad/scp.h $(DEPS)/lib/libssh2.a
 	$(MUSL_GCC) -fPIE -O2 -Wall -Wextra -I$(DEPS)/include $(PIE) -o $@ $< \
 	    -L$(DEPS)/lib -lssh2 -lcrypto $(MLIB)/crtn.o
 	strip $@ 2>/dev/null || true
@@ -477,7 +482,7 @@ $(IMG): $(OUT)/moscow.img $(addprefix $(OUT)/,$(addsuffix .ru,$(BIN_RU))) $(LIBS
 		$(addprefix $(OUT)/,$(addsuffix .ru,$(DAEMON_RU))) $(OUT)/murmansk.rules $(HERE)/daemons/daemons.conf \
 		$(HERE)/daemons/crontab.su $(LIST) $(CERTS) $(FONT_FILES) FORCE
 	rm -f $@
-	$(STALIN) mkimg $@ 64M >/dev/null
+	$(STALIN) mkimg $@ 96M >/dev/null
 	$(STALIN) init $@ mbr >/dev/null
 	$(STALIN) add $@ --start 4M --type belarus --boot on >/dev/null
 # the boot image in front of the partition: the MBR's boot code (its
@@ -580,7 +585,7 @@ endif
 clean:
 	rm -rf $(OUT)/*.bin $(OUT)/*.ru $(OUT)/*.img $(OUT)/*.iso $(OUT)/iso $(OUT)/lib \
 	    $(OUT)/files.txt $(OUT)/murmansk.rules \
-	    $(NATIVE)/ussr $(NATIVE)/ural $(NATIVE)/moscow_native $(NATIVE)/kal-ssh $(NATIVE)/sshd $(NATIVE)/sshd.o $(NATIVE)/smtpd $(NATIVE)/src
+	    $(NATIVE)/ussr $(NATIVE)/ural $(NATIVE)/moscow_native $(NATIVE)/kal-ssh $(NATIVE)/sshd $(NATIVE)/sshd.o $(NATIVE)/smtpd $(NATIVE)/bftpd $(NATIVE)/src
 
 FORCE:
 .PHONY: all boot img iso clean certs FORCE

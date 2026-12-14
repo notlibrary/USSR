@@ -19,6 +19,7 @@ current Belarus directory unless they start with `/`.
 | `head`, `tail` | `FILE [LINES]`, default 10 |
 | `chmod`, `chown` | `chmod [-R] MODE PATH` changes octal permissions. Use `chmod(): "-R" 755 "/path"` in Rush to include all descendants. `chown OWNER PATH` changes the owner. |
 | `stat` | `PATH`, print mode, owner, and path |
+| `cal` | Show the current month, starting on Sunday, using the same clock as `date`. |
 | `cat` | `FILE ...`, display text in order |
 | `more`, `less` | `FILE`, Space or Enter to advance, q to quit, b to go back in less |
 | `grep` | `REGEX FILE`, statuses 0 for a match, 1 for no match, 2 for an error |

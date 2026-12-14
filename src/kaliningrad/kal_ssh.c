@@ -14,6 +14,8 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include "scp.h"
+
 #define MOSCOW_CONSOLE_RAW 0x4b00
 
 static bool seed_random(void)
@@ -148,8 +150,50 @@ static int interactive(LIBSSH2_SESSION *session, LIBSSH2_CHANNEL *channel, int f
     return libssh2_channel_get_exit_status(channel);
 }
 
+static int scp_read(void *ch, char *buf, size_t n)
+{
+    return (int)libssh2_channel_read((LIBSSH2_CHANNEL *)ch, buf, n);
+}
+
+static int scp_write(void *ch, const char *buf, size_t n)
+{
+    return (int)libssh2_channel_write((LIBSSH2_CHANNEL *)ch, buf, n);
+}
+
+static int copy_file(LIBSSH2_CHANNEL *channel, const char *local,
+                     const char *remote, bool download)
+{
+    char command[1024];
+    snprintf(command, sizeof command, "scp -%c %s", download ? 'f' : 't', remote);
+    if (libssh2_channel_exec(channel, command)) return 1;
+    struct scp_io io = {channel, scp_read, scp_write};
+    int failed = download ? scp_receive_file(&io, local) : scp_send_file(&io, local);
+    if (failed || libssh2_channel_send_eof(channel) ||
+        libssh2_channel_wait_eof(channel) || libssh2_channel_close(channel) ||
+        libssh2_channel_wait_closed(channel)) return 1;
+    return libssh2_channel_get_exit_status(channel) != 0;
+}
+
 int main(int argc, char **argv)
 {
+    bool copy = argc == 6 && !strcmp(argv[1], "--scp");
+    bool download = false;
+    char *remote = NULL, *local = NULL;
+    if (copy) {
+        download = strchr(argv[2], ':') != NULL;
+        char *user = argv[download ? 2 : 3];
+        local = argv[download ? 3 : 2];
+        char *host = strchr(user, '@');
+        if (!host || !*local || strchr(local, ':')) return 2;
+        *host++ = 0;
+        remote = strchr(host, ':');
+        if (!remote || !scp_path(remote + 1)) return 2;
+        *remote++ = 0;
+        ++argv;
+        --argc;
+        argv[1] = host;
+        argv[2] = user;
+    }
     unsigned char expected[32];
     struct sockaddr_in addr = {.sin_family = AF_INET};
     char *end = NULL;
@@ -205,6 +249,14 @@ int main(int argc, char **argv)
     }
     OPENSSL_cleanse(password, sizeof(password));
     channel = libssh2_channel_open_session(session);
+    if (copy) {
+        ioctl(STDIN_FILENO, MOSCOW_CONSOLE_RAW, 0);
+        raw = false;
+        result = !channel || copy_file(channel, local, remote, download);
+        libssh2_session_disconnect(session, "SCP finished");
+        if (result) fputs("kal: SCP transfer failed\n", stderr);
+        goto done;
+    }
     if (!channel || libssh2_channel_request_pty(channel, "xterm") ||
         libssh2_channel_shell(channel)) {
         fputs("kal: could not start a remote terminal\n", stderr);

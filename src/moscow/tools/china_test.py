@@ -72,6 +72,7 @@ def main():
             say('stat(): "/mode-tree/sub"', "000 ted /mode-tree/sub")
             say('stat(): "/mode-tree/sub/note"', "000 ted /mode-tree/sub/note")
             say('run(_): "date"', r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
+            say('cal():', r" *[A-Z][a-z]+ \d{4}\nSu Mo Tu We Th Fr Sa\n[ 0-9\n]+")
             say('run(_): "uname"', r"(?i).*moscow.*")
             say('run(_): "ps"', r"(?s).*STATE.*moscow.*")
             say('run(_): "whoami"', "ted")

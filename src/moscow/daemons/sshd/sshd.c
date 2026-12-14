@@ -19,81 +19,13 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include "ssh_console.h"
+#include "../credentials.h"
+#include "../../../kaliningrad/scp.h"
 
 #define CONFIG "/etc/sshd.conf"
 #define KEY "/etc/ssh_host_ed25519_key"
-#define ROUNDS 310000
 
 extern char **environ;
-
-struct config {
-    char user[65];
-    unsigned char salt[16], digest[32];
-    unsigned port;
-};
-
-/* Moscow's getrandom uses timing alone. Seed OpenSSL from the CPU as
- * Kaliningrad does before generating any SSH session keys. */
-static int seed_random(void)
-{
-    unsigned eax, ebx, ecx, edx;
-    unsigned long seed[8];
-    if (!__get_cpuid(1, &eax, &ebx, &ecx, &edx) || !(ecx & bit_RDRND))
-        return -1;
-    for (size_t i = 0; i < sizeof seed / sizeof seed[0]; ++i) {
-        unsigned char ready = 0;
-        for (int attempt = 0; attempt < 10 && !ready; ++attempt)
-            __asm__ volatile("rdrand %0; setc %1" : "=r"(seed[i]), "=qm"(ready));
-        if (!ready) {
-            OPENSSL_cleanse(seed, sizeof seed);
-            return -1;
-        }
-    }
-    RAND_seed(seed, sizeof seed);
-    OPENSSL_cleanse(seed, sizeof seed);
-    return RAND_status() == 1 ? 0 : -1;
-}
-
-static int unhex(unsigned char *out, const char *raw, size_t size)
-{
-    static const char digits[] = "0123456789abcdef";
-    for (size_t i = 0; i < size; ++i) {
-        const char *a = strchr(digits, raw[2*i]);
-        const char *b = strchr(digits, raw[2*i+1]);
-        if (!a || !b || !*a || !*b) return -1;
-        out[i] = (unsigned char)((a-digits)*16 + (b-digits));
-    }
-    return 0;
-}
-
-static int config_load(struct config *cfg)
-{
-    FILE *file = fopen(CONFIG, "r");
-    if (!file) return -1;
-    char salt[33], digest[65], trailing;
-    int fields = fscanf(file, "%64s %5u %32s %64s %c",
-                        cfg->user, &cfg->port, salt, digest, &trailing);
-    fclose(file);
-    return fields == 4 && cfg->port > 0 && cfg->port < 65536 &&
-           strlen(salt) == 32 && strlen(digest) == 64 &&
-           unhex(cfg->salt, salt, sizeof cfg->salt) == 0 &&
-           unhex(cfg->digest, digest, sizeof cfg->digest) == 0 ? 0 : -1;
-}
-
-static int password_ok(const struct config *cfg, ssh_message msg)
-{
-    const char *user = ssh_message_auth_user(msg);
-    const char *password = ssh_message_auth_password(msg);
-    if (!user || !password || strlen(password) > 1024) return 0;
-    unsigned char got[32];
-    int ok = PKCS5_PBKDF2_HMAC(password, (int)strlen(password), cfg->salt,
-                               (int)sizeof cfg->salt, ROUNDS, EVP_sha256(),
-                               (int)sizeof got, got) == 1 &&
-             CRYPTO_memcmp(got, cfg->digest, sizeof got) == 0 &&
-             strcmp(user, cfg->user) == 0;
-    OPENSSL_cleanse(got, sizeof got);
-    return ok;
-}
 
 static int send_bytes(ssh_channel channel, const char *data, size_t size)
 {
@@ -253,6 +185,27 @@ static void close_channel(ssh_channel channel, int status)
     ssh_channel_free(channel);
 }
 
+static int scp_read(void *ch, char *buf, size_t n)
+{
+    return ssh_channel_read_timeout(ch, buf, (uint32_t)n, 0, 60000);
+}
+
+static int scp_write(void *ch, const char *buf, size_t n)
+{
+    return ssh_channel_write(ch, buf, (uint32_t)n);
+}
+
+static int scp_command(ssh_channel channel, const char *command)
+{
+    struct scp_io io = {channel, scp_read, scp_write};
+    int receive = !strncmp(command, "scp -t ", 7);
+    if (!receive && strncmp(command, "scp -f ", 7)) return 1;
+    const char *path = command + 7;
+    if (!strncmp(path, "-- ", 3)) path += 3;
+    if (!scp_path(path)) return 1;
+    return receive ? scp_receive_file(&io, path) : scp_send_file(&io, path);
+}
+
 static void serve(ssh_session session, const struct config *cfg)
 {
     if (ssh_handle_key_exchange(session) != SSH_OK) return;
@@ -263,7 +216,8 @@ static void serve(ssh_session session, const struct config *cfg)
         if (!msg) return;
         authenticated = ssh_message_type(msg) == SSH_REQUEST_AUTH &&
                         ssh_message_subtype(msg) == SSH_AUTH_METHOD_PASSWORD &&
-                        password_ok(cfg, msg);
+                        password_ok(cfg, ssh_message_auth_user(msg),
+                                    ssh_message_auth_password(msg));
         if (authenticated) ssh_message_auth_reply_success(msg, 0);
         else {
             if (ssh_message_type(msg) == SSH_REQUEST_AUTH)
@@ -323,6 +277,13 @@ static void serve(ssh_session session, const struct config *cfg)
             command[length] = '\0';
             ssh_message_channel_request_reply_success(msg);
             ssh_message_free(msg);
+            if (!strncmp(command, "scp ", 4)) {
+                int status = scp_command(channel, command);
+                if (status) send_text(channel, "\002scp: transfer failed or unsupported path\n");
+                close_channel(channel, status);
+                channel = NULL;
+                continue;
+            }
             int status = started ? 0 : execute(channel, NULL);
             if (status == 0) {
                 started = 1;
@@ -374,7 +335,7 @@ int main(int argc, char **argv)
         connection = (int)descriptor;
     }
     struct config cfg;
-    if (config_load(&cfg) < 0) {
+    if (config_load(&cfg, CONFIG) < 0) {
         fputs("sshd: configure /etc/sshd.conf before starting\n", stderr);
         return 1;
     }

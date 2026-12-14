@@ -264,7 +264,7 @@ USSR license agreement
 Type yes to accept the license agreement [no]: yes
 Installing from /dev/hda (Belarus 'ussr-install')
 Disks:
-  /dev/hda  64 MiB  QEMU HARDDISK  (the install disk)
+  /dev/hda  96 MiB  QEMU HARDDISK  (the install disk)
   /dev/hdb  128 MiB  QEMU HARDDISK
 Install onto [/dev/hdb]:
 ...
@@ -324,10 +324,10 @@ same way, and refuses raw disks:
     d         31  etc
     d         14  src
     russia> run(st): "stalin" "show" "/dev/hda"
-    Disk /dev/hda: 64 MiB, 131072 sectors of 512 bytes
+    Disk /dev/hda: 96 MiB, 196608 sectors of 512 bytes
     Table: MBR, disk signature 0x3CB66ED4
     #   START     END  SECTORS    SIZE  TYPE     FS       LABEL
-    1*   8192  131071   122880  60 MiB  belarus  belarus  ussr-install
+    1*   8192  196607   188416  92 MiB  belarus  belarus  ussr-install
     Free: 1..8191 (4 MiB)
     russia> help(_):
 
@@ -693,7 +693,7 @@ the child it starts before that child runs. File locks always succeed.
 counter and the ticks: the counter is all the entropy Moscow collects so far,
 so keys made soon after boot are weaker than on a host. The kernel's own TLS
 (BearSSL) seeds from the VM's `random64`, which is weaker still.
-Moscow's [SSH server](daemons/sshd/README.md) seeds OpenSSL from CPU RDRAND.
+The [SSH server](daemons/sshd/README.md) and [FTPS server](daemons/bftpd/README.md) seed OpenSSL from CPU RDRAND.
 
 ## The runtime
 

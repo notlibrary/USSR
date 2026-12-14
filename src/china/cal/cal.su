@@ -1,0 +1,42 @@
+$include "../common.su"
+
+cal_month(r): year month day weekday [
+    decode(names): "[`January`,`February`,`March`,`April`,`May`,`June`,`July`,`August`,`September`,`October`,`November`,`December`]"
+    decode(lengths): "[31,28,31,30,31,30,31,31,30,31,30,31]"
+    at(name): names {month - 1}
+    at(days): lengths {month - 1}
+    if(_): {month = 2 && year % 4 = 0 && (year % 100 != 0 || year % 400 = 0)} [ set(days): 29 ]
+    encode(y): year
+    concat(title): name " " y
+    len(width): title
+    while(_): {width < 19} [ concat(title): " " title set(width): {width + 2} ]
+    print(_): title
+    print(_): "Su Mo Tu We Th Fr Sa"
+    set(col): {(weekday + 36 - day) % 7}
+    set(line): ""
+    set(i): 0
+    while(_): {i < col} [ concat(line): line "   " set(i): {i + 1} ]
+    set(i): 1
+    while(_): {i <= days} [
+        encode(d): i
+        if(_): {i < 10} [ concat(d): " " d ]
+        concat(line): line d
+        set(col): {(col + 1) % 7}
+        if(_): {col = 0 || i = days} [ print(_): line set(line): "" ]
+        else(_): [ concat(line): line " " ]
+        set(i): {i + 1}
+    ]
+    set(r): 0
+]
+
+$ifdef __MAIN__
+init(r): argc argv [
+    if(_): {argc != 0} [ china_error(r): "usage: cal" return(r): r ]
+    localtime(now):
+    at(year): now 0
+    at(month): now 1
+    at(day): now 2
+    at(weekday): now 6
+    cal_month(r): year month day weekday
+]
+$endif

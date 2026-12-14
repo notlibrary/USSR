@@ -37,3 +37,33 @@ With Paramiko installed for Python, run the SSH integration test after
 building the ISO:
 
     python src/moscow/tools/kal_test.py --qemu qemu-system-x86_64 --uefi
+
+## Copy a file over SSH
+
+Use `kal --scp SOURCE DESTINATION [PORT]` with one local file and one
+`USER@HOST:/absolute/path`. Specify the full destination filename. Its
+parent directory must exist. Remote paths support letters, digits,
+underscores, dots, hyphens and slashes. Only one regular file is copied
+at a time. A successful copy replaces an existing destination.
+
+On Linux and Windows install OpenSSH with legacy SCP support (`scp -O`).
+OpenSSH handles authentication and host key verification. For example,
+with the [Moscow SSH daemon](../moscow/daemons/sshd/README.md) on port 8080:
+
+```sh
+ussr src/kaliningrad/kal.su --scp build.ru operator@192.0.2.10:/home/operator/build.ru 8080
+ussr src/kaliningrad/kal.su --scp operator@192.0.2.10:/home/operator/build.ru copy.ru 8080
+```
+
+On Moscow, supply the port and trusted host key fingerprint after the two
+paths. Kaliningrad verifies the host key before requesting the password.
+
+```ussr
+kal(rc): "--scp" "/build.ru" "operator@192.0.2.10:/build.ru" 8080 "HOST_KEY_SHA256_HEX"
+kal(rc): "--scp" "operator@192.0.2.10:/build.ru" "/copy.ru" 8080 "HOST_KEY_SHA256_HEX"
+print(_): rc
+```
+
+Zero means success. A Moscow receiver stages the bytes in a private file
+and installs it after the sender confirms the transfer. Permission bits
+and timestamps are not copied. Set executable permissions separately.

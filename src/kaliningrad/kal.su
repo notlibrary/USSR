@@ -1,6 +1,52 @@
+# One explicit remote file, with no shell expansion on the SSH server.
+kal_copy(r): os argc argv [
+    if(_): {argc < 3 || argc > 5} [ return(r): 2 ]
+    at(source): argv 1
+    at(dest): argv 2
+    set(port): "22"
+    if(_): {argc >= 4} [ at(port): argv 3 ]
+    typeof(kind): port
+    if(_): {kind = "integer"} [ encode(port): port ]
+    elif(_): {kind != "string"} [ return(r): 2 ]
+    re_test(ok): "^[0-9]{1,5}$" port
+    if(_): {ok = false} [ return(r): 2 ]
+    set(pattern): "^[A-Za-z0-9_][A-Za-z0-9_.-]*@[A-Za-z0-9][A-Za-z0-9.-]*:/[A-Za-z0-9_./-]+$"
+    re_test(get): pattern source
+    re_test(put): pattern dest
+    if(_): {get = put} [ return(r): 2 ]
+    set(local): source
+    set(remote): dest
+    if(_): get [ set(local): dest set(remote): source ]
+    re_test(unsafe): "//|/[.]([.])?(/|$)|/$" remote
+    if(_): unsafe [ return(r): 2 ]
+    re_test(bad): "^(-|[^/]+:)" local
+    if(_): {os = "Windows_NT"} [
+        re_test(drive): "^[A-Za-z]:[/\\\\]" local
+        if(_): drive [ set(bad): false ]
+    ]
+    if(_): {bad || local = ""} [ return(r): 2 ]
+    if(_): {os = "Moscow"} [
+        if(_): {argc != 5} [ return(r): 2 ]
+        at(pin): argv 4
+        run(r): "/bin/kal-ssh" "--scp" source dest port pin
+    ]
+    else(_): [
+        if(_): {argc > 4} [ return(r): 2 ]
+        scp(r): "-O" "-P" port "--" source dest
+    ]
+]
+
 # Hosted systems use their installed OpenSSH. Moscow ships kal-ssh.
 init(r): argc argv [
     getenv(os): "OS"
+    if(_): {argc > 0} [
+        at(option): argv 0
+        if(_): {option = "--scp"} [
+            kal_copy(r): os argc argv
+            if(_): {r = 2} [ print(_): "Usage: kal --scp SOURCE DEST [PORT] [MOSCOW_SHA256_HEX] (one USER@HOST:/file)" ]
+            return(r): r
+        ]
+    ]
     if(_): {argc < 2 || argc > 4} [
         print(_): "Usage: kal HOST USER [PORT] (Moscow also requires a host key fingerprint)"
         return(r): 2

@@ -379,7 +379,7 @@ lx_wait4(r): pid wstatus [
 
 # --- open
 
-lx_open(r): t path flags [
+lx_open(r): t path flags mode [
     k_ustrz(p): path
     if(_): {p = null} [
         set(r): -14
@@ -433,8 +433,10 @@ lx_open(r): t path flags [
             set(r): -17
             return(r): r
         ]
-        bl_is_dir(d): fs full
-        if(_): d [
+        bl_get(entry): fs full
+        at(kind): entry 0
+        if(_): {kind = "l" && (flags & 131072) != 0} [ return(r): -40 ]
+        if(_): {kind = "d"} [
             if(_): writes [
                 set(r): -21
                 return(r): r
@@ -474,7 +476,11 @@ lx_open(r): t path flags [
             set(r): -28
             return(r): r
         ]
-        mo_sync(_): fs
+        # Honor private creations (including mkstemp) before the first
+        # sync. Apply the default 022 mask to ordinary open/openat calls.
+        bl_set_permissions(st): fs full {mode & 493} null
+        mo_sync(sync): fs
+        if(_): {st != 0 || sync != 0} [ return(r): -5 ]
     ]
     btput(_): f "kind" "file"
     btput(_): f "text" text
@@ -739,6 +745,7 @@ lx_stat(r): t path addr [
     at(bits): meta 0
     set(mode): {32768 | bits}
     if(_): {ty = "d"} [ set(mode): {16384 | bits} ]
+    if(_): {ty = "l"} [ set(mode): {40960 | bits} ]
     lx_put_stat(r): addr ino mode size mtime
 ]
 
@@ -1711,8 +1718,8 @@ sys_linux(r): v [
     elif(_): {n = 0} [ lx_read(r): t a b c ]
     elif(_): {n = 20} [ lx_vector(r): t a b c true ]
     elif(_): {n = 19} [ lx_vector(r): t a b c false ]
-    elif(_): {n = 2} [ lx_open(r): t a b ]
-    elif(_): {n = 257} [ lx_open(r): t b c ]
+    elif(_): {n = 2} [ lx_open(r): t a b c ]
+    elif(_): {n = 257} [ lx_open(r): t b c d ]
     elif(_): {n = 3} [ lx_close(r): t a ]
     elif(_): {n = 16} [ lx_ioctl(r): t a b c ]
     elif(_): {n = 8} [ lx_seek(r): t a b c ]
