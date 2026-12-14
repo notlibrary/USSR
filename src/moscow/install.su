@@ -164,7 +164,7 @@ ins_pick_target(r): src_dev given [
         ]
         file_exists(e): path
         if(_): {e = false} [
-            ins_ask(size): "It does not exist yet: a new image of how many MiB" "64"
+            ins_ask(size): "It does not exist yet: a new image of how many MiB" "96"
             concat(sz): size "M"
             vec(cmd): ""
             push(_): cmd "mkimg"

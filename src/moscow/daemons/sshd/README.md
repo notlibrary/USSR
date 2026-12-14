@@ -86,3 +86,19 @@ For example, from a client with the server's host key trusted:
 ```sh
 ssh -p 8080 operator@192.0.2.10 'print(_): "Hello, world!"'
 ```
+
+## SCP transfers
+
+The same authenticated SSH listener accepts single-file SCP uploads and
+downloads. Use [Kaliningrad --scp](../../../kaliningrad/README.md#copy-a-file-over-ssh)
+or OpenSSH with `-O` to request the original SCP protocol.
+
+```sh
+scp -O -P 8080 build.ru operator@192.0.2.10:/build.ru
+scp -O -P 8080 operator@192.0.2.10:/build.ru copy.ru
+```
+
+Supply absolute remote filenames with existing parents. Directories,
+wildcards, recursion, timestamp preservation and SFTP are unsupported.
+The SSH operator has administrative access. For a separate file-only
+login restricted to `/ftp`, configure [bftpd](../bftpd/README.md).

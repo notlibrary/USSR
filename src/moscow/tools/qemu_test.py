@@ -142,12 +142,12 @@ CHECKS = [
     ("print(_): f", r"true"),
     ('file_exists(f): "/dev/hda"', r""),
     ("print(_): f", r"true"),
-    ("df(_):", r"root: /dev/hda\nlabel ussr-install, uuid \w+\nsize 60 MiB, free [\d.]+ MiB; starts at sector 8192, root directory in inode \d+"),
+    ("df(_):", r"root: /dev/hda\nlabel ussr-install, uuid \w+\nsize 92 MiB, free [\d.]+ MiB; starts at sector 8192, root directory in inode \d+"),
     ("fsck(_):", r"\d+ directories, \d+ files, \d+ bytes; \d+ inodes, \d+ block map nodes, map depth up to 2"),
     # russia.ru is 216 blocks: its block map has outgrown the inode
     ('run(st): "belarus" "fsck" "/dev/hda"', r"\d+ directories, \d+ files, \d+ bytes; \d+ inodes, \d+ block map nodes, map depth up to \d+"),
     ('run(st): "stalin" "show" "/dev/hda"',
-     r"Disk /dev/hda: 64 MiB, 131072 sectors of 512 bytes\nTable: MBR.*\n#.*\n1\* +8192 +131071 +122880 +60 MiB +belarus +belarus +ussr-install\nFree: 1\.\.8191 \(4 MiB\)"),
+     r"Disk /dev/hda: 96 MiB, 196608 sectors of 512 bytes\nTable: MBR.*\n#.*\n1\* +8192 +196607 +188416 +92 MiB +belarus +belarus +ussr-install\nFree: 1\.\.8191 \(4 MiB\)"),
     ("print(_): st", r"0"),
     # the network
     ("net(_):", r"e1000 52:54:00:12:34:56, 10\.0\.2\.15/24 \(DHCP\), gateway 10\.0\.2\.2"),
@@ -1653,7 +1653,7 @@ def cd_boot(qemu, work, port, log, check):
     try:
         boot = clean(serial.output_to_prompt(timeout=180))
         check("the ISO boots with no disk at all", "USSR Moscow kernel for amd64" in boot, boot)
-        check("the CD's image is a disk", "disk:    /dev/hdc, 64 MiB, USSR live CD" in boot, boot)
+        check("the CD's image is a disk", "disk:    /dev/hdc, 96 MiB, USSR live CD" in boot, boot)
         check("and it is the root", re.search(r"root:    /dev/hdc from sector \d+, Belarus", boot) is not None, boot)
         got = say('cat(_): "/etc/hostname"')
         check("files come off the CD", got == "moscow-install", got)
@@ -1698,7 +1698,7 @@ def cd_boot(qemu, work, port, log, check):
         said.append(clean(serial.output_to_prompt(timeout=1200)))
         text = "\n".join(said)
         check("it installs from the CD",
-             "/dev/hdc  64 MiB  USSR live CD  (the install disk)" in text
+             "/dev/hdc  96 MiB  USSR live CD  (the install disk)" in text
              and "Done: /dev/hda boots USSR Moscow now." in text, text[-1500:])
         serial.sock.sendall(bytes([4]))
         serial.read_until(b"system halted", timeout=20)
@@ -1758,7 +1758,7 @@ def install(qemu, disk, work, port, log, check, desktop=True):
         said.append(clean(serial.output_to_prompt(timeout=900)))
         text = "\n".join(said)
         check("the installer lists the disks",
-              "/dev/hda  64 MiB  QEMU HARDDISK  (the install disk)" in text
+              "/dev/hda  96 MiB  QEMU HARDDISK  (the install disk)" in text
               and "/dev/hdb  96 MiB  QEMU HARDDISK" in text, text)
         check("stalin makes the partition",
               re.search(r"1\* +8192 +196607 +188416 +92 MiB +belarus", text) is not None, text)
@@ -2142,7 +2142,7 @@ def uefi(qemu, work, port, log, check):
         boot = clean(serial.output_to_prompt(timeout=300))
         check("UEFI: BOOTX64.EFI finds the image on the CD", "Moscow UEFI: the image on the CD" in boot, boot)
         check("UEFI: the root is the image in memory",
-              "disk:    /dev/ram, 64 MiB, USSR live CD" in boot
+              "disk:    /dev/ram, 96 MiB, USSR live CD" in boot
               and re.search(r"root:    /dev/ram from sector \d+, Belarus", boot) is not None, boot)
         serial.command('cat(_): "/etc/hostname"')
         got = clean(serial.output_to_prompt())

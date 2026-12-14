@@ -23,6 +23,9 @@ with autostart skipped in single-user mode.
 
 The Linux image build includes [sshd](sshd/README.md) when CMake is
 available. Configure a host key and operator password before enabling it.
+The SSH operator can also copy files with Kaliningrad `--scp`.
+For a separate, directory-restricted login use [bftpd](bftpd/README.md)
+with explicit FTP over TLS.
 
 ## Cron
 
