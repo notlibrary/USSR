@@ -1,0 +1,53 @@
+# Read the default x86 El Torito boot entry without loading the ISO into RAM.
+kh_iso_boot(r): fs path [
+    bl_get(rec): fs path
+    if(_): {rec = null} [ return(r): "ISO file missing" ]
+    at(size): rec 1
+    set(lba): 16
+    set(catalog): 0
+    while(_): {lba < 256 && (lba + 1) * 2048 <= size} [
+        bl_pread(desc): fs path {lba * 2048} 2048
+        if(_): {desc = null} [ return(r): "cannot read ISO descriptor" ]
+        bl_le(id): desc 1 5
+        bl_le(version): desc 6 1
+        if(_): {id != 0x3130304443 || version != 1} [ return(r): "invalid ISO descriptor" ]
+        at(kind): desc 0
+        if(_): {kind = 255} [ break(_): ]
+        if(_): {kind = 0} [
+            bl_le(first): desc 7 8
+            bl_le(second): desc 15 8
+            bl_le(third): desc 23 7
+            # EL TORITO SPECIFICATION
+            if(_): {first = 0x5449524f54204c45 && second = 0x464943455053204f && third = 0x4e4f4954414349} [
+                bl_le(catalog): desc 71 4
+                break(_):
+            ]
+        ]
+        set(lba): {lba + 1}
+    ]
+    if(_): {catalog < 17} [ return(r): "no El Torito boot catalog found" ]
+    bl_pread(entry): fs path {catalog * 2048} 2048
+    if(_): {entry = null} [ return(r): "cannot read El Torito boot catalog" ]
+    bl_le(header): entry 0 2
+    bl_le(key): entry 30 2
+    set(sum): 0
+    set(i): 0
+    while(_): {i < 32} [
+        bl_le(word): entry i 2
+        set(sum): {sum + word}
+        set(i): {i + 2}
+    ]
+    if(_): {header != 1 || key != 0xaa55 || sum % 65536 != 0} [
+        return(r): "invalid or non-x86 default boot catalog"
+    ]
+    bl_le(flags): entry 32 2
+    if(_): {flags != 0x88} [ return(r): "no bootable default x86 no-emulation entry" ]
+    bl_le(sectors): entry 38 2
+    bl_le(image): entry 40 4
+    if(_): {image = 0 || sectors = 0 || image * 2048 + sectors * 512 > size} [
+        return(r): "boot image lies outside ISO"
+    ]
+    encode(lba_text): image
+    encode(count_text): sectors
+    concat(r): "x86 boot image at ISO LBA " lba_text ", load count " count_text " (512-byte sectors)"
+]

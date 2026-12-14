@@ -1,7 +1,7 @@
 # KHV Control Room
 
 KHV is an experimental part of the first Moscow kernel. It runs small
-32-bit x86 programs directly with AMD SVM. Use trusted test images on a
+32-bit and 64-bit x86 programs directly with AMD SVM. Use trusted test images on a
 development machine. The backend has been exercised under emulated SVM,
 and still needs validation on physical AMD hardware.
 
@@ -76,10 +76,24 @@ SVM exit code until stopped.
 
 Assemble the included example with
 `nasm -f bin src/moscow/khv/demo.nasm -o demo.bin`. The loader copies
-1–65536 bytes at guest address 0x7c00 and starts there in 32-bit protected
-mode. ESP is 0x7c00, EBX holds the RAM size in bytes, interrupts are off
+1–65536 bytes at guest address 0x7c00 and starts there in the mode
+selected by `CPU.bits`. Use 32 for protected mode or 64 for long mode.
+The Control Room exposes this field when creating or editing a guest.
+Use 16 for experimental reset-vector startup with a 64, 128 or 256 KiB ROM.
+The ROM ends at 1 MiB and is aliased below 4 GiB. KHV starts the guest
+at 0xfffffff0 with paging enabled and protected mode disabled.
+Firmware can switch protected mode through CR0.PE. KHV keeps the
+boot page tables enabled and preserves the other reset CR0 flags.
+Port 0x92 reports A20 enabled. A20 stays enabled when the guest writes
+the port. A guest reset request stops the vCPU with status
+`reset requested`. Full SeaBIOS ISO boot still requires additional
+platform and ATAPI support.
+Assemble `demo64.nasm` to try the long-mode serial demo. ESP is 0x7c00, EBX holds the RAM size in bytes, interrupts are off
 and the flat code and data selectors are 8 and 16. The guest GDT starts
-at 0x500, the page directory at 0x1000 and identity page tables at 0x20000.
+at 0x500. In 32-bit mode, the page directory is at 0x1000 and the page
+tables start at 0x20000. In long mode, the PML4, PDPT and page directory
+are at 0x1000, 0x2000 and 0x3000, with 2 MiB identity mappings. Nested
+paging bounds access to the configured guest RAM.
 
 Use byte I/O. OUT to 0x3f8 or 0xe9 appends printable ASCII or LF to the
 serial log. IN from 0x3fd reports transmitter ready and bit 0 indicates
@@ -96,3 +110,16 @@ memory sizes, filenames and records. The Moscow QEMU suite checks that
 a virtual host cannot start a guest. On hardware, use the demo procedure
 above, start a second machine with the same ROM and verify that input
 and pause state stay local to the selected machine.
+
+### Experimental ATAPI CD-ROM
+
+Place a sector-aligned ISO beside the guest definition using the same
+stem. For example, `alpha.uno` attaches `/home/ted/khv/alpha.iso` when
+the guest starts. The primary IDE master serves the image read-only.
+Keep the file in place while the guest runs. The device reads one
+2048-byte block at a time from Belarus.
+
+The current device handles scalar PIO and a subset of ATAPI packet
+commands including IDENTIFY PACKET DEVICE, READ CAPACITY and READ(10).
+SeaBIOS compatibility still requires string/REP port I/O, firmware
+startup validation and the remaining PC platform support.

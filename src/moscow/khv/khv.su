@@ -3,7 +3,7 @@ $include "../../petersburg/petersburg.su"
 $include "../../petersburg/manual-events.su"
 $include "device.su"
 global(_): room_list room_first room_name room_canvas room_note room_dialog
-global(_): room_id room_ram room_rom room_editing room_error room_cache room_width room_height
+global(_): room_id room_ram room_rom room_bits room_editing room_error room_cache room_width room_height
 
 room_reload(r): widget [
     list_dir(files): "/home/ted/khv"
@@ -73,9 +73,10 @@ room_draw(r): [
     khv(tree): "config" room_name
     set(spec): "Invalid device tree"
     if(_): {tree != null} [
-        at(mem): tree 1
-        at(rom): tree 2
-        concat(spec): "1 x86 vCPU   /   " mem " MiB   /   " rom
+        at(mem): tree 2
+        at(rom): tree 3
+        at(bits): tree 1
+        concat(spec): bits "-bit x86   /   1 vCPU   /   " mem " MiB   /   " rom
     ]
     canvastext(_): c 278 51 spec 0xdbe8f6
     canvasline(_): c 278 78 {w - 18} 78 0x334a60
@@ -137,9 +138,10 @@ room_save(r): widget [
     kh_name(valid): name
     if(_): {valid = false} [ settext(_): room_error "Use a short name with letters, digits, _ or -." return(r): 1 ]
     if(_): {room_editing && name != room_name} [ settext(_): room_error "Use New for another name." return(r): 1 ]
-    kh_tree(text): memory rom
+    gettext(bits): room_bits
+    kh_tree_mode(text): memory rom bits
     kh_parse(tree): text
-    if(_): {tree = null} [ settext(_): room_error "Use 1-16 MiB and a local NAME.bin file." return(r): 1 ]
+    if(_): {tree = null} [ settext(_): room_error "Use 16, 32 or 64 bits, 1-16 MiB and a local NAME.bin." return(r): 1 ]
     concat(path): "/home/ted/khv/" name ".uno"
     file_exists(exists): path
     if(_): {exists && room_editing = false} [ settext(_): room_error "Name already in use." return(r): 1 ]
@@ -158,21 +160,24 @@ room_config(r): widget [
     set(room_editing): {action = "Edit"}
     set(name): ""
     set(memory): "2"
+    set(bits): "32"
     set(rom): "demo.bin"
     if(_): room_editing [
         if(_): {room_name = ""} [ return(r): 0 ]
         set(name): room_name
         khv(tree): "config" name
-        if(_): {tree != null} [ at(memory): tree 1 at(rom): tree 2 ]
+        if(_): {tree != null} [ at(bits): tree 1 at(memory): tree 2 at(rom): tree 3 ]
     ]
-    createwindow(room_dialog): "KHV  /  Guest configuration" 460 355
+    createwindow(room_dialog): "KHV  /  Guest configuration" 460 430
     label(_): room_dialog "Guest name"
     textbox(room_id): room_dialog name
     label(_): room_dialog "Memory in MiB (1-16)"
     textbox(room_ram): room_dialog memory
     label(_): room_dialog "Boot ROM in /home/ted/khv"
     textbox(room_rom): room_dialog rom
-    label(room_error): room_dialog "32-bit x86   /   1 vCPU   /   COM1"
+    label(_): room_dialog "CPU mode (16 reset, 32 protected, 64 long)"
+    textbox(room_bits): room_dialog bits
+    label(room_error): room_dialog "1 vCPU   /   COM1"
     toolbar(bar): room_dialog
     button(save): bar "Save"
     button(cancel): bar "Cancel"

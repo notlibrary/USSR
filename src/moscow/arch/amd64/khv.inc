@@ -6,6 +6,9 @@ KHV_REGS    equ 0x13000
 KHV_OUTPUT  equ 0x13100
 KHV_LENGTH  equ 0x13080
 KHV_INPUT   equ 0x13088
+KHV_CMOS_INDEX equ 0x13089
+KHV_FIRMWARE equ 0x1308a
+KHV_CMOS    equ 0x13600
 KHV_HSAVE   equ 0x1000
 KHV_HOST    equ 0x2000
 KHV_IOPM    equ 0x3000
@@ -20,6 +23,8 @@ KHV_HSAVE_PA equ 0xc0010117
 align 8
 khv_slots: times 4 dq 0
 khv_active: dq 0
+; ModRM register number to KHV_REGS index. EAX and ESP use the VMCB.
+khv_cr0_gpr: db 0,1,2,0,0,5,3,4
 
 khv_ready: db 0
 n_k_khv: db "k_khv",0
@@ -59,6 +64,10 @@ bi_k_khv:
         je .stop
         cmp rcx, 4
         je .screen
+        cmp rcx, 6
+        je .port_value
+        cmp rcx, 7
+        je .port_reply
         cmp rcx, 5
         jne .out
         cmp esi, 3
@@ -74,6 +83,25 @@ bi_k_khv:
         pop rdx
         pop rbx
         jmp bi_int_out
+.port_value:
+        movzx eax, word [rbx+0x5f8]
+        jmp .out
+.port_reply:
+        cmp esi, 3
+        jne .out
+        cmp qword [rdi+32], T_INT
+        jne .out
+        mov rdx, [rbx+0x78]
+        mov eax, [rdi+40]
+        test dl, 0x20
+        jnz .reply_word
+        mov [rbx+0x5f8], al
+        jmp .reply_done
+.reply_word:
+        mov [rbx+0x5f8], ax
+.reply_done:
+        xor eax, eax
+        jmp .out
 .screen:
         lea rsi, [rbx+KHV_OUTPUT]
         mov ecx, [rbx+KHV_LENGTH]
@@ -143,12 +171,22 @@ bi_k_khv:
 .create:
         test rbx, rbx
         jnz .out
-        cmp esi, 4
+        cmp esi, 5
         jne .out
         cmp qword [rdi+32], T_INT
         jne .out
         cmp qword [rdi+48], T_VEC
         jne .out
+        cmp qword [rdi+64], T_INT
+        jne .out
+        mov r11, [rdi+72]
+        cmp r11, 16
+        je .valid_mode
+        cmp r11, 32
+        je .valid_mode
+        cmp r11, 64
+        jne .out
+.valid_mode:
         mov r9, [rdi+40]               ; MiB
         dec r9
         cmp r9, 16
@@ -158,11 +196,20 @@ bi_k_khv:
         mov r10, [rdi+56]
         mov rcx, [r10+VEC_COUNT]
         dec rcx
+        cmp r11, 16
+        jne .flat_size
+        cmp rcx, 262144
+        jae .out
+        jmp .rom_size_ok
+.flat_size:
         cmp rcx, 65536
         jae .out
+.rom_size_ok:
         mov rdi, [kpool]
         lea rsi, [r9+KHV_RAM+4095]
+        push r11
         call pool_alloc
+        pop r11
         test rax, rax
         jz .nomem
         mov [khv_slots+r8*8], rax
@@ -211,8 +258,12 @@ bi_k_khv:
         stosq
         add rax, 4096
         loop .pt
+        cmp r11, 16
+        je .reset
         ; Start with paging enabled. Identity map the guest with 4 KiB
         ; pages, including the ROM at 7c00. Page tables are guest RAM.
+        cmp r11, 64
+        je .long_tables
         lea rdi, [rbx+KHV_RAM+0x1000]
         mov eax, 0x20003
         lea rcx, [r9+0x3fffff]
@@ -229,7 +280,21 @@ bi_k_khv:
         stosd
         add eax, 4096
         loop .gpt
-        ; 32-bit protected mode. Flat segments, no FPU or BIOS.
+        jmp .segments
+.long_tables:
+        ; Guest PML4, PDPT and PD. Map 2 MiB pages beneath the NPT.
+        mov dword [rbx+KHV_RAM+0x1000], 0x2003
+        mov dword [rbx+KHV_RAM+0x2000], 0x3003
+        lea rdi, [rbx+KHV_RAM+0x3000]
+        lea rcx, [r9+0x1fffff]
+        shr rcx, 21
+        mov eax, 0x83
+.long_pd:
+        stosq
+        add eax, 0x200000
+        loop .long_pd
+.segments:
+        ; Flat protected or long mode. Flat segments, no FPU or BIOS.
         mov [rbx+KHV_REGS], r9          ; EBX = RAM bytes
         mov rax, 0x00cf9b000000ffff
         mov [rbx+KHV_RAM+0x508], rax
@@ -258,9 +323,85 @@ bi_k_khv:
         mov dword [rbx+0x5d8], 0x7c00
         mov rax, 0x0007040600070406
         mov [rbx+0x668], rax            ; guest PAT
+        cmp r11, 64
+        jne .copy_rom
+        mov rax, 0x00af9b000000ffff
+        mov [rbx+KHV_RAM+0x508], rax
+        mov word [rbx+0x412], 0xa9b
+        or dword [rbx+0x548], 1 << 5   ; CR4.PAE
+        or dword [rbx+0x4d0], (1 << 8) | (1 << 10) ; EFER.LME | LMA
+.copy_rom:
+        lea rdi, [rbx+KHV_RAM+0x7c00]
+        jmp .copy_setup
+.reset:
+        mov byte [rbx+KHV_FIRMWARE], 1
+        and dword [rbx], ~1           ; guest CR0 reads
+        ; SVM switches the IDTR and GDTR on guest entry and exit. Firmware
+        ; can load its own tables using the guest memory mappings.
+        and dword [rbx+12], ~((1 << 10) | (1 << 11)) ; LIDT and LGDT
+        ; Alias the last 256 KiB of the first MiB at the top of 32-bit
+        ; physical space. The reset fetch is at CS.base + IP = fffffff0.
+        lea rax, [rbx+0x14000+7]
+        mov [rbx+KHV_PDPT+3*8], rax
+        lea rax, [rbx+0x15000+7]
+        mov [rbx+0x14000+511*8], rax
+        lea rax, [rbx+KHV_RAM+0xc0000+5]
+        lea rdi, [rbx+0x15000+448*8]
+        mov ecx, 64
+.reset_alias:
+        stosq
+        add rax, 4096
+        loop .reset_alias
+%assign khv_seg 0x400
+%rep 6
+        mov word [rbx+khv_seg+2], 0x93
+        mov dword [rbx+khv_seg+4], 0xffff
+%assign khv_seg khv_seg+16
+%endrep
+        mov word [rbx+0x410], 0xf000
+        mov word [rbx+0x412], 0x9b
+        mov dword [rbx+0x418], 0xffff0000
+        mov word [rbx+0x464], 0xffff
+        mov word [rbx+0x484], 0x3ff
+        mov word [rbx+0x492], 0x8b
+        mov dword [rbx+0x4d0], 1 << 12
+        ; Apply guest paging even with PE clear. The directory preserves
+        ; the real-mode address space and redirects the reset ROM alias.
+        lea rdi, [rbx+KHV_RAM+0x1000]
+        lea rcx, [r9+0x3fffff]
+        shr rcx, 22
+        mov eax, 0x20003
+.reset_directory:
+        stosd
+        add eax, 4096
+        loop .reset_directory
+        lea rdi, [rbx+KHV_RAM+0x20000]
+        mov rcx, r9
+        shr rcx, 12
+        mov eax, 3
+.reset_pages:
+        stosd
+        add eax, 4096
+        loop .reset_pages
+        mov dword [rbx+KHV_RAM+0x1ffc], 0x24003
+        lea rdi, [rbx+KHV_RAM+0x24f00]
+        mov eax, 0xc0001
+        mov ecx, 64
+.reset_high:
+        stosd
+        add eax, 4096
+        loop .reset_high
+        mov dword [rbx+0x550], 0x1000
+        mov dword [rbx+0x558], 0xe0000010
+        mov dword [rbx+0x560], 0x400
+        mov dword [rbx+0x568], 0xffff0ff0
+        mov dword [rbx+0x570], 2
+        mov dword [rbx+0x578], 0xfff0
+        lea rdi, [rbx+KHV_RAM+0x100000]
+        sub rdi, [r10+VEC_COUNT]      ; align ROM to the reset vector
+.copy_setup:
         mov rcx, [r10+VEC_COUNT]
         mov rsi, [r10+VEC_ITEMS]
-        lea rdi, [rbx+KHV_RAM+0x7c00]
 .copy:
         mov al, [rsi+8]
         stosb
@@ -281,6 +422,8 @@ bi_k_khv:
         call khv_enter
         mov rbx, [khv_active]
         mov rax, [rbx+0x70]
+        cmp rax, 0x10                   ; MOV to CR0
+        je .firmware_cr0
         cmp rax, 0x60                   ; host interrupt
         je .yield
         cmp rax, 0x78                   ; HLT
@@ -290,17 +433,43 @@ bi_k_khv:
         mov rdx, [rbx+0x78]
         mov eax, edx
         test eax, 0x0c                 ; no strings or REP
-        jnz .fault
+        jnz .io_fault
         mov rax, [rbx+0x80]             ; IOIO next RIP
         mov [rbx+0x578], rax
         mov eax, edx
         shr eax, 16
+        cmp eax, 0x3f6
+        je .atapi
+        cmp eax, 0x1f0
+        jb .check_cmos
+        cmp eax, 0x1f7
+        jbe .atapi
+.check_cmos:
+        cmp ax, 0x92
+        je .system_control
+        cmp ax, 0x70
+        je .cmos
+        cmp ax, 0x71
+        je .cmos
         test dl, 1
         jnz .input
         cmp ax, 0x3f8
         je .output
         cmp ax, 0xe9
-        jne .fault
+        je .output
+        jmp .io_fault
+.atapi:
+        ; Forward scalar byte or word operations to the kernel device model.
+        mov ecx, edx
+        and ecx, 0x70
+        cmp ecx, 0x10
+        je .atapi_exit
+        cmp ecx, 0x20
+        jne .io_fault
+.atapi_exit:
+        and edx, 1
+        lea eax, [eax+eax+edx+0x20000]
+        jmp .finish
 .output:
         mov al, [rbx+0x5f8]
         cmp al, 13
@@ -325,11 +494,54 @@ bi_k_khv:
         inc ecx
         mov [rbx+KHV_LENGTH], ecx
         jmp .next
+.system_control:
+        ; A20 is permanently enabled in KHV's guest address map.
+        ; Port 92 is virtual: never forward a reset request to the host.
+        mov ecx, edx
+        and ecx, 0x70
+        cmp ecx, 0x10
+        jne .io_fault
+        test dl, 1
+        jnz .system_control_read
+        test byte [rbx+0x5f8], 1
+        jz .next
+        mov eax, 3                    ; guest requested reset
+        jmp .finish
+.system_control_read:
+        mov eax, 2                    ; A20 enabled, reset inactive
+        jmp .in
+.cmos:
+        ; Guest-local CMOS scratch registers. Never touch host CMOS or NMI.
+        mov ecx, edx
+        and ecx, 0x70
+        cmp ecx, 0x10                  ; IOIO byte width
+        jne .io_fault
+        movzx ecx, byte [rbx+KHV_CMOS_INDEX]
+        cmp ax, 0x70
+        jne .cmos_data
+        test dl, 1
+        jnz .cmos_index_read
+        mov al, [rbx+0x5f8]
+        and al, 0x7f
+        mov [rbx+KHV_CMOS_INDEX], al
+        jmp .next
+.cmos_index_read:
+        mov eax, ecx
+        jmp .in
+.cmos_data:
+        test dl, 1
+        jnz .cmos_read
+        mov al, [rbx+0x5f8]
+        mov [rbx+KHV_CMOS+rcx], al
+        jmp .next
+.cmos_read:
+        mov al, [rbx+KHV_CMOS+rcx]
+        jmp .in
 .input:
         cmp ax, 0x3fd
         je .lsr
         cmp ax, 0x3f8
-        jne .fault
+        jne .io_fault
         xor eax, eax
         xchg al, [rbx+KHV_INPUT]
         jmp .in
@@ -338,11 +550,11 @@ bi_k_khv:
         setne al
         or al, 0x60
 .in:
-        test dl, 0x20
+        test dl, 0x40                  ; dword input clears upper RAX
         jz .narrow
         mov qword [rbx+0x5f8], 0
 .narrow:
-        test dl, 0x10
+        test dl, 0x20                  ; word input replaces AX
         jz .byte
         mov byte [rbx+0x5f9], 0
 .byte:
@@ -358,6 +570,54 @@ bi_k_khv:
         jmp .finish
 .halt:
         mov eax, 1
+        jmp .finish
+.firmware_cr0:
+        cmp byte [rbx+KHV_FIRMWARE], 1
+        jne .fault
+        ; Only inspect bytes in the firmware's fixed identity mappings.
+        ; CR3 and CR4 writes are intercepted, so these cannot be remapped.
+        mov rcx, [rbx+0x418]           ; CS.base
+        add rcx, [rbx+0x578]           ; RIP
+        mov eax, 0xfffc0000
+        cmp rcx, rax
+        jb .cr0_low
+        mov eax, 0xfffffffd
+        cmp rcx, rax
+        ja .fault
+        mov eax, 0xfff00000
+        sub rcx, rax
+.cr0_low:
+        cmp rcx, 0xffffd
+        ja .fault
+        lea rsi, [rbx+KHV_RAM+rcx]
+        cmp word [rsi], 0x220f
+        jne .fault
+        movzx ecx, byte [rsi+2]
+        sub ecx, 0xc0                  ; register form, CR0 only
+        cmp ecx, 7
+        ja .fault
+        mov rax, [rbx+0x5f8]           ; EAX
+        test ecx, ecx
+        jz .cr0_apply
+        cmp ecx, 4
+        je .cr0_esp
+        movzx ecx, byte [khv_cr0_gpr+rcx]
+        mov rax, [rbx+KHV_REGS+rcx*8]
+        jmp .cr0_apply
+.cr0_esp:
+        mov rax, [rbx+0x5d8]
+.cr0_apply:
+        ; Virtualize only PE here. Paging must stay enabled and the other
+        ; CR0 flags stay at their KHV reset settings.
+        and eax, 1
+        and byte [rbx+0x558], 0xfe
+        or [rbx+0x558], al
+        add qword [rbx+0x578], 3
+        jmp .next
+.io_fault:
+        mov eax, [rbx+0x78]
+        shr eax, 16
+        add eax, 0x10000
         jmp .finish
 .fault:
         movzx eax, word [rbx+0x70]

@@ -1,12 +1,15 @@
 $include "device.su"
+$include "iso.su"
+$include "atapi.su"
 
-global(_): kh_host kh_names kh_tasks kh_status
+global(_): kh_host kh_names kh_tasks kh_status kh_discs
 
 kh_init(r): [
     k_khv(kh_host): 0 0
     btree(kh_names):
     btree(kh_tasks):
     btree(kh_status):
+    btree(kh_discs):
     if(_): {kh_host = 1} [ print(_): "KHV: AMD SVM with nested paging" ]
 ]
 
@@ -30,7 +33,25 @@ sys_khv_tick(r): args [
     if(_): {state = "paused"} [ return(r): 2 ]
     if(_): {state != "running"} [ return(r): -1 ]
     k_khv(r): 2 slot
+    if(_): {r >= 0x20000} [
+        set(port): {(r - 0x20000) >> 1}
+        set(input): {(r & 1) != 0}
+        btget(cd): kh_discs slot
+        set(value): 0
+        if(_): {cd != null} [
+            k_khv(out): 6 slot
+            kh_cd_io(value): cd port input out
+        ]
+        if(_): input [ k_khv(_): 7 slot value ]
+        set(r): 0
+    ]
     if(_): {r = 1} [ btput(_): kh_status slot "halted" ]
+    elif(_): {r = 3} [ btput(_): kh_status slot "reset requested" ]
+    elif(_): {r >= 65536} [
+        encode(port): {r - 65536}
+        concat(msg): "Unhandled guest I/O port " port
+        btput(_): kh_status slot msg
+    ]
     elif(_): {r != 0} [
         encode(code): {r - 256}
         concat(msg): "SVM exit " code
@@ -60,16 +81,39 @@ kh_start(r): slot name [
     kh_config(tree): name
     if(_): {tree = null} [ return(r): "invalid device tree" ]
     mo_fs(fs):
-    at(mib): tree 1
+    at(mib): tree 2
     str_to_int(size): mib 10
-    at(file): tree 2
+    at(file): tree 3
     concat(rom): "/home/ted/khv/" file
-    kh_file(ok): fs rom 65536
-    if(_): {ok = false} [ return(r): "need a boot ROM of 1 to 65536 bytes" ]
+    at(mode): tree 1
+    str_to_int(bits): mode 10
+    set(limit): 65536
+    if(_): {bits = 16} [ set(limit): 262144 ]
+    kh_file(ok): fs rom limit
+    if(_): {ok = false} [ return(r): "missing or oversized boot ROM" ]
     bl_read_bytes(bytes): fs rom
     bl_read_bytes(worker): fs "/bin/khv-vcpu.ru"
     if(_): {worker = null || bytes = null} [ return(r): "cannot load vCPU or ROM" ]
-    k_khv(rc): 1 slot size bytes
+    if(_): {bits = 16} [
+        len(length): bytes
+        if(_): {length != 65536 && length != 131072 && length != 262144} [
+            return(r): "reset mode requires a 64, 128 or 256 KiB ROM"
+        ]
+    ]
+    concat(path): "/home/ted/khv/" name ".iso"
+    bl_get(media): fs path
+    set(cd): null
+    if(_): {media != null} [
+        at(kind): media 0
+        at(length): media 1
+        if(_): {kind != "f" || length < 2048 || length % 2048 != 0} [
+            return(r): "ISO must contain whole 2048-byte sectors"
+        ]
+        btree(cd):
+        btput(_): cd "path" path
+        btput(_): cd "blocks" {length >> 11}
+    ]
+    k_khv(rc): 1 slot size bytes bits
     if(_): {rc != 0} [ return(r): "cannot reserve guest memory" ]
     vec(argv): ""
     concat(label): "khv:" name
@@ -78,6 +122,7 @@ kh_start(r): slot name [
         k_khv(_): 3 slot
         return(r): "cannot create vCPU"
     ]
+    btput(_): kh_discs slot cd
     btput(_): kh_names slot name
     btput(_): kh_tasks id slot
     btput(_): kh_status slot "running"
@@ -107,6 +152,15 @@ sys_khv(r): args [
     if(_): {action = "host"} [ return(r): kh_host ]
     if(_): {kh_host != 1} [ return(r): "requires bare-metal Moscow with AMD-V and NPT" ]
     if(_): {mo_role != "ted"} [ return(r): "master admin required" ]
+    if(_): {action = "inspect-iso" && n = 2} [
+        at(path): args 1
+        typeof(kind): path
+        if(_): {kind != "string"} [ return(r): "expected ISO path" ]
+        mo_fs(fs):
+        if(_): {fs = null} [ return(r): "no disk" ]
+        kh_iso_boot(r): fs path
+        return(r): r
+    ]
     if(_): {n < 2} [ return(r): "expected guest name" ]
     at(name): args 1
     typeof(t): name
@@ -148,6 +202,7 @@ sys_khv(r): args [
             set(i): {i + 1}
         ]
         k_khv(_): 3 slot
+        btdel(_): kh_discs slot
         btput(_): kh_names slot null
         btput(_): kh_status slot null
         return(r): "stopped"
