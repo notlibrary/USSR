@@ -1543,8 +1543,14 @@ km_moscow_apps(r): root [
     make_dir(_): apps
     str_split(commands): "kazan|tatarstan|siberia|novosibirsk|sochi" "|"
     str_split(labels): "Web Browser|Mail Client|Spreadsheet|WordPad|Preferans" "|"
+    getenv(khv_host): "USSR_KHV_HOST"
+    if(_): {khv_host = "1"} [
+        push(_): commands "khv"
+        push(_): labels "KHV Control Room"
+    ]
+    len(app_count): commands
     set(i): 0
-    while(_): {i < 5} [
+    while(_): {i < app_count} [
         at(command): commands i
         at(label): labels i
         concat(binary): "/bin/" command ".ru"

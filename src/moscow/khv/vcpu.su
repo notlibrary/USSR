@@ -1,0 +1,9 @@
+init(r): argc argv [
+    while(_): true [
+        khv_tick(rc):
+        if(_): {rc = 2} [ sleep(_): 50 ]
+        elif(_): {rc = 0} [ sleep(_): 1 ]
+        else(_): [ break(_): ]
+    ]
+    set(r): 0
+]

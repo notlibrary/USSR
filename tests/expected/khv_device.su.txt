@@ -1,0 +1,5 @@
+PASS KHV device trees
+
+--- stderr ---
+
+--- exit 0 ---

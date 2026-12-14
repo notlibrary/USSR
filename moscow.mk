@@ -159,7 +159,7 @@ $(OUT)/xhci.bin: $(OUT)/xhci.o $(ARCH)/xhci.ld
 CHINA := $(ROOT)/src/china
 SU_SRC := $(filter-out $(CHINA)/%,$(wildcard $(ROOT)/src/*.su $(ROOT)/src/*/*.su $(ROOT)/src/*/*/*.su))
 BOOT_FILES := ussr_rt.bin moscow.ru russia.ru rush.ru
-NATIVE_RU := install stalin belarus kal tula novosibirsk siberia kazan tatarstan sochi lenin ver round_deploy
+NATIVE_RU := install stalin belarus kal tula novosibirsk siberia kazan tatarstan sochi lenin ver round_deploy khv khv-vcpu
 RUSSIA_RU := Mbl Mbltishi kremlin
 CHINA_RU := china $(basename $(notdir $(wildcard $(CHINA)/*/*.su)))
 BIN_RU := $(NATIVE_RU) $(RUSSIA_RU) $(CHINA_RU)
@@ -180,6 +180,18 @@ $(OUT)/moscow.ru $(OUT)/install.ru: $(OUT)/%.ru: $(SU_SRC) $(USSR)
 $(OUT)/russia.ru $(OUT)/stalin.ru $(OUT)/belarus.ru $(OUT)/tula.ru $(OUT)/novosibirsk.ru $(OUT)/siberia.ru $(OUT)/kazan.ru $(OUT)/tatarstan.ru $(OUT)/lenin.ru: $(OUT)/%.ru: $(SU_SRC) $(USSR)
 	mkdir -p $(OUT)
 	cd $(ROOT)/src/$* && $(RUN_USSR) -c $*.su $@
+
+$(OUT)/khv.ru: $(HERE)/khv/khv.su $(SU_SRC) $(USSR)
+	mkdir -p $(OUT)
+	$(RUN_USSR) -c $< $@
+
+$(OUT)/khv-vcpu.ru: $(HERE)/khv/vcpu.su $(USSR)
+	mkdir -p $(OUT)
+	$(RUN_USSR) -c $< $@
+
+$(OUT)/khv-demo.bin: $(HERE)/khv/demo.nasm
+	mkdir -p $(OUT)
+	$(NASM) -f bin $< -o $@
 
 $(OUT)/round.ru: $(SU_SRC)
 
@@ -486,7 +498,7 @@ endif
 
 ROUND_STATIC := $(addprefix $(ROOT)/src/novgorod/static/,novgorod.css novgorod.js)
 
-$(IMG): $(OUT)/moscow.img $(ROUND_STATIC) $(addprefix $(OUT)/,$(addsuffix .ru,$(BIN_RU))) $(LIBS) $(PROGS) \
+$(IMG): $(OUT)/moscow.img $(OUT)/khv-demo.bin $(ROUND_STATIC) $(addprefix $(OUT)/,$(addsuffix .ru,$(BIN_RU))) $(LIBS) $(PROGS) \
 		$(addprefix $(OUT)/,$(addsuffix .ru,$(DAEMON_RU))) $(OUT)/murmansk.rules $(HERE)/daemons/daemons.conf \
 		$(HERE)/daemons/crontab.su $(LIST) $(CERTS) $(FONT_FILES) FORCE
 	rm -f $@
@@ -505,6 +517,7 @@ $(IMG): $(OUT)/moscow.img $(ROUND_STATIC) $(addprefix $(OUT)/,$(addsuffix .ru,$(
 	$(BELARUS) write $@ /etc/motd "$(MOTD)"
 	$(BELARUS) put $@ $(ROOT)/LICENSE /etc/LICENSE
 	$(BELARUS) put $@ $(OUT)/murmansk.rules /etc/murmansk.rules
+	$(BELARUS) put $@ $(OUT)/khv-demo.bin /bin/khv-demo.bin
 	$(BELARUS) put $@ $(HERE)/daemons/daemons.conf /etc/daemons.conf
 	$(BELARUS) put $@ $(HERE)/daemons/crontab.su /etc/crontab.su
 	for f in $(ROUND_STATIC); do $(BELARUS) put $@ $$f /etc/round/static/$${f##*/} || exit; done
@@ -557,6 +570,7 @@ $(ISO): $(IMG) $(ISO_EFI) FORCE
 	cp $(ROOT)/LICENSE $(STAGE)/etc/LICENSE
 	printf '%s' "screen=1024x768" >$(STAGE)/etc/gui.conf
 	cp $(OUT)/murmansk.rules $(STAGE)/etc/murmansk.rules
+	cp $(OUT)/khv-demo.bin $(STAGE)/bin/
 	cp $(HERE)/daemons/daemons.conf $(STAGE)/etc/daemons.conf
 	cp $(HERE)/daemons/crontab.su $(STAGE)/etc/crontab.su
 	mkdir -p $(STAGE)/bin/daemons $(STAGE)/etc/round/static

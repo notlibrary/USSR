@@ -66,6 +66,8 @@ ACCEL = None            # --accel: QEMU's -accel (whpx, kvm), else TCG
 
 # Each command and the expected output from Rush on Moscow.
 CHECKS = [
+    ('khv(kh): "host" print(_): kh', r"-[123]"),
+    ('khv(kh): "start" "demo" print(_): kh', r"requires bare-metal Moscow with AMD-V and NPT"),
     ('print(_): "hello, Moscow"', r"hello, Moscow"),
     ("foo(r): x [ set(r): {x * x} ]", r""),
     ("foo(z): 7", r""),

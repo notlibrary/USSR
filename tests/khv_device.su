@@ -1,0 +1,34 @@
+$include "../src/moscow/khv/device.su"
+
+# Independent UNO decoding verifies the actual on-disk schema.
+struct(CPU): "cores:number" "bits:number"
+struct(RAM): "mib:number"
+struct(ROM): "file:string"
+struct(UART): "port:number"
+struct(KHV): "cpu:CPU" "ram:RAM" "boot:ROM" "serial:UART"
+
+kh_tree(text): "16" "boot_2.bin"
+decode(tree): text
+encode(roundtrip): tree
+if(_): {roundtrip != text} [ fail(_): "not canonical UNO" ]
+kh_parse(fields): text
+at(size): fields 1
+at(file): fields 2
+if(_): {size != "16" || file != "boot_2.bin"} [ fail(_): "invalid fields" ]
+kh_tree(text): "1" "demo.bin"
+kh_parse(fields): text
+if(_): {fields = null} [ fail(_): "minimum memory" ]
+kh_tree(text): "17" "demo.bin"
+kh_parse(fields): text
+if(_): {fields != null} [ fail(_): "oversized RAM" ]
+kh_tree(text): "0" "demo.bin"
+kh_parse(fields): text
+if(_): {fields != null} [ fail(_): "zero RAM" ]
+kh_tree(text): "4" "../outside.bin"
+kh_parse(fields): text
+if(_): {fields != null} [ fail(_): "parent directory" ]
+kh_parse(fields): "KHV{cpu=oops}"
+if(_): {fields != null} [ fail(_): "malformed UNO" ]
+kh_name(ok): "../bad"
+if(_): ok [ fail(_): "invalid machine name" ]
+print(_): "PASS KHV device trees"
