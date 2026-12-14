@@ -1349,3 +1349,9 @@ let's make bftpd(best file transfer protocol daemon)
 and SCP for kaliningrad using kal --scp option
 utilizing ssh connection to copy files Secure Copy Protocol
 Also add cal program to china which shows calendar for current month in console
+
+Let's make KHV kernel hypervisor type 1.5(runs inside host kernel as it part) 
+and it's GUI control room where you can configure and run guests
+KHV runs only when moscow runs bare metal it's virtual machines device trees described with
+the .uno files inside /home/ted/khv 1 .uno file per virtual machine
+Control room ran by first kernel that is bare metal
