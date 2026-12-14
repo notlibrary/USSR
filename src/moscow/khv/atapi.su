@@ -1,0 +1,135 @@
+# Primary master ATAPI, polled PIO. The backing file is read in 2048-byte blocks.
+kh_cd_data(r): cd data [
+    btput(_): cd "data" data
+    btput(_): cd "index" 0
+    btput(_): cd "reason" 2
+    btput(_): cd "status" 0x48
+]
+
+kh_cd_done(r): cd status [
+    btput(_): cd "status" status
+    btput(_): cd "reason" 3
+    btput(_): cd "pack" null
+    btput(_): cd "data" null
+    btput(_): cd "left" 0
+]
+
+kh_cd_block(r): cd [
+    btget(lba): cd "lba"
+    btget(left): cd "left"
+    mo_fs(fs):
+    btget(path): cd "path"
+    bl_pread(data): fs path {lba * 2048} 2048
+    if(_): {data = null} [ kh_cd_done(_): cd 0x41 return(r): 0 ]
+    btput(_): cd "left" {left - 1}
+    btput(_): cd "lba" {lba + 1}
+    kh_cd_data(_): cd data
+]
+
+kh_cd_packet(r): cd packet [
+    at(op): packet 0
+    kh_cd_done(_): cd 0x40
+    if(_): {op = 0 || op = 0x1b || op = 0x1e} [ return(r): 0 ]
+    btget(blocks): cd "blocks"
+    if(_): {op = 0x25} [
+        vec(data): ""
+        set(last): {blocks - 1}
+        push(_): data {(last >> 24) & 255}
+        push(_): data {(last >> 16) & 255}
+        push(_): data {(last >> 8) & 255}
+        push(_): data {last & 255}
+        push(_): data 0
+        push(_): data 0
+        push(_): data 8
+        push(_): data 0
+        kh_cd_data(_): cd data
+        return(r): 0
+    ]
+    if(_): {op = 0x28} [
+        set(lba): 0
+        set(i): 2
+        while(_): {i < 6} [
+            at(b): packet i
+            set(lba): {lba * 256 + b}
+            set(i): {i + 1}
+        ]
+        at(high): packet 7
+        at(low): packet 8
+        set(count): {high * 256 + low}
+        if(_): {count = 0} [ return(r): 0 ]
+        if(_): {lba + count <= blocks} [
+            btput(_): cd "lba" lba
+            btput(_): cd "left" count
+            kh_cd_block(_): cd
+            return(r): 0
+        ]
+    ]
+    kh_cd_done(_): cd 0x41
+]
+
+kh_cd_io(r): cd port input value [
+    set(r): 0
+    btget(slave): cd "slave" false
+    if(_): {input = false && port = 0x1f6} [
+        btput(_): cd "slave" {(value & 16) != 0}
+        return(r): 0
+    ]
+    if(_): {input = false && port = 0x3f6} [
+        if(_): {(value & 4) != 0} [ kh_cd_done(_): cd 0x40 ]
+        return(r): 0
+    ]
+    if(_): slave [ return(r): 0 ]
+    btget(status): cd "status" 0x40
+    btget(data): cd "data"
+    if(_): input [
+        if(_): {port = 0x1f7 || port = 0x3f6} [ return(r): status ]
+        if(_): {port = 0x1f2} [ btget(r): cd "reason" 1 return(r): r ]
+        if(_): {port = 0x1f1 && status = 0x41} [ return(r): 4 ]
+        if(_): {port = 0x1f3 && data = null} [ return(r): 1 ]
+        if(_): {port = 0x1f4 || port = 0x1f5} [
+            if(_): {data = null && port = 0x1f4} [ return(r): 0x14 ]
+            if(_): {data = null} [ return(r): 0xeb ]
+            len(n): data
+            if(_): {port = 0x1f4} [ return(r): {n & 255} ]
+            return(r): {n >> 8}
+        ]
+        if(_): {port != 0x1f0 || data = null} [ return(r): 0 ]
+        btget(i): cd "index"
+        bl_le(r): data i 2
+        len(n): data
+        if(_): {i + 2 < n} [ btput(_): cd "index" {i + 2} return(r): r ]
+        btget(left): cd "left" 0
+        if(_): {left > 0} [ kh_cd_block(_): cd ]
+        else(_): [ kh_cd_done(_): cd 0x40 ]
+        return(r): r
+    ]
+    if(_): {port = 0x1f7} [
+        kh_cd_done(_): cd 0x40
+        if(_): {value = 0xa0} [
+            vec(packet): ""
+            btput(_): cd "pack" packet
+            btput(_): cd "reason" 1
+            btput(_): cd "status" 0x48
+        ]
+        elif(_): {value = 0xa1} [
+            vec(identify): ""
+            push(_): identify 0x80
+            push(_): identify 0x85
+            set(i): 2
+            while(_): {i < 512} [
+                push(_): identify 0
+                set(i): {i + 1}
+            ]
+            kh_cd_data(_): cd identify
+        ]
+        elif(_): {value != 8} [ kh_cd_done(_): cd 0x41 ]
+        return(r): 0
+    ]
+    btget(packet): cd "pack"
+    if(_): {port = 0x1f0 && packet != null} [
+        push(_): packet {value & 255}
+        push(_): packet {(value >> 8) & 255}
+        len(n): packet
+        if(_): {n = 12} [ kh_cd_packet(_): cd packet ]
+    ]
+]

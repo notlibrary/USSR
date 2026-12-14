@@ -105,3 +105,16 @@ memory sizes, filenames and records. The Moscow QEMU suite checks that
 a virtual host cannot start a guest. On hardware, use the demo procedure
 above, start a second machine with the same ROM and verify that input
 and pause state stay local to the selected machine.
+
+### Experimental ATAPI CD-ROM
+
+Place a sector-aligned ISO beside the guest definition using the same
+stem. For example, `alpha.uno` attaches `/home/ted/khv/alpha.iso` when
+the guest starts. The primary IDE master serves the image read-only.
+Keep the file in place while the guest runs. The device reads one
+2048-byte block at a time from Belarus.
+
+The current device handles scalar PIO and a subset of ATAPI packet
+commands including IDENTIFY PACKET DEVICE, READ CAPACITY and READ(10).
+SeaBIOS compatibility still requires string/REP port I/O, firmware
+startup validation and the remaining PC platform support.

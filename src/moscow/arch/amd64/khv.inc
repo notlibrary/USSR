@@ -61,6 +61,10 @@ bi_k_khv:
         je .stop
         cmp rcx, 4
         je .screen
+        cmp rcx, 6
+        je .port_value
+        cmp rcx, 7
+        je .port_reply
         cmp rcx, 5
         jne .out
         cmp esi, 3
@@ -76,6 +80,25 @@ bi_k_khv:
         pop rdx
         pop rbx
         jmp bi_int_out
+.port_value:
+        movzx eax, word [rbx+0x5f8]
+        jmp .out
+.port_reply:
+        cmp esi, 3
+        jne .out
+        cmp qword [rdi+32], T_INT
+        jne .out
+        mov rdx, [rbx+0x78]
+        mov eax, [rdi+40]
+        test dl, 0x20
+        jnz .reply_word
+        mov [rbx+0x5f8], al
+        jmp .reply_done
+.reply_word:
+        mov [rbx+0x5f8], ax
+.reply_done:
+        xor eax, eax
+        jmp .out
 .screen:
         lea rsi, [rbx+KHV_OUTPUT]
         mov ecx, [rbx+KHV_LENGTH]
@@ -371,6 +394,13 @@ bi_k_khv:
         mov [rbx+0x578], rax
         mov eax, edx
         shr eax, 16
+        cmp eax, 0x3f6
+        je .atapi
+        cmp eax, 0x1f0
+        jb .check_cmos
+        cmp eax, 0x1f7
+        jbe .atapi
+.check_cmos:
         cmp ax, 0x70
         je .cmos
         cmp ax, 0x71
@@ -380,7 +410,20 @@ bi_k_khv:
         cmp ax, 0x3f8
         je .output
         cmp ax, 0xe9
+        je .output
+        jmp .io_fault
+.atapi:
+        ; Forward scalar byte or word operations to the kernel device model.
+        mov ecx, edx
+        and ecx, 0x70
+        cmp ecx, 0x10
+        je .atapi_exit
+        cmp ecx, 0x20
         jne .io_fault
+.atapi_exit:
+        and edx, 1
+        lea eax, [eax+eax+edx+0x20000]
+        jmp .finish
 .output:
         mov al, [rbx+0x5f8]
         cmp al, 13
