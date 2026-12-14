@@ -84,6 +84,22 @@ kh_start(r): slot name [
     set(r): "running"
 ]
 
+# Rush shortcut. Launch a separate window and leave the shell available.
+sys_kvh(r): args [
+    len(n): args
+    if(_): {n != 0} [ print(_): "usage: kvh(_):" return(r): -1 ]
+    if(_): {kh_host != 1} [
+        print(_): "KHV needs bare-metal Moscow with AMD-V and nested paging."
+        return(r): -1
+    ]
+    if(_): {mo_role != "ted"} [ print(_): "kvh: master admin required" return(r): -1 ]
+    if(_): {gui_lib = null} [ print(_): "kvh: Petersburg unavailable" return(r): -1 ]
+    vec(room): ""
+    push(_): room "/bin/khv.ru"
+    sys_launch(r): room
+    if(_): {r != 0} [ print(_): "kvh: could not launch /bin/khv.ru" ]
+]
+
 sys_khv(r): args [
     len(n): args
     if(_): {n < 1} [ return(r): "expected an action" ]

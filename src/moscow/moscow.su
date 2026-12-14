@@ -1473,6 +1473,7 @@ sys_help(r): a [
     print(_): "  open_file(h): path mode read_line(s): h write_file(n): h text close_file(r): h"
     print(_): "  install(status):        install USSR onto another disk"
     print(_): "  daemon(r): \"name start|stop|restart|status\""
+    print(_): "  kvh(_):                 KHV Control Room on bare-metal AMD SVM hosts"
     print(_): "  spawn(id): name ...     the program as a task of its own, next to the shell"
     print(_): "  tasks(_):  kill(r): id  wait(status): id   the tasks, ending one, its end"
     print(_): "  fg(status): id          the console to a task (Ctrl-C ends it, Ctrl-Z: back)"
@@ -1489,6 +1490,7 @@ sys_help(r): a [
 
 mo_syscalls(r): [
     kh_init(_):
+    k_syscall(_): "kvh" "sys_kvh"
     k_syscall(_): "khv" "sys_khv"
     k_syscall(_): "khv_tick" "sys_khv_tick"
     set(r): 0

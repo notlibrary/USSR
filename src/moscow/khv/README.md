@@ -12,8 +12,9 @@ and still needs validation on physical AMD hardware.
 1. Build the Moscow disk with `make -f moscow.mk img`. Use a writable
    installation for persistent configurations. Enable AMD SVM in firmware.
 2. Sign in as the master admin on a machine with AMD-V and nested paging.
-   Moscow starts the Control Room with the desktop. To reopen it, use
-   **Apps → KHV Control Room** or enter `run(_): "khv"` in Rush.
+   Moscow starts the Control Room with the desktop. To reopen it, double-click
+   **KHV Control Room** on the Kremlin desktop or enter `kvh(_):` in Rush.
+   The Apps folder shortcut and `run(_): "khv"` also work.
 3. Choose **New**, enter a name such as `alpha`, keep the default 2 MiB and
    `demo.bin`, then choose **Save**. The Control Room copies the bundled
    serial echo ROM into the private directory on first use.
@@ -27,6 +28,8 @@ CPU independently of the shortcut and environment. It rejects a reported
 hypervisor, an existing SVM owner, missing AMD SVM or NPT, and firmware
 disablement. CPUID cannot prove physical ownership if a hypervisor hides
 itself. There is no nested mode or user override.
+
+![KHV shortcut and Control Room on the Kremlin desktop in the SVM test build](../../../docs/images/khv-desktop.png)
 
 ## Device tree
 
