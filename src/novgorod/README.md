@@ -48,7 +48,8 @@ ussr src/novgorod/novgorod.su --host 0.0.0.0 --port 443 --cert forum.p12 --secre
 
 ## Deploying ROUND at /board
 
-[deploy/](deploy/) builds `ROUND.ru` and installs `round.service` with
+On Moscow, run `round_deploy(_):` for standalone HTTPS with Dubna KV.
+On Ubuntu, [deploy/](deploy/) builds `ROUND.ru` and installs `round.service` with
 PostgreSQL storage and direct HTTPS using existing Certbot certificates.
 See [deploy/README.md](deploy/README.md).
 

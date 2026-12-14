@@ -1296,6 +1296,7 @@ mo_task_ended(r): a [
     set(r): 0
     mo_arg(id): a 0 -1
     if(_): {id <= 0} [ return(r): r ]
+    if(_): {id = mo_round_task} [ set(mo_round_task): null ]
     net_drop(_): id 0
     tls_drop(_): id 0
     gui_drop(_): id 0

@@ -1,6 +1,18 @@
 $include "accounts_db.su"
 
-global(_): mo_user mo_role
+global(_): mo_user mo_role mo_round_task
+
+# The managed service must read and commit posts even at the login prompt.
+# Grant only its own data directory, independently of the console account.
+account_round_data(r): path [
+    set(r): false
+    if(_): {mo_round_task = null} [ return(r): false ]
+    k_task(id):
+    if(_): {id != mo_round_task} [ return(r): false ]
+    bl_clean(p): path
+    if(_): {p = "/var/round"} [ return(r): true ]
+    str_starts(r): p "/var/round/"
+]
 
 # Ordinary sessions can work under /home and /tmp. Normalize the
 # path before authorizing it so parent components cannot escape.
@@ -30,6 +42,8 @@ account_bits(r): fs path mask [
 ]
 
 account_access(r): fs path mask [
+    account_round_data(service): path
+    if(_): service [ return(r): true ]
     set(r): true
     if(_): {mo_role = "ted"} [ return(r): r ]
     bl_clean(p): path
@@ -44,6 +58,8 @@ account_access(r): fs path mask [
 # For existing content check its write bit; creating or changing a name
 # requires write and search access on the nearest existing parent.
 account_mutate(r): fs path entry [
+    account_round_data(service): path
+    if(_): service [ return(r): true ]
     account_write_allowed(r): path
     if(_): {r = false || mo_role = "ted"} [ return(r): r ]
     bl_clean(p): path
