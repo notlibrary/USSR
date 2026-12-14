@@ -159,11 +159,11 @@ $(OUT)/xhci.bin: $(OUT)/xhci.o $(ARCH)/xhci.ld
 CHINA := $(ROOT)/src/china
 SU_SRC := $(filter-out $(CHINA)/%,$(wildcard $(ROOT)/src/*.su $(ROOT)/src/*/*.su $(ROOT)/src/*/*/*.su))
 BOOT_FILES := ussr_rt.bin moscow.ru russia.ru rush.ru
-NATIVE_RU := install stalin belarus kal tula novosibirsk siberia kazan tatarstan sochi lenin ver
+NATIVE_RU := install stalin belarus kal tula novosibirsk siberia kazan tatarstan sochi lenin ver round_deploy
 RUSSIA_RU := Mbl Mbltishi kremlin
 CHINA_RU := china $(basename $(notdir $(wildcard $(CHINA)/*/*.su)))
 BIN_RU := $(NATIVE_RU) $(RUSSIA_RU) $(CHINA_RU)
-DAEMON_RU := crond ntpd dnsd
+DAEMON_RU := crond ntpd dnsd round
 DAEMON_NATIVE := sshd smtpd bftpd
 
 $(OUT)/boot.bin: $(ARCH_SRC)
@@ -180,6 +180,12 @@ $(OUT)/moscow.ru $(OUT)/install.ru: $(OUT)/%.ru: $(SU_SRC) $(USSR)
 $(OUT)/russia.ru $(OUT)/stalin.ru $(OUT)/belarus.ru $(OUT)/tula.ru $(OUT)/novosibirsk.ru $(OUT)/siberia.ru $(OUT)/kazan.ru $(OUT)/tatarstan.ru $(OUT)/lenin.ru: $(OUT)/%.ru: $(SU_SRC) $(USSR)
 	mkdir -p $(OUT)
 	cd $(ROOT)/src/$* && $(RUN_USSR) -c $*.su $@
+
+$(OUT)/round.ru: $(SU_SRC)
+
+$(OUT)/round_deploy.ru: $(ROOT)/src/novgorod/deploy/round_deploy.su $(SU_SRC) $(USSR)
+	mkdir -p $(OUT)
+	$(RUN_USSR) -c $< $@
 
 $(OUT)/ver.ru: $(SU_SRC) $(USSR)
 	mkdir -p $(OUT)
@@ -478,7 +484,9 @@ certs:
 	    echo "moscow.mk: no /etc/ssl/certs.pem" >&2
 endif
 
-$(IMG): $(OUT)/moscow.img $(addprefix $(OUT)/,$(addsuffix .ru,$(BIN_RU))) $(LIBS) $(PROGS) \
+ROUND_STATIC := $(addprefix $(ROOT)/src/novgorod/static/,novgorod.css novgorod.js)
+
+$(IMG): $(OUT)/moscow.img $(ROUND_STATIC) $(addprefix $(OUT)/,$(addsuffix .ru,$(BIN_RU))) $(LIBS) $(PROGS) \
 		$(addprefix $(OUT)/,$(addsuffix .ru,$(DAEMON_RU))) $(OUT)/murmansk.rules $(HERE)/daemons/daemons.conf \
 		$(HERE)/daemons/crontab.su $(LIST) $(CERTS) $(FONT_FILES) FORCE
 	rm -f $@
@@ -499,6 +507,7 @@ $(IMG): $(OUT)/moscow.img $(addprefix $(OUT)/,$(addsuffix .ru,$(BIN_RU))) $(LIBS
 	$(BELARUS) put $@ $(OUT)/murmansk.rules /etc/murmansk.rules
 	$(BELARUS) put $@ $(HERE)/daemons/daemons.conf /etc/daemons.conf
 	$(BELARUS) put $@ $(HERE)/daemons/crontab.su /etc/crontab.su
+	for f in $(ROUND_STATIC); do $(BELARUS) put $@ $$f /etc/round/static/$${f##*/} || exit; done
 	for f in $(DAEMON_RU); do $(BELARUS) put $@ $(OUT)/$$f.ru /bin/daemons/$$f.ru || exit; done
 # Petersburg's screen (gui.su); an installed system adds desktop=on
 	$(BELARUS) write $@ /etc/gui.conf "screen=1024x768"
@@ -550,7 +559,8 @@ $(ISO): $(IMG) $(ISO_EFI) FORCE
 	cp $(OUT)/murmansk.rules $(STAGE)/etc/murmansk.rules
 	cp $(HERE)/daemons/daemons.conf $(STAGE)/etc/daemons.conf
 	cp $(HERE)/daemons/crontab.su $(STAGE)/etc/crontab.su
-	mkdir -p $(STAGE)/bin/daemons
+	mkdir -p $(STAGE)/bin/daemons $(STAGE)/etc/round/static
+	cp $(ROUND_STATIC) $(STAGE)/etc/round/static/
 	for f in $(DAEMON_RU); do cp $(OUT)/$$f.ru $(STAGE)/bin/daemons/$$f.ru || exit; done
 	for f in $(DAEMON_NATIVE); do \
 	    if [ -f $(NATIVE)/$$f ]; then cp $(NATIVE)/$$f $(STAGE)/bin/daemons/$$f || exit; fi; \

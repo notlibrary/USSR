@@ -720,9 +720,13 @@ uk_connection(result): client tls [
     _uk_setting(max_requests): uk_max_requests 100
     _uk_setting(htimeout): uk_header_timeout 0
     _uk_setting(itimeout): uk_idle_timeout 5
+$ifdef MOSCOW_ROUND
+    # Moscow sockets are already nonblocking.
+$else
     if(_): {htimeout > 0 || (keepalive && itimeout > 0)} [
         socket_nonblocking(_): client
     ]
+$endif
     set(buf): ""
     set(served): 0
     set(go): true

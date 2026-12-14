@@ -1,0 +1,107 @@
+# Run on Moscow as ted. Optional arguments: port and directory below /home/ted.
+$include "moscow.su"
+
+round_pair(r): pairs cert key [
+    file_exists(a): cert
+    file_exists(b): key
+    if(_): {a && b} [
+        vec(pair): ""
+        push(_): pair cert
+        push(_): pair key
+        btput(_): pairs cert pair
+    ]
+]
+
+round_search(r): pairs dir depth [
+    list_dir(files): dir
+    if(_): {files = null} [ return(r): 0 ]
+    concat(prefix): dir "/"
+    concat(chain): prefix "fullchain.pem"
+    concat(key): prefix "privkey.pem"
+    round_pair(_): pairs chain key
+    file_exists(full): chain
+    if(_): {full = false} [
+        concat(cert): prefix "cert.pem"
+        round_pair(_): pairs cert key
+    ]
+    len(n): files
+    set(i): 0
+    while(_): {i < n} [
+        at(name): files i
+        set(i): {i + 1}
+        re_test(safe): "^[a-zA-Z0-9_.-]+/?$" name
+        if(_): {safe = false || name = "../" || name = "./"} [ continue(_): ]
+        concat(path): prefix name
+        str_ends(sub): name "/"
+        len(width): path
+        if(_): {sub && depth < 2} [
+            slice(child): path 0 {width - 1}
+            round_search(_): pairs child {depth + 1}
+        ]
+        str_ends(crt): name ".crt"
+        str_ends(pem): name ".pem"
+        if(_): {crt || pem} [
+            slice(stem): path 0 {width - 4}
+            concat(key): stem ".key"
+            round_pair(_): pairs path key
+            if(_): {name = "cert.pem" && full = false} [
+                concat(key): prefix "key.pem"
+                round_pair(_): pairs path key
+            ]
+        ]
+    ]
+]
+
+init(r): argc argv [
+    account_identity(user):
+    if(_): {user != "ted"} [ round_error(r): "run as ted on Moscow" return(r): r ]
+    set(port): 443
+    set(dir): "/home/ted"
+    if(_): {argc > 0} [ at(value): argv 0 round_port(port): value ]
+    if(_): {argc = 2} [ at(dir): argv 1 ]
+    re_test(valid): "^/home/ted(/[A-Za-z0-9_.-]+)*$" dir
+    re_test(up): "/[.][.]?(/|$)" dir
+    if(_): {argc > 2 || port = null || valid = false || up} [
+        round_error(r): "usage: round_deploy [port [/home/ted/directory]]"
+        return(r): r
+    ]
+    file_exists(installed): "/bin/daemons/round.ru"
+    if(_): {installed = false} [ round_error(r): "missing /bin/daemons/round.ru" return(r): r ]
+    btree(pairs):
+    round_search(_): pairs dir 0
+    btkeys(keys): pairs
+    len(count): keys
+    if(_): {count = 0} [ round_error(r): "no PEM pair under /home/ted (fullchain.pem + privkey.pem, cert.pem + key.pem or NAME.crt + NAME.key)" return(r): r ]
+    if(_): {count > 1} [ round_error(r): "multiple certificates found, specify one directory" return(r): r ]
+    at(cert): keys 0
+    btget(pair): pairs cert
+    at(key): pair 1
+    round_check(rc): cert key
+    if(_): {rc != 0} [ return(r): rc ]
+    permissions(rc): key "0600" "chmod"
+    if(_): {rc != 0} [ round_error(r): "cannot protect private key" return(r): r ]
+    make_dir(_): "/var/round"
+    permissions(rc): "/var/round" "0700" "chmod"
+    if(_): {rc != 0} [ round_error(r): "cannot prepare /var/round" return(r): r ]
+    encode(number): port
+    concat(config): number "\n" cert "\n" key
+    writefile(rc): "/etc/round.conf" config
+    if(_): {rc != 0} [ round_error(r): "cannot write /etc/round.conf" return(r): r ]
+    daemon(id): "round restart"
+    if(_): {id < 0} [ return(r): 1 ]
+    concat(rule): "allow in tcp " number
+    fw(report):
+    concat(needle): rule "   ("
+    str_contains(found): report needle
+    if(_): {found = false} [
+        fw(report): rule
+        str_contains(added): report needle
+        if(_): {added = false} [ round_error(r): "cannot add firewall rule" return(r): r ]
+        fw(_): "save"
+    ]
+    daemon(active): "round status"
+    if(_): {active != id} [ round_error(r): "service exited during startup" return(r): r ]
+    concat(msg): "round: HTTPS /board on port " number " using " cert
+    print(_): msg
+    set(r): 0
+]

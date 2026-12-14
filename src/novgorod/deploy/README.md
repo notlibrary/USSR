@@ -1,5 +1,55 @@
 # Deploying ROUND
 
+## Standalone Moscow
+
+Build the Moscow image with `make -f moscow.mk img` including BearSSL
+(`/lib/tls.so`, built with Clang and ld.lld). Both the disk and ISO layouts
+include `/bin/daemons/round.ru`, `/bin/round_deploy.ru` and the web assets
+under `/etc/round/static`. Install Moscow on a writable disk in the VM or on
+the physical machine. A live CD's RAM filesystem loses changes at reboot.
+No Linux services, Apache or PostgreSQL are required on the server.
+
+Use the master admin account `ted`. Put the PEM files in `/home/ted` or
+up to two directories below it. Use `fullchain.pem` with `privkey.pem`,
+`cert.pem` with `privkey.pem` or `key.pem`, or matching `NAME.crt` or
+`NAME.pem` with `NAME.key`. Supply the actual files and an unencrypted key.
+Check that the key matches the certificate and the chain is valid for
+your hostname. The deployment check only loads the PEMs into BearSSL.
+
+At the Rush prompt run
+
+```ussr
+round_deploy(_):
+daemon(_): "round status"
+```
+
+This selects one pair, restricts the key to mode 0600 and `/var/round`
+to 0700, writes the port and paths to `/etc/round.conf`, and restarts
+ROUND. When the TCP allow rule is missing, deployment adds it and saves
+the current Murmansk rules. Check earlier deny rules and any VM port
+forwarding. Open `https://YOUR-HOST/board/`. To choose another port or
+narrow the search when multiple pairs exist, use e.g.
+`round_deploy(_): 8443 "/home/ted/forum"`. Remove obsolete firewall rules
+manually when changing ports.
+
+```ussr
+daemon(_): "round stop"
+daemon(_): "round start"
+daemon(_): "round restart"
+daemon(_): "round status"
+```
+
+After replacing certificates at the same paths, restart ROUND. For automatic
+startup add a line containing `round` to `/etc/daemons.conf` after deployment.
+Back up `/var/round` while stopped. Dubna KV stores posts and the next
+number in `posts.kv`. Board configuration, images and thumbnails live
+alongside it. One task processes HTTPS connections serially.
+
+Run `python3 src/moscow/tools/round_test.py` from the checkout to exercise
+deployment, HTTPS posting, stop/start and reboot on a disposable disk copy.
+
+## Ubuntu
+
 Run the installer from the USSR checkout as the user who will own the
 board data. It uses `sudo` for system packages, PostgreSQL setup and
 service installation.

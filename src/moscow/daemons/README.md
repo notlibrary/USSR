@@ -166,3 +166,11 @@ with that mode on a fresh system. It accepts one connection at a time
 and messages up to 256 KiB. This release provides inbound plaintext
 SMTP. Outbound relay, authenticated submission, STARTTLS, and remote
 mailbox access through IMAP or POP are outside its scope.
+
+## ROUND
+
+Use [round_deploy](../../novgorod/deploy/README.md#standalone-moscow) to
+configure HTTPS from PEM files under `/home/ted` and start the packaged
+Novgorod forum. Manage it with `daemon(_): "round start"`, `"round stop"`,
+`"round restart"` and `"round status"`. Add `round` to `/etc/daemons.conf`
+only after setup. Data lives in `/var/round`.

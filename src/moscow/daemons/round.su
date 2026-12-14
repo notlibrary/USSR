@@ -1,0 +1,66 @@
+# One foreground Moscow task owns the listener and Dubna writer.
+$define MOSCOW_ROUND 1
+global(_): uk_header_timeout uk_body_timeout
+$include "../../novgorod/deploy/moscow.su"
+$include "../../novgorod/novgorod.su"
+
+round_client(r): client cert key [
+    tls_server(rc): client cert key
+    if(_): {rc = 0} [
+        time(start):
+        while(_): {rc = 0} [
+            tls_handshake(rc): client
+            if(_): {rc = 0} [
+                time(now):
+                if(_): {now - start >= 10} [ break(_): ]
+                sleep(_): 10
+            ]
+        ]
+        if(_): {rc = 1} [
+            uk_connection(r): client 1
+            return(r): r
+        ]
+        tls_close(_): client
+    ]
+    socket_close(_): client
+    set(r): -1
+]
+
+init(r): argc argv [
+    readfile(config): "/etc/round.conf"
+    if(_): {config = null} [ round_error(r): "run round_deploy first" return(r): r ]
+    str_split(fields): config "\n"
+    len(n): fields
+    if(_): {n != 3} [ round_error(r): "invalid /etc/round.conf" return(r): r ]
+    at(value): fields 0
+    round_port(port): value
+    if(_): {port = null} [ round_error(r): "invalid HTTPS port" return(r): r ]
+    at(cert): fields 1
+    at(key): fields 2
+    round_check(rc): cert key
+    if(_): {rc != 0} [ return(r): rc ]
+    nv_types(_):
+    nv_setup(_):
+    set(nv_prefix): "/board"
+    set(nvm_prefix): nv_prefix
+    set(nv_kvdb): "/var/round/posts.kv"
+    set(uk_header_timeout): 15
+    set(uk_body_timeout): 60
+    nv_load_static(ok): "/etc/round/static"
+    nv_open(count): "/var/round"
+    if(_): {count < 0 || ok = false} [ round_error(r): "cannot load forum" return(r): r ]
+    socket_tcp(listener):
+    socket_bind(rc): listener "0.0.0.0" port
+    if(_): {rc = 0} [ socket_listen(rc): listener 16 ]
+    if(_): {rc != 0} [
+        socket_close(_): listener
+        round_error(r): "cannot listen on HTTPS port"
+        return(r): r
+    ]
+    print(_): "round: serving /board over HTTPS"
+    while(_): true [
+        wait_readable(_): listener
+        socket_accept(client): listener
+        if(_): {client > 0} [ round_client(_): client cert key ]
+    ]
+]

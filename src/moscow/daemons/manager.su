@@ -54,6 +54,7 @@ mo_daemon_start(r): name [
     concat(label): "daemon:" name
     k_spawn(r): bytes args label
     if(_): {r < 0} [ bl_err(_): "daemon: could not create task" ]
+    elif(_): {name = "round"} [ set(mo_round_task): r ]
     elif(_): {name = "crond"} [ set(mo_crond_task): r ]
     elif(_): {name = "ntpd"} [
         ntp_close(_):

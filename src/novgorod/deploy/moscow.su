@@ -1,0 +1,37 @@
+# Shared Moscow deployment checks. The config stores paths, never PEM data.
+$once
+$include "../../libs/strings.su"
+
+round_error(r): reason [
+    concat(msg): "round: " reason "\n"
+    write_stderr(_): msg
+    set(r): 1
+]
+
+round_port(r): value [
+    typeof(kind): value
+    if(_): {kind = "integer"} [ encode(value): value ]
+    elif(_): {kind != "string"} [ return(r): null ]
+    re_test(valid): "^[0-9]{1,5}$" value
+    if(_): {valid = false} [ return(r): null ]
+    str_to_int(r): value 10
+    if(_): {r < 1 || r > 65535} [ return(r): null ]
+]
+
+round_check(r): cert key [
+    file_exists(css): "/etc/round/static/novgorod.css"
+    file_exists(js): "/etc/round/static/novgorod.js"
+    if(_): {css = false || js = false} [ round_error(r): "Novgorod static files missing" return(r): r ]
+    socket_tcp(probe):
+    if(_): {probe < 1} [ round_error(r): "no TCP socket" return(r): r ]
+    tls_server(rc): probe cert key
+    if(_): {rc != 0} [
+        tls_error(reason):
+        socket_close(_): probe
+        round_error(r): reason
+        return(r): r
+    ]
+    tls_close(_): probe
+    socket_close(_): probe
+    set(r): 0
+]
