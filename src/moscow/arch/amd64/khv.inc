@@ -7,6 +7,7 @@ KHV_OUTPUT  equ 0x13100
 KHV_LENGTH  equ 0x13080
 KHV_INPUT   equ 0x13088
 KHV_CMOS_INDEX equ 0x13089
+KHV_FIRMWARE equ 0x1308a
 KHV_CMOS    equ 0x13600
 KHV_HSAVE   equ 0x1000
 KHV_HOST    equ 0x2000
@@ -22,6 +23,8 @@ KHV_HSAVE_PA equ 0xc0010117
 align 8
 khv_slots: times 4 dq 0
 khv_active: dq 0
+; ModRM register number to KHV_REGS index. EAX and ESP use the VMCB.
+khv_cr0_gpr: db 0,1,2,0,0,5,3,4
 
 khv_ready: db 0
 n_k_khv: db "k_khv",0
@@ -331,8 +334,8 @@ bi_k_khv:
         lea rdi, [rbx+KHV_RAM+0x7c00]
         jmp .copy_setup
 .reset:
-        ; MOV from CR0 reads the guest register in SVM guest mode.
-        and dword [rbx], ~1           ; keep CR0 writes intercepted
+        mov byte [rbx+KHV_FIRMWARE], 1
+        and dword [rbx], ~1           ; guest CR0 reads
         ; SVM switches the IDTR and GDTR on guest entry and exit. Firmware
         ; can load its own tables using the guest memory mappings.
         and dword [rbx+12], ~((1 << 10) | (1 << 11)) ; LIDT and LGDT
@@ -419,6 +422,8 @@ bi_k_khv:
         call khv_enter
         mov rbx, [khv_active]
         mov rax, [rbx+0x70]
+        cmp rax, 0x10                   ; MOV to CR0
+        je .firmware_cr0
         cmp rax, 0x60                   ; host interrupt
         je .yield
         cmp rax, 0x78                   ; HLT
@@ -566,6 +571,49 @@ bi_k_khv:
 .halt:
         mov eax, 1
         jmp .finish
+.firmware_cr0:
+        cmp byte [rbx+KHV_FIRMWARE], 1
+        jne .fault
+        ; Only inspect bytes in the firmware's fixed identity mappings.
+        ; CR3 and CR4 writes are intercepted, so these cannot be remapped.
+        mov rcx, [rbx+0x418]           ; CS.base
+        add rcx, [rbx+0x578]           ; RIP
+        mov eax, 0xfffc0000
+        cmp rcx, rax
+        jb .cr0_low
+        mov eax, 0xfffffffd
+        cmp rcx, rax
+        ja .fault
+        mov eax, 0xfff00000
+        sub rcx, rax
+.cr0_low:
+        cmp rcx, 0xffffd
+        ja .fault
+        lea rsi, [rbx+KHV_RAM+rcx]
+        cmp word [rsi], 0x220f
+        jne .fault
+        movzx ecx, byte [rsi+2]
+        sub ecx, 0xc0                  ; register form, CR0 only
+        cmp ecx, 7
+        ja .fault
+        mov rax, [rbx+0x5f8]           ; EAX
+        test ecx, ecx
+        jz .cr0_apply
+        cmp ecx, 4
+        je .cr0_esp
+        movzx ecx, byte [khv_cr0_gpr+rcx]
+        mov rax, [rbx+KHV_REGS+rcx*8]
+        jmp .cr0_apply
+.cr0_esp:
+        mov rax, [rbx+0x5d8]
+.cr0_apply:
+        ; Virtualize only PE here. Paging must stay enabled and the other
+        ; CR0 flags stay at their KHV reset settings.
+        and eax, 1
+        and byte [rbx+0x558], 0xfe
+        or [rbx+0x558], al
+        add qword [rbx+0x578], 3
+        jmp .next
 .io_fault:
         mov eax, [rbx+0x78]
         shr eax, 16
