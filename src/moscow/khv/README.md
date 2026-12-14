@@ -81,8 +81,11 @@ selected by `CPU.bits`. Use 32 for protected mode or 64 for long mode.
 The Control Room exposes this field when creating or editing a guest.
 Use 16 for experimental reset-vector startup with a 64, 128 or 256 KiB ROM.
 The ROM ends at 1 MiB and is aliased below 4 GiB. KHV starts the guest
-at 0xfffffff0 with paging enabled and protected mode disabled. The BIOS device model and virtual CD-ROM needed
-by SeaBIOS are still pending.
+at 0xfffffff0 with paging enabled and protected mode disabled.
+Port 0x92 reports A20 enabled. A20 stays enabled when the guest writes
+the port. A guest reset request stops the vCPU with status
+`reset requested`. Full SeaBIOS ISO boot still requires additional
+platform and ATAPI support.
 Assemble `demo64.nasm` to try the long-mode serial demo. ESP is 0x7c00, EBX holds the RAM size in bytes, interrupts are off
 and the flat code and data selectors are 8 and 16. The guest GDT starts
 at 0x500. In 32-bit mode, the page directory is at 0x1000 and the page

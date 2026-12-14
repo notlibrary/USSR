@@ -435,6 +435,8 @@ bi_k_khv:
         cmp eax, 0x1f7
         jbe .atapi
 .check_cmos:
+        cmp ax, 0x92
+        je .system_control
         cmp ax, 0x70
         je .cmos
         cmp ax, 0x71
@@ -482,6 +484,22 @@ bi_k_khv:
         inc ecx
         mov [rbx+KHV_LENGTH], ecx
         jmp .next
+.system_control:
+        ; A20 is permanently enabled in KHV's guest address map.
+        ; Port 92 is virtual: never forward a reset request to the host.
+        mov ecx, edx
+        and ecx, 0x70
+        cmp ecx, 0x10
+        jne .io_fault
+        test dl, 1
+        jnz .system_control_read
+        test byte [rbx+0x5f8], 1
+        jz .next
+        mov eax, 3                    ; guest requested reset
+        jmp .finish
+.system_control_read:
+        mov eax, 2                    ; A20 enabled, reset inactive
+        jmp .in
 .cmos:
         ; Guest-local CMOS scratch registers. Never touch host CMOS or NMI.
         mov ecx, edx

@@ -46,6 +46,7 @@ sys_khv_tick(r): args [
         set(r): 0
     ]
     if(_): {r = 1} [ btput(_): kh_status slot "halted" ]
+    elif(_): {r = 3} [ btput(_): kh_status slot "reset requested" ]
     elif(_): {r >= 65536} [
         encode(port): {r - 65536}
         concat(msg): "Unhandled guest I/O port " port
