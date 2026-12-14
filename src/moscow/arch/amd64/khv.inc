@@ -331,9 +331,9 @@ bi_k_khv:
         lea rdi, [rbx+KHV_RAM+0x7c00]
         jmp .copy_setup
 .reset:
-        ; VMRUN and VMEXIT switch the IDTR through the VMCB. Let firmware
-        ; load its own IDTR using the guest memory mappings.
-        and dword [rbx+12], ~(1 << 10) ; IDTR write (LIDT)
+        ; SVM switches the IDTR and GDTR on guest entry and exit. Firmware
+        ; can load its own tables using the guest memory mappings.
+        and dword [rbx+12], ~((1 << 10) | (1 << 11)) ; LIDT and LGDT
         ; Alias the last 256 KiB of the first MiB at the top of 32-bit
         ; physical space. The reset fetch is at CS.base + IP = fffffff0.
         lea rax, [rbx+0x14000+7]
