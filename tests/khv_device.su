@@ -12,8 +12,8 @@ decode(tree): text
 encode(roundtrip): tree
 if(_): {roundtrip != text} [ fail(_): "not canonical UNO" ]
 kh_parse(fields): text
-at(size): fields 1
-at(file): fields 2
+at(size): fields 2
+at(file): fields 3
 if(_): {size != "16" || file != "boot_2.bin"} [ fail(_): "invalid fields" ]
 kh_tree(text): "1" "demo.bin"
 kh_parse(fields): text
@@ -31,4 +31,8 @@ kh_parse(fields): "KHV{cpu=oops}"
 if(_): {fields != null} [ fail(_): "malformed UNO" ]
 kh_name(ok): "../bad"
 if(_): ok [ fail(_): "invalid machine name" ]
+kh_tree_mode(text): "2" "demo64.bin" "64"
+kh_parse(fields): text
+at(bits): fields 1
+if(_): {bits != "64"} [ fail(_): "long mode" ]
 print(_): "PASS KHV device trees"

@@ -8,13 +8,17 @@ kh_name(r): name [
 ]
 
 kh_tree(r): memory file [
-    concat(r): "KHV{cpu=CPU{cores=1,bits=32},ram=RAM{mib=" memory "},boot=ROM{file=`" file "`},serial=UART{port=1016}}"
+    kh_tree_mode(r): memory file "32"
+]
+
+kh_tree_mode(r): memory file bits [
+    concat(r): "KHV{cpu=CPU{cores=1,bits=" bits "},ram=RAM{mib=" memory "},boot=ROM{file=`" file "`},serial=UART{port=1016}}"
 ]
 
 kh_parse(r): text [
     typeof(kind): text
     if(_): {kind != "string"} [ return(r): null ]
     str_trim(text): text
-    re_find(parts): "^KHV[{]cpu=CPU[{]cores=1,bits=32[}],ram=RAM[{]mib=([1-9]|1[0-6])[}],boot=ROM[{]file=`([A-Za-z0-9][A-Za-z0-9_-]{0,30}[.]bin)`[}],serial=UART[{]port=1016[}][}]$" text
+    re_find(parts): "^KHV[{]cpu=CPU[{]cores=1,bits=(32|64)[}],ram=RAM[{]mib=([1-9]|1[0-6])[}],boot=ROM[{]file=`([A-Za-z0-9][A-Za-z0-9_-]{0,30}[.]bin)`[}],serial=UART[{]port=1016[}][}]$" text
     set(r): parts
 ]

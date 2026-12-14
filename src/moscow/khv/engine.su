@@ -60,16 +60,18 @@ kh_start(r): slot name [
     kh_config(tree): name
     if(_): {tree = null} [ return(r): "invalid device tree" ]
     mo_fs(fs):
-    at(mib): tree 1
+    at(mib): tree 2
     str_to_int(size): mib 10
-    at(file): tree 2
+    at(file): tree 3
     concat(rom): "/home/ted/khv/" file
     kh_file(ok): fs rom 65536
     if(_): {ok = false} [ return(r): "need a boot ROM of 1 to 65536 bytes" ]
     bl_read_bytes(bytes): fs rom
     bl_read_bytes(worker): fs "/bin/khv-vcpu.ru"
     if(_): {worker = null || bytes = null} [ return(r): "cannot load vCPU or ROM" ]
-    k_khv(rc): 1 slot size bytes
+    at(mode): tree 1
+    str_to_int(bits): mode 10
+    k_khv(rc): 1 slot size bytes bits
     if(_): {rc != 0} [ return(r): "cannot reserve guest memory" ]
     vec(argv): ""
     concat(label): "khv:" name

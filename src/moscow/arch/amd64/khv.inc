@@ -143,12 +143,20 @@ bi_k_khv:
 .create:
         test rbx, rbx
         jnz .out
-        cmp esi, 4
+        cmp esi, 5
         jne .out
         cmp qword [rdi+32], T_INT
         jne .out
         cmp qword [rdi+48], T_VEC
         jne .out
+        cmp qword [rdi+64], T_INT
+        jne .out
+        mov r11, [rdi+72]
+        cmp r11, 32
+        je .valid_mode
+        cmp r11, 64
+        jne .out
+.valid_mode:
         mov r9, [rdi+40]               ; MiB
         dec r9
         cmp r9, 16
@@ -162,7 +170,9 @@ bi_k_khv:
         jae .out
         mov rdi, [kpool]
         lea rsi, [r9+KHV_RAM+4095]
+        push r11
         call pool_alloc
+        pop r11
         test rax, rax
         jz .nomem
         mov [khv_slots+r8*8], rax
@@ -213,6 +223,8 @@ bi_k_khv:
         loop .pt
         ; Start with paging enabled. Identity map the guest with 4 KiB
         ; pages, including the ROM at 7c00. Page tables are guest RAM.
+        cmp r11, 64
+        je .long_tables
         lea rdi, [rbx+KHV_RAM+0x1000]
         mov eax, 0x20003
         lea rcx, [r9+0x3fffff]
@@ -229,7 +241,21 @@ bi_k_khv:
         stosd
         add eax, 4096
         loop .gpt
-        ; 32-bit protected mode. Flat segments, no FPU or BIOS.
+        jmp .segments
+.long_tables:
+        ; Guest PML4, PDPT and PD. Map 2 MiB pages beneath the NPT.
+        mov dword [rbx+KHV_RAM+0x1000], 0x2003
+        mov dword [rbx+KHV_RAM+0x2000], 0x3003
+        lea rdi, [rbx+KHV_RAM+0x3000]
+        lea rcx, [r9+0x1fffff]
+        shr rcx, 21
+        mov eax, 0x83
+.long_pd:
+        stosq
+        add eax, 0x200000
+        loop .long_pd
+.segments:
+        ; Flat protected or long mode. Flat segments, no FPU or BIOS.
         mov [rbx+KHV_REGS], r9          ; EBX = RAM bytes
         mov rax, 0x00cf9b000000ffff
         mov [rbx+KHV_RAM+0x508], rax
@@ -258,6 +284,14 @@ bi_k_khv:
         mov dword [rbx+0x5d8], 0x7c00
         mov rax, 0x0007040600070406
         mov [rbx+0x668], rax            ; guest PAT
+        cmp r11, 64
+        jne .copy_rom
+        mov rax, 0x00af9b000000ffff
+        mov [rbx+KHV_RAM+0x508], rax
+        mov word [rbx+0x412], 0xa9b
+        or dword [rbx+0x548], 1 << 5   ; CR4.PAE
+        or dword [rbx+0x4d0], (1 << 8) | (1 << 10) ; EFER.LME | LMA
+.copy_rom:
         mov rcx, [r10+VEC_COUNT]
         mov rsi, [r10+VEC_ITEMS]
         lea rdi, [rbx+KHV_RAM+0x7c00]
