@@ -331,6 +331,8 @@ bi_k_khv:
         lea rdi, [rbx+KHV_RAM+0x7c00]
         jmp .copy_setup
 .reset:
+        ; MOV from CR0 reads the guest register in SVM guest mode.
+        and dword [rbx], ~1           ; keep CR0 writes intercepted
         ; SVM switches the IDTR and GDTR on guest entry and exit. Firmware
         ; can load its own tables using the guest memory mappings.
         and dword [rbx+12], ~((1 << 10) | (1 << 11)) ; LIDT and LGDT
