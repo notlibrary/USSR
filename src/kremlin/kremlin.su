@@ -584,6 +584,18 @@ km_listing(r): dir sort [
         while(_): {_kli_i < _kli_n} [
             at(_kli_name): _kli_all _kli_i
             km_listed_hidden(_kli_h): _kli_name
+            # A disk may have moved from a physical host into a VM.
+            # Hide only our generated shortcut, preserving any user edits.
+            if(_): {_kli_name = "KHV Control Room.kl"} [
+                km_moscow(on_moscow):
+                getenv(host): "USSR_KHV_HOST"
+                if(_): {on_moscow && host != "1"} [
+                    km_join(path): dir _kli_name
+                    readfile(actual): path
+                    km_launcher_text(expected): "KHV Control Room" "/bin/khv.ru" false
+                    if(_): {actual = expected} [ set(_kli_h): true ]
+                ]
+            ]
             if(_): {_kli_h = false} [
                 km_kind(_kli_k): _kli_name
                 push(_): _kli_names _kli_name
@@ -1543,8 +1555,20 @@ km_moscow_apps(r): root [
     make_dir(_): apps
     str_split(commands): "kazan|tatarstan|siberia|novosibirsk|sochi" "|"
     str_split(labels): "Web Browser|Mail Client|Spreadsheet|WordPad|Preferans" "|"
+    getenv(khv_host): "USSR_KHV_HOST"
+    file_exists(have_room): "/bin/khv.ru"
+    if(_): {khv_host = "1" && have_room} [
+        push(_): commands "khv"
+        push(_): labels "KHV Control Room"
+        km_join(shortcut): root "KHV Control Room.kl"
+        file_exists(exists): shortcut
+        if(_): {exists = false} [
+            km_write_launcher(_): root "KHV Control Room.kl" "KHV Control Room" "/bin/khv.ru" false
+        ]
+    ]
+    len(app_count): commands
     set(i): 0
-    while(_): {i < 5} [
+    while(_): {i < app_count} [
         at(command): commands i
         at(label): labels i
         concat(binary): "/bin/" command ".ru"

@@ -1,0 +1,229 @@
+# KHV Control Room, Petersburg on the physical Moscow host.
+$include "../../petersburg/petersburg.su"
+$include "../../petersburg/manual-events.su"
+$include "device.su"
+global(_): room_list room_first room_name room_canvas room_note room_dialog
+global(_): room_id room_ram room_rom room_editing room_error room_cache room_width room_height
+
+room_reload(r): widget [
+    list_dir(files): "/home/ted/khv"
+    vec(room_list): ""
+    set(room_first): 0
+    set(room_cache): ""
+    set(found): false
+    if(_): {files != null} [
+        len(n): files
+        set(i): 0
+        while(_): {i < n} [
+            at(file): files i
+            set(i): {i + 1}
+            re_find(match): "^([A-Za-z0-9][A-Za-z0-9_-]{0,30})[.]uno$" file
+            if(_): {match != null} [
+                at(name): match 1
+                if(_): {room_name = name} [
+                    set(found): true
+                    len(room_first): room_list
+                ]
+                push(_): room_list name
+            ]
+        ]
+    ]
+    len(n): room_list
+    if(_): {found = false} [
+        set(room_name): ""
+        if(_): {n > 0} [ at(room_name): room_list 0 ]
+    ]
+    if(_): {room_first + 10 > n} [ set(room_first): {n - 10} ]
+    if(_): {room_first < 0} [ set(room_first): 0 ]
+]
+
+room_draw(r): [
+    set(c): room_canvas
+    getwidth(w): c
+    getheight(h): c
+    set(state): "no guest"
+    set(output): ""
+    if(_): {room_name != ""} [
+        khv(state): "status" room_name
+        khv(output): "screen" room_name
+    ]
+    concat(cache): room_name "/" state "/" output
+    if(_): {cache = room_cache && w = room_width && h = room_height} [ return(r): 0 ]
+    set(room_cache): cache
+    set(room_width): w
+    set(room_height): h
+    canvasclear(_): c 0x101821
+    canvasfill(_): c 0 0 258 h 0x1b2939
+    canvastext(_): c 16 18 "VIRTUAL MACHINES" 0x95adc5
+    len(n): room_list
+    set(i): room_first
+    while(_): {i < n && i < room_first + 10} [
+        at(name): room_list i
+        set(y): {44 + (i - room_first) * 30}
+        if(_): {name = room_name} [ canvasfill(_): c 7 y 244 28 0x265f99 ]
+        canvastext(_): c 16 {y + 10} name 0xffffff
+        set(i): {i + 1}
+    ]
+    if(_): {n > 10} [ canvastext(_): c 16 360 "Scroll to see more" 0x95adc5 ]
+    canvastextscale(_): c 278 16 state 0x70dbc5 2
+    if(_): {room_name = ""} [
+        canvastext(_): c 278 60 "Choose New to configure a virtual machine." 0xffffff
+        return(r): 0
+    ]
+    khv(tree): "config" room_name
+    set(spec): "Invalid device tree"
+    if(_): {tree != null} [
+        at(mem): tree 1
+        at(rom): tree 2
+        concat(spec): "1 x86 vCPU   /   " mem " MiB   /   " rom
+    ]
+    canvastext(_): c 278 51 spec 0xdbe8f6
+    canvasline(_): c 278 78 {w - 18} 78 0x334a60
+    canvastext(_): c 278 95 "COM1    SERIAL CONSOLE" 0x95adc5
+    str_split(lines): output "\n"
+    len(count): lines
+    set(i): {count - 14}
+    if(_): {i < 0} [ set(i): 0 ]
+    set(y): 124
+    while(_): {i < count} [
+        at(line): lines i
+        canvastext(_): c 278 y line 0xa4ebc3
+        set(y): {y + 16}
+        set(i): {i + 1}
+    ]
+]
+
+room_select(r): c x y [
+    if(_): {x >= 258 || y < 44 || y >= 344} [ return(r): 0 ]
+    len(n): room_list
+    set(i): room_first
+    while(_): {y >= 74} [ set(i): {i + 1} set(y): {y - 30} ]
+    if(_): {i < n} [
+        at(room_name): room_list i
+        settext(_): room_note "Type to send ASCII keys to the selected guest."
+    ]
+]
+
+room_wheel(r): c x y delta [
+    len(n): room_list
+    if(_): {delta > 0 && room_first > 0} [ set(room_first): {room_first - 1} ]
+    if(_): {delta < 0 && room_first + 10 < n} [ set(room_first): {room_first + 1} ]
+    set(room_cache): ""
+]
+
+room_key(r): window key [
+    if(_): {room_name = ""} [ return(r): 0 ]
+    if(_): {key = 256} [ set(key): 27 ]
+    if(_): {key = 257} [ set(key): 10 ]
+    if(_): {key >= 10 && key < 127} [ khv(_): "key" room_name key ]
+]
+
+room_action(r): widget [
+    if(_): {room_name = ""} [ return(r): 0 ]
+    gettext(command): widget
+    khv(result): command room_name
+    concat(message): room_name "  /  " result
+    settext(_): room_note message
+]
+
+room_cancel(r): widget [
+    close(_): room_dialog
+]
+
+room_save(r): widget [
+    gettext(name): room_id
+    gettext(memory): room_ram
+    gettext(rom): room_rom
+    kh_name(valid): name
+    if(_): {valid = false} [ settext(_): room_error "Use a short name with letters, digits, _ or -." return(r): 1 ]
+    if(_): {room_editing && name != room_name} [ settext(_): room_error "Use New for another name." return(r): 1 ]
+    kh_tree(text): memory rom
+    kh_parse(tree): text
+    if(_): {tree = null} [ settext(_): room_error "Use 1-16 MiB and a local NAME.bin file." return(r): 1 ]
+    concat(path): "/home/ted/khv/" name ".uno"
+    file_exists(exists): path
+    if(_): {exists && room_editing = false} [ settext(_): room_error "Name already in use." return(r): 1 ]
+    khv(state): "status" name
+    if(_): {state != "stopped"} [ settext(_): room_error "Stop this guest before editing." return(r): 1 ]
+    writefile(rc): path text
+    if(_): {rc != 0} [ settext(_): room_error "Could not write device tree." return(r): 1 ]
+    set(room_name): name
+    room_reload(_): 0
+    settext(_): room_note path
+    close(_): room_dialog
+]
+
+room_config(r): widget [
+    gettext(action): widget
+    set(room_editing): {action = "Edit"}
+    set(name): ""
+    set(memory): "2"
+    set(rom): "demo.bin"
+    if(_): room_editing [
+        if(_): {room_name = ""} [ return(r): 0 ]
+        set(name): room_name
+        khv(tree): "config" name
+        if(_): {tree != null} [ at(memory): tree 1 at(rom): tree 2 ]
+    ]
+    createwindow(room_dialog): "KHV  /  Guest configuration" 460 355
+    label(_): room_dialog "Guest name"
+    textbox(room_id): room_dialog name
+    label(_): room_dialog "Memory in MiB (1-16)"
+    textbox(room_ram): room_dialog memory
+    label(_): room_dialog "Boot ROM in /home/ted/khv"
+    textbox(room_rom): room_dialog rom
+    label(room_error): room_dialog "32-bit x86   /   1 vCPU   /   COM1"
+    toolbar(bar): room_dialog
+    button(save): bar "Save"
+    button(cancel): bar "Cancel"
+    on(_): save "click" "room_save"
+    on(_): cancel "click" "room_cancel"
+    setmodal(_): room_dialog true
+    show(_): room_dialog
+    setfocus(_): room_id
+]
+
+init(r): argc argv [
+    khv(host): "host"
+    if(_): {host != 1} [ print(_): "KHV needs bare-metal Moscow with AMD-V and nested paging." return(r): 1 ]
+    if(_): {argc > 0} [ sleep(_): 1800 ]
+    make_dir(_): "/home/ted/khv"
+    permissions(rc): "/home/ted/khv" "0700" "chmod"
+    if(_): {rc != 0} [ print(_): "KHV: cannot prepare /home/ted/khv" return(r): 1 ]
+    file_exists(have): "/home/ted/khv/demo.bin"
+    if(_): {have = false} [ copy_file(_): "/bin/khv-demo.bin" "/home/ted/khv/demo.bin" ]
+    createwindow(window): "KHV Control Room   /   AMD SVM" 820 500
+    toolbar(bar): window
+    button(new): bar "New"
+    button(edit): bar "Edit"
+    button(reload): bar "Reload"
+    on(_): new "click" "room_config"
+    on(_): edit "click" "room_config"
+    on(_): reload "click" "room_reload"
+    str_split(commands): "start|pause|resume|stop" "|"
+    set(i): 0
+    while(_): {i < 4} [
+        at(command): commands i
+        button(b): bar command
+        on(_): b "click" "room_action"
+        set(i): {i + 1}
+    ]
+    canvas(room_canvas): window
+    pack(_): room_canvas true
+    label(room_note): window "Type to send ASCII keys to the selected guest."
+    on(_): room_canvas "pointer" "room_select"
+    on(_): room_canvas "wheel" "room_wheel"
+    on(_): window "key" "room_key"
+    set(room_name): ""
+    room_reload(_): 0
+    show(_): window
+    run(_):
+    alive(open): room_canvas
+    while(_): open [
+        petersburg_poll_events(_):
+        alive(open): room_canvas
+        if(_): open [ room_draw(_): ]
+        sleep(_): 60
+    ]
+    set(r): 0
+]

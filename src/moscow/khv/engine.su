@@ -1,0 +1,165 @@
+$include "device.su"
+
+global(_): kh_host kh_names kh_tasks kh_status
+
+kh_init(r): [
+    k_khv(kh_host): 0 0
+    btree(kh_names):
+    btree(kh_tasks):
+    btree(kh_status):
+    if(_): {kh_host = 1} [ print(_): "KHV: AMD SVM with nested paging" ]
+]
+
+kh_task_end(r): id [
+    if(_): {kh_host != 1} [ return(r): 0 ]
+    btget(slot): kh_tasks id
+    if(_): {slot = null} [ return(r): 0 ]
+    btdel(_): kh_tasks id
+    btget(status): kh_status slot
+    if(_): {status = "running" || status = "paused"} [ btput(_): kh_status slot "worker exited" ]
+]
+
+# The worker supplies no addresses or register state. Only its kernel-assigned
+# task ID can enter this vCPU. Yield to Moscow between bounded slices.
+sys_khv_tick(r): args [
+    if(_): {kh_host != 1} [ return(r): -1 ]
+    k_task(id):
+    btget(slot): kh_tasks id
+    if(_): {slot = null} [ return(r): -1 ]
+    btget(state): kh_status slot
+    if(_): {state = "paused"} [ return(r): 2 ]
+    if(_): {state != "running"} [ return(r): -1 ]
+    k_khv(r): 2 slot
+    if(_): {r = 1} [ btput(_): kh_status slot "halted" ]
+    elif(_): {r != 0} [
+        encode(code): {r - 256}
+        concat(msg): "SVM exit " code
+        btput(_): kh_status slot msg
+    ]
+]
+
+kh_file(r): fs path limit [
+    bl_get(entry): fs path
+    if(_): {entry = null} [ return(r): false ]
+    at(kind): entry 0
+    at(n): entry 1
+    set(r): {kind = "f" && n > 0 && n <= limit}
+]
+
+kh_config(r): name [
+    mo_fs(fs):
+    if(_): {fs = null} [ return(r): null ]
+    concat(path): "/home/ted/khv/" name ".uno"
+    kh_file(ok): fs path 1024
+    if(_): {ok = false} [ return(r): null ]
+    bl_read_text(text): fs path
+    kh_parse(r): text
+]
+
+kh_start(r): slot name [
+    kh_config(tree): name
+    if(_): {tree = null} [ return(r): "invalid device tree" ]
+    mo_fs(fs):
+    at(mib): tree 1
+    str_to_int(size): mib 10
+    at(file): tree 2
+    concat(rom): "/home/ted/khv/" file
+    kh_file(ok): fs rom 65536
+    if(_): {ok = false} [ return(r): "need a boot ROM of 1 to 65536 bytes" ]
+    bl_read_bytes(bytes): fs rom
+    bl_read_bytes(worker): fs "/bin/khv-vcpu.ru"
+    if(_): {worker = null || bytes = null} [ return(r): "cannot load vCPU or ROM" ]
+    k_khv(rc): 1 slot size bytes
+    if(_): {rc != 0} [ return(r): "cannot reserve guest memory" ]
+    vec(argv): ""
+    concat(label): "khv:" name
+    k_spawn(id): worker argv label
+    if(_): {id < 0} [
+        k_khv(_): 3 slot
+        return(r): "cannot create vCPU"
+    ]
+    btput(_): kh_names slot name
+    btput(_): kh_tasks id slot
+    btput(_): kh_status slot "running"
+    set(r): "running"
+]
+
+# Rush shortcut. Launch a separate window and leave the shell available.
+sys_kvh(r): args [
+    len(n): args
+    if(_): {n != 0} [ print(_): "usage: kvh(_):" return(r): -1 ]
+    if(_): {kh_host != 1} [
+        print(_): "KHV needs bare-metal Moscow with AMD-V and nested paging."
+        return(r): -1
+    ]
+    if(_): {mo_role != "ted"} [ print(_): "kvh: master admin required" return(r): -1 ]
+    if(_): {gui_lib = null} [ print(_): "kvh: Petersburg unavailable" return(r): -1 ]
+    vec(room): ""
+    push(_): room "/bin/khv.ru"
+    sys_launch(r): room
+    if(_): {r != 0} [ print(_): "kvh: could not launch /bin/khv.ru" ]
+]
+
+sys_khv(r): args [
+    len(n): args
+    if(_): {n < 1} [ return(r): "expected an action" ]
+    at(action): args 0
+    if(_): {action = "host"} [ return(r): kh_host ]
+    if(_): {kh_host != 1} [ return(r): "requires bare-metal Moscow with AMD-V and NPT" ]
+    if(_): {mo_role != "ted"} [ return(r): "master admin required" ]
+    if(_): {n < 2} [ return(r): "expected guest name" ]
+    at(name): args 1
+    typeof(t): name
+    if(_): {t != "string"} [ return(r): "invalid name" ]
+    kh_name(valid): name
+    if(_): {valid = false} [ return(r): "invalid name" ]
+    if(_): {action = "config"} [ kh_config(r): name return(r): r ]
+    if(_): {action != "start" && action != "pause" && action != "resume" && action != "stop" && action != "status" && action != "screen" && action != "key"} [
+        return(r): "unknown KHV action"
+    ]
+    set(free): -1
+    set(slot): 0
+    while(_): {slot < 4} [
+        btget(current): kh_names slot
+        if(_): {current = name} [ break(_): ]
+        if(_): {current = null} [ set(free): slot ]
+        set(slot): {slot + 1}
+    ]
+    if(_): {slot = 4} [
+        if(_): {action = "screen"} [ return(r): "" ]
+        if(_): {action != "start"} [ return(r): "stopped" ]
+        if(_): {free < 0} [ return(r): "all four slots in use" ]
+        kh_start(r): free name
+        return(r): r
+    ]
+    btget(state): kh_status slot
+    if(_): {action = "screen"} [ k_khv(r): 4 slot return(r): r ]
+    if(_): {action = "stop"} [
+        btkeys(ids): kh_tasks
+        len(count): ids
+        set(i): 0
+        while(_): {i < count} [
+            at(id): ids i
+            btget(owner): kh_tasks id
+            if(_): {owner = slot} [
+                btdel(_): kh_tasks id
+                k_kill(_): id
+            ]
+            set(i): {i + 1}
+        ]
+        k_khv(_): 3 slot
+        btput(_): kh_names slot null
+        btput(_): kh_status slot null
+        return(r): "stopped"
+    ]
+    if(_): {action = "key" && n = 3} [
+        if(_): {state != "running"} [ return(r): -1 ]
+        at(key): args 2
+        k_khv(r): 5 slot key
+        return(r): r
+    ]
+    if(_): {action = "pause" && state = "running"} [ set(state): "paused" ]
+    if(_): {action = "resume" && state = "paused"} [ set(state): "running" ]
+    btput(_): kh_status slot state
+    set(r): state
+]

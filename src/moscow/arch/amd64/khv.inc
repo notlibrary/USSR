@@ -1,0 +1,438 @@
+; KHV: kernel-only AMD SVM backend. Single physical CPU, one ASID reused
+; with a full flush on entry. No host device or host page is passed through.
+; AMD APM vol. 2, SVM and Appendix B (VMCB layout).
+KHV_RAM     equ 0x18000
+KHV_REGS    equ 0x13000
+KHV_OUTPUT  equ 0x13100
+KHV_LENGTH  equ 0x13080
+KHV_INPUT   equ 0x13088
+KHV_HSAVE   equ 0x1000
+KHV_HOST    equ 0x2000
+KHV_IOPM    equ 0x3000
+KHV_MSRPM   equ 0x6000
+KHV_NPT     equ 0x8000
+KHV_PDPT    equ 0x9000
+KHV_PD      equ 0xa000
+KHV_PT      equ 0xb000
+KHV_EFER    equ 0xc0000080
+KHV_HSAVE_PA equ 0xc0010117
+
+align 8
+khv_slots: times 4 dq 0
+khv_active: dq 0
+
+khv_ready: db 0
+n_k_khv: db "k_khv",0
+
+; k_khv(result): op slot [arguments]. No program may call this primitive
+; directly, including programs launched by an administrator.
+bi_k_khv:
+        mov rax, -1
+        cmp r13, [kernel_program]
+        jne bi_int_out
+        cmp esi, 2
+        jb bi_int_out
+        cmp qword [rdi], T_INT
+        jne bi_int_out
+        cmp qword [rdi+16], T_INT
+        jne bi_int_out
+        mov r8, [rdi+24]
+        cmp r8, 4
+        jae bi_int_out
+        push rbx
+        push rdx
+        mov rbx, [khv_slots+r8*8]
+        mov rcx, [rdi+8]
+        test rcx, rcx
+        jz .probe
+        cmp byte [khv_ready], 1
+        jne .out
+        cmp rcx, 1
+        je .create
+        test rbx, rbx
+        jz .out
+        add rbx, 4095
+        and rbx, -4096
+        cmp rcx, 2
+        je .step
+        cmp rcx, 3
+        je .stop
+        cmp rcx, 4
+        je .screen
+        cmp rcx, 5
+        jne .out
+        cmp esi, 3
+        jne .out
+        cmp qword [rdi+32], T_INT
+        jne .out
+        cmp byte [rbx+KHV_INPUT], 0
+        jne .out
+        mov al, [rdi+40]
+        mov [rbx+KHV_INPUT], al
+        xor eax, eax
+.out:
+        pop rdx
+        pop rbx
+        jmp bi_int_out
+.screen:
+        lea rsi, [rbx+KHV_OUTPUT]
+        mov ecx, [rbx+KHV_LENGTH]
+        call new_string
+        pop rdx
+        pop rbx
+        jmp bi_str_out
+.stop:
+        xor esi, esi
+        xchg rsi, [khv_slots+r8*8]
+        mov rdi, [kpool]
+        call pool_free
+        xor eax, eax
+        jmp .out
+.probe:
+        mov eax, 1
+        cpuid
+        bt ecx, 31
+        jc .virtual
+        mov eax, 0x40000000
+        cpuid
+        sub eax, 0x40000000
+        cmp eax, 0xffff
+        jbe .virtual
+        xor eax, eax
+        cpuid
+        cmp ebx, 'Auth'
+        jne .unsupported
+        cmp edx, 'enti'
+        jne .unsupported
+        cmp ecx, 'cAMD'
+        jne .unsupported
+        mov eax, 0x80000000
+        cpuid
+        cmp eax, 0x8000000a
+        jb .unsupported
+        mov eax, 0x80000001
+        cpuid
+        test ecx, 4                     ; SVM
+        jz .unsupported
+        mov eax, 0x8000000a
+        cpuid
+        test edx, 1                     ; nested paging
+        jz .unsupported
+        cmp ebx, 2
+        jb .unsupported
+        mov ecx, 0xc0010114             ; VM_CR.SVMDIS
+        rdmsr
+        test eax, 16
+        jnz .disabled
+        mov ecx, KHV_EFER
+        rdmsr
+        test eax, 1 << 12               ; another owner of SVM
+        jnz .virtual
+        mov byte [khv_ready], 1
+        mov eax, 1
+        jmp .out
+.virtual:
+        mov rax, -1
+        jmp .out
+.unsupported:
+        mov rax, -2
+        jmp .out
+.disabled:
+        mov rax, -3
+        jmp .out
+.create:
+        test rbx, rbx
+        jnz .out
+        cmp esi, 4
+        jne .out
+        cmp qword [rdi+32], T_INT
+        jne .out
+        cmp qword [rdi+48], T_VEC
+        jne .out
+        mov r9, [rdi+40]               ; MiB
+        dec r9
+        cmp r9, 16
+        jae .out
+        inc r9
+        shl r9, 20
+        mov r10, [rdi+56]
+        mov rcx, [r10+VEC_COUNT]
+        dec rcx
+        cmp rcx, 65536
+        jae .out
+        mov rdi, [kpool]
+        lea rsi, [r9+KHV_RAM+4095]
+        call pool_alloc
+        test rax, rax
+        jz .nomem
+        mov [khv_slots+r8*8], rax
+        lea rbx, [rax+4095]
+        and rbx, -4096
+        mov rdi, rbx
+        lea rcx, [r9+KHV_RAM]
+        xor eax, eax
+        shr rcx, 3
+        rep stosq
+        ; VMCB control area. Trap control/debug registers, exceptions,
+        ; external interrupts, CPUID, HLT, I/O, MSRs and SVM instructions.
+        mov dword [rbx], 0x011d011d
+        mov dword [rbx+4], 0xffff
+        mov dword [rbx+8], -1
+        mov dword [rbx+12], 0xffffffff
+        mov dword [rbx+16], 0x3fff
+        lea rdi, [rbx+KHV_IOPM]
+        mov [rbx+0x40], rdi
+        mov ecx, 5*512
+        mov rax, -1
+        rep stosq
+        lea rax, [rbx+KHV_MSRPM]
+        mov [rbx+0x48], rax
+        mov dword [rbx+0x58], 1
+        mov dword [rbx+0x60], 1 << 24   ; V_INTR_MASKING
+        mov byte [rbx+0x90], 1          ; NP_ENABLE
+        lea rax, [rbx+KHV_NPT]
+        mov [rbx+0xb0], rax
+        lea rax, [rbx+KHV_PDPT+7]
+        mov [rbx+KHV_NPT], rax
+        add rax, 4096
+        mov [rbx+KHV_PDPT], rax
+        lea rdi, [rbx+KHV_PD]
+        lea rcx, [r9+0x1fffff]
+        shr rcx, 21
+.pd:
+        add rax, 4096
+        stosq
+        loop .pd
+        lea rdi, [rbx+KHV_PT]
+        lea rax, [rbx+KHV_RAM+7]
+        mov rcx, r9
+        shr rcx, 12
+.pt:
+        stosq
+        add rax, 4096
+        loop .pt
+        ; Start with paging enabled. Identity map the guest with 4 KiB
+        ; pages, including the ROM at 7c00. Page tables are guest RAM.
+        lea rdi, [rbx+KHV_RAM+0x1000]
+        mov eax, 0x20003
+        lea rcx, [r9+0x3fffff]
+        shr rcx, 22
+.gpd:
+        stosd
+        add eax, 4096
+        loop .gpd
+        lea rdi, [rbx+KHV_RAM+0x20000]
+        mov eax, 3
+        mov rcx, r9
+        shr rcx, 12
+.gpt:
+        stosd
+        add eax, 4096
+        loop .gpt
+        ; 32-bit protected mode. Flat segments, no FPU or BIOS.
+        mov [rbx+KHV_REGS], r9          ; EBX = RAM bytes
+        mov rax, 0x00cf9b000000ffff
+        mov [rbx+KHV_RAM+0x508], rax
+        mov rax, 0x00cf93000000ffff
+        mov [rbx+KHV_RAM+0x510], rax
+%assign khv_seg 0x400
+%rep 6
+        mov word [rbx+khv_seg], 16
+        mov word [rbx+khv_seg+2], 0xc93
+        mov dword [rbx+khv_seg+4], -1
+%assign khv_seg khv_seg+16
+%endrep
+        mov word [rbx+0x410], 8
+        mov word [rbx+0x412], 0xc9b
+        mov word [rbx+0x464], 23
+        mov dword [rbx+0x468], 0x500
+        mov word [rbx+0x484], 0x3ff
+        mov word [rbx+0x492], 0x8b
+        mov dword [rbx+0x4d0], 1 << 12  ; EFER.SVME
+        mov dword [rbx+0x550], 0x1000
+        mov dword [rbx+0x558], 0x80000015 ; CR0.PG | ET | EM | PE
+        mov dword [rbx+0x560], 0x400
+        mov dword [rbx+0x568], 0xffff0ff0
+        mov dword [rbx+0x570], 2
+        mov dword [rbx+0x578], 0x7c00
+        mov dword [rbx+0x5d8], 0x7c00
+        mov rax, 0x0007040600070406
+        mov [rbx+0x668], rax            ; guest PAT
+        mov rcx, [r10+VEC_COUNT]
+        mov rsi, [r10+VEC_ITEMS]
+        lea rdi, [rbx+KHV_RAM+0x7c00]
+.copy:
+        mov al, [rsi+8]
+        stosb
+        add rsi, 16
+        loop .copy
+        xor eax, eax
+        jmp .out
+.nomem:
+        mov rax, -2
+        jmp .out
+.step:
+        mov [khv_active], rbx
+        mov rax, [ticks]
+        push rax
+        mov eax, 64
+        push rax
+.again:
+        call khv_enter
+        mov rbx, [khv_active]
+        mov rax, [rbx+0x70]
+        cmp rax, 0x60                   ; host interrupt
+        je .yield
+        cmp rax, 0x78                   ; HLT
+        je .halt
+        cmp rax, 0x7b
+        jne .fault
+        mov rdx, [rbx+0x78]
+        mov eax, edx
+        test eax, 0x0c                 ; no strings or REP
+        jnz .fault
+        mov rax, [rbx+0x80]             ; IOIO next RIP
+        mov [rbx+0x578], rax
+        mov eax, edx
+        shr eax, 16
+        test dl, 1
+        jnz .input
+        cmp ax, 0x3f8
+        je .output
+        cmp ax, 0xe9
+        jne .fault
+.output:
+        mov al, [rbx+0x5f8]
+        cmp al, 13
+        je .next
+        cmp al, 10
+        je .append
+        cmp al, 32
+        jb .next
+        cmp al, 126
+        ja .next
+.append:
+        mov ecx, [rbx+KHV_LENGTH]
+        cmp ecx, 1024
+        jb .store
+        lea rdi, [rbx+KHV_OUTPUT]
+        lea rsi, [rdi+256]
+        mov ecx, 768
+        rep movsb
+        mov ecx, 768
+.store:
+        mov [rbx+KHV_OUTPUT+rcx], al
+        inc ecx
+        mov [rbx+KHV_LENGTH], ecx
+        jmp .next
+.input:
+        cmp ax, 0x3fd
+        je .lsr
+        cmp ax, 0x3f8
+        jne .fault
+        xor eax, eax
+        xchg al, [rbx+KHV_INPUT]
+        jmp .in
+.lsr:
+        cmp byte [rbx+KHV_INPUT], 0
+        setne al
+        or al, 0x60
+.in:
+        test dl, 0x20
+        jz .narrow
+        mov qword [rbx+0x5f8], 0
+.narrow:
+        test dl, 0x10
+        jz .byte
+        mov byte [rbx+0x5f9], 0
+.byte:
+        mov [rbx+0x5f8], al
+.next:
+        mov rax, [ticks]
+        cmp rax, [rsp+8]
+        jne .yield
+        dec qword [rsp]
+        jnz .again
+.yield:
+        xor eax, eax
+        jmp .finish
+.halt:
+        mov eax, 1
+        jmp .finish
+.fault:
+        movzx eax, word [rbx+0x70]
+        add eax, 256
+.finish:
+        add rsp, 16
+        jmp .out
+
+; No scheduler call between CLGI and STGI. With V_INTR_MASKING the
+; host IF at VMRUN stays set even if the guest executes CLI. The timer
+; therefore ends a CPU-bound slice. Preserve host MSRs and hidden state.
+%macro khv_registers 15
+%define khv_action %1
+%rotate 1
+%assign khv_off KHV_REGS
+%rep 14
+%ifidni khv_action,load
+        mov %1, [rax+khv_off]
+%else
+        mov [rax+khv_off], %1
+%endif
+%assign khv_off khv_off+8
+%rotate 1
+%endrep
+%endmacro
+khv_enter:
+        pushfq
+        cli
+        push rbp
+        push r12
+        push r13
+        push r14
+        push r15
+        mov ecx, KHV_EFER
+        rdmsr
+        push rdx
+        push rax
+        or eax, 1 << 12
+        wrmsr
+        clgi
+        mov ecx, KHV_HSAVE_PA
+        rdmsr
+        push rdx
+        push rax
+        lea rax, [rbx+KHV_HSAVE]
+        mov rdx, rax
+        shr rdx, 32
+        wrmsr
+        lea rax, [rbx+KHV_HOST]
+        vmsave
+        mov rax, rbx
+        mov byte [rax+0x5c], 1
+        vmload
+        khv_registers load,rbx,rcx,rdx,rsi,rdi,rbp,r8,r9,r10,r11,r12,r13,r14,r15
+        sti
+        vmrun
+        cli
+        mov rax, [khv_active]
+        khv_registers save,rbx,rcx,rdx,rsi,rdi,rbp,r8,r9,r10,r11,r12,r13,r14,r15
+        vmsave
+        add rax, KHV_HOST
+        vmload
+        mov ecx, KHV_HSAVE_PA
+        pop rax
+        pop rdx
+        wrmsr
+        stgi
+        mov ecx, KHV_EFER
+        pop rax
+        pop rdx
+        wrmsr
+        pop r15
+        pop r14
+        pop r13
+        pop r12
+        pop rbp
+        popfq
+        ret

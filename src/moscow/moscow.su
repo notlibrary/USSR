@@ -33,6 +33,7 @@ $include "gui.su"
 $include "linux.su"
 $include "china.su"
 $include "accounts.su"
+$include "khv/engine.su"
 $include "daemons/manager.su"
 $include "daemons/ntp.su"
 $include "daemons/dns_service.su"
@@ -1297,6 +1298,7 @@ mo_task_ended(r): a [
     mo_arg(id): a 0 -1
     if(_): {id <= 0} [ return(r): r ]
     if(_): {id = mo_round_task} [ set(mo_round_task): null ]
+    kh_task_end(_): id
     net_drop(_): id 0
     tls_drop(_): id 0
     gui_drop(_): id 0
@@ -1471,6 +1473,7 @@ sys_help(r): a [
     print(_): "  open_file(h): path mode read_line(s): h write_file(n): h text close_file(r): h"
     print(_): "  install(status):        install USSR onto another disk"
     print(_): "  daemon(r): \"name start|stop|restart|status\""
+    print(_): "  kvh(_):                 KHV Control Room on bare-metal AMD SVM hosts"
     print(_): "  spawn(id): name ...     the program as a task of its own, next to the shell"
     print(_): "  tasks(_):  kill(r): id  wait(status): id   the tasks, ending one, its end"
     print(_): "  fg(status): id          the console to a task (Ctrl-C ends it, Ctrl-Z: back)"
@@ -1486,6 +1489,10 @@ sys_help(r): a [
 ]
 
 mo_syscalls(r): [
+    kh_init(_):
+    k_syscall(_): "kvh" "sys_kvh"
+    k_syscall(_): "khv" "sys_khv"
+    k_syscall(_): "khv_tick" "sys_khv_tick"
     set(r): 0
     k_syscall(_): "permissions" "sys_permissions"
     k_syscall(_): "account_identity" "sys_identity"
@@ -1705,6 +1712,7 @@ init(ret): arg_cnt arg_vec [
         print(_): "Moscow: login ended."
         k_halt(_):
     ]
+    if(_): {kh_host = 1 && mo_role = "ted"} [ setenv(_): "USSR_KHV_HOST" "1" ]
     if(_): {single_user = "1"} [ print(_): "moscow: single-user mode, starting the console" ]
     # an installed system starts with the desktop, the shell after it;
     # a key within 3 seconds (the keyboard or the serial line) skips it
@@ -1716,6 +1724,12 @@ init(ret): arg_cnt arg_vec [
             # Launch from the interactive shell, using the same path as
             # a user typing run(_): "kremlin".
             setenv(_): "USSR_MOSCOW_DESKTOP" "1"
+            if(_): {kh_host = 1} [
+                vec(room): ""
+                push(_): room "/bin/khv.ru"
+                push(_): room "boot"
+                sys_spawn(_): room
+            ]
         ]
     ]
     k_vt_enable(_):

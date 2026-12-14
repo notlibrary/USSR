@@ -8035,6 +8035,7 @@ bi_pwd:
 %include "sha256.inc"
 %include "accounts.inc"
 %include "mm.inc"
+%include "khv.inc"
 %include "task.inc"
 %include "vt.inc"
 %include "gc.inc"
@@ -8165,6 +8166,7 @@ bi_table:
         dq n_k_console, bi_k_console
         dq n_k_mem, bi_k_mem
         dq n_k_cpu, bi_k_cpu
+        dq n_k_khv, bi_k_khv
         dq n_k_acpi, bi_k_acpi
         dq n_k_modules, bi_k_modules
         dq n_k_vt_enable, bi_k_vt_enable

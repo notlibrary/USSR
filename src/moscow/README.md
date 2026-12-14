@@ -72,6 +72,11 @@ in Rush to list them.
 [Kaliningrad](../kaliningrad/README.md) opens a remote SSH shell from the
 Moscow console. Linux-built images include its native SSH backend.
 
+## KHV
+
+On bare AMD SVM hosts, [KHV Control Room](khv/README.md) manages small
+32-bit guests described by one UNO device tree each under `/home/ted/khv`.
+
 ## Console accounts
 
 The stock live media start a single master-admin session named `ted`.

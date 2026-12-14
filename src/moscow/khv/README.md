@@ -1,0 +1,98 @@
+# KHV Control Room
+
+KHV is an experimental part of the first Moscow kernel. It runs small
+32-bit x86 programs directly with AMD SVM. Use trusted test images on a
+development machine. The backend has been exercised under emulated SVM,
+and still needs validation on physical AMD hardware.
+
+![KHV Control Room displaying the serial echo guest on the SVM test build](../../../docs/images/khv.png)
+
+## Starting a guest
+
+1. Build the Moscow disk with `make -f moscow.mk img`. Use a writable
+   installation for persistent configurations. Enable AMD SVM in firmware.
+2. Sign in as the master admin on a machine with AMD-V and nested paging.
+   Moscow starts the Control Room with the desktop. To reopen it, double-click
+   **KHV Control Room** on the Kremlin desktop or enter `kvh(_):` in Rush.
+   The Apps folder shortcut and `run(_): "khv"` also work.
+3. Choose **New**, enter a name such as `alpha`, keep the default 2 MiB and
+   `demo.bin`, then choose **Save**. The Control Room copies the bundled
+   serial echo ROM into the private directory on first use.
+4. Choose **Start**. After the greeting appears, type a few keys.
+   Escape halts the demo. **Pause** and **Resume** preserve the CPU and RAM.
+   **Stop** releases the slot and discards RAM. Stop before editing or
+   restarting a halted guest. Closing the window leaves guests running.
+
+The desktop shortcut is offered on eligible hosts. The kernel checks the
+CPU independently of the shortcut and environment. It rejects a reported
+hypervisor, an existing SVM owner, missing AMD SVM or NPT, and firmware
+disablement. CPUID cannot prove physical ownership if a hypervisor hides
+itself. There is no nested mode or user override.
+
+![KHV shortcut and Control Room on the Kremlin desktop in the SVM test build](../../../docs/images/khv-desktop.png)
+
+## Device tree
+
+Each machine has one canonical UNO record. The filename stem is its ID.
+For example, `/home/ted/khv/alpha.uno` contains this single line.
+
+```text
+KHV{cpu=CPU{cores=1,bits=32},ram=RAM{mib=2},boot=ROM{file=`demo.bin`},serial=UART{port=1016}}
+```
+
+The kernel accepts this field order and spelling, with optional outer
+whitespace and at most 1024 bytes. IDs and ROM stems start with an ASCII
+letter or digit and contain up to 31 letters, digits, hyphens or underscores.
+The ROM must be a local `.bin` file in the same directory. **Reload** picks
+up manual edits. Stop a guest before replacing its files.
+
+Up to four guests can occupy slots. Each has one vCPU, 1–16 MiB of private
+RAM and a polled serial port. Guest tasks share the host CPU. A timer
+interrupt or a bounded set of I/O exits returns execution to Moscow.
+The kernel owns the nested page tables, intercept maps, registers and VMCB.
+The worker can request a slice only for its own assigned slot.
+
+## Rush commands
+
+```ussr
+khv(code): "host"
+print(_): code
+khv(state): "start" "alpha"
+khv(state): "status" "alpha"
+khv(text): "screen" "alpha"
+print(_): text
+khv(rc): "key" "alpha" 65
+khv(state): "pause" "alpha"
+khv(state): "resume" "alpha"
+khv(state): "stop" "alpha"
+```
+
+The host result is 1 for available, -1 for a detected hypervisor or SVM
+owner, -2 for an unsupported CPU and -3 for disabled SVM when reported
+by VM_CR. A faulted guest retains its serial log and reports the decimal
+SVM exit code until stopped.
+
+## Writing a ROM
+
+Assemble the included example with
+`nasm -f bin src/moscow/khv/demo.nasm -o demo.bin`. The loader copies
+1–65536 bytes at guest address 0x7c00 and starts there in 32-bit protected
+mode. ESP is 0x7c00, EBX holds the RAM size in bytes, interrupts are off
+and the flat code and data selectors are 8 and 16. The guest GDT starts
+at 0x500, the page directory at 0x1000 and identity page tables at 0x20000.
+
+Use byte I/O. OUT to 0x3f8 or 0xe9 appends printable ASCII or LF to the
+serial log. IN from 0x3fd reports transmitter ready and bit 0 indicates
+a pending key. IN from 0x3f8 consumes that byte. HLT ends execution.
+Unsupported operations such as control-register changes, MSR access,
+CPUID and other device I/O stop the guest. The machine has no BIOS,
+disk controller, network, guest display, FPU or OS bootloader. A stock
+Moscow or Linux ISO cannot boot on this device model.
+
+## Checks
+
+`./ussr tests/khv_device.su` checks the UNO round trip and rejects invalid
+memory sizes, filenames and records. The Moscow QEMU suite checks that
+a virtual host cannot start a guest. On hardware, use the demo procedure
+above, start a second machine with the same ROM and verify that input
+and pause state stay local to the selected machine.
