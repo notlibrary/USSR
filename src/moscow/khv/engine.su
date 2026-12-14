@@ -84,16 +84,20 @@ kh_start(r): slot name [
     str_to_int(size): mib 10
     at(file): tree 3
     concat(rom): "/home/ted/khv/" file
-    kh_file(ok): fs rom 65536
-    if(_): {ok = false} [ return(r): "need a boot ROM of 1 to 65536 bytes" ]
+    at(mode): tree 1
+    str_to_int(bits): mode 10
+    set(limit): 65536
+    if(_): {bits = 16} [ set(limit): 262144 ]
+    kh_file(ok): fs rom limit
+    if(_): {ok = false} [ return(r): "missing or oversized boot ROM" ]
     bl_read_bytes(bytes): fs rom
     bl_read_bytes(worker): fs "/bin/khv-vcpu.ru"
     if(_): {worker = null || bytes = null} [ return(r): "cannot load vCPU or ROM" ]
-    at(mode): tree 1
-    str_to_int(bits): mode 10
     if(_): {bits = 16} [
         len(length): bytes
-        if(_): {length != 65536} [ return(r): "reset mode requires a 64 KiB ROM" ]
+        if(_): {length != 65536 && length != 131072 && length != 262144} [
+            return(r): "reset mode requires a 64, 128 or 256 KiB ROM"
+        ]
     ]
     concat(path): "/home/ted/khv/" name ".iso"
     bl_get(media): fs path

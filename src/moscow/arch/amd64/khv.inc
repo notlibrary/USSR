@@ -193,8 +193,15 @@ bi_k_khv:
         mov r10, [rdi+56]
         mov rcx, [r10+VEC_COUNT]
         dec rcx
+        cmp r11, 16
+        jne .flat_size
+        cmp rcx, 262144
+        jae .out
+        jmp .rom_size_ok
+.flat_size:
         cmp rcx, 65536
         jae .out
+.rom_size_ok:
         mov rdi, [kpool]
         lea rsi, [r9+KHV_RAM+4095]
         push r11
@@ -324,15 +331,15 @@ bi_k_khv:
         lea rdi, [rbx+KHV_RAM+0x7c00]
         jmp .copy_setup
 .reset:
-        ; Alias the last 64 KiB of the first MiB at the top of 32-bit
+        ; Alias the last 256 KiB of the first MiB at the top of 32-bit
         ; physical space. The reset fetch is at CS.base + IP = fffffff0.
         lea rax, [rbx+0x14000+7]
         mov [rbx+KHV_PDPT+3*8], rax
         lea rax, [rbx+0x15000+7]
         mov [rbx+0x14000+511*8], rax
-        lea rax, [rbx+KHV_RAM+0xf0000+5]
-        lea rdi, [rbx+0x15000+496*8]
-        mov ecx, 16
+        lea rax, [rbx+KHV_RAM+0xc0000+5]
+        lea rdi, [rbx+0x15000+448*8]
+        mov ecx, 64
 .reset_alias:
         stosq
         add rax, 4096
@@ -350,7 +357,34 @@ bi_k_khv:
         mov word [rbx+0x484], 0x3ff
         mov word [rbx+0x492], 0x8b
         mov dword [rbx+0x4d0], 1 << 12
-        mov dword [rbx+0x558], 0x60000010
+        ; Apply guest paging even with PE clear. The directory preserves
+        ; the real-mode address space and redirects the reset ROM alias.
+        lea rdi, [rbx+KHV_RAM+0x1000]
+        lea rcx, [r9+0x3fffff]
+        shr rcx, 22
+        mov eax, 0x20003
+.reset_directory:
+        stosd
+        add eax, 4096
+        loop .reset_directory
+        lea rdi, [rbx+KHV_RAM+0x20000]
+        mov rcx, r9
+        shr rcx, 12
+        mov eax, 3
+.reset_pages:
+        stosd
+        add eax, 4096
+        loop .reset_pages
+        mov dword [rbx+KHV_RAM+0x1ffc], 0x24003
+        lea rdi, [rbx+KHV_RAM+0x24f00]
+        mov eax, 0xc0001
+        mov ecx, 64
+.reset_high:
+        stosd
+        add eax, 4096
+        loop .reset_high
+        mov dword [rbx+0x550], 0x1000
+        mov dword [rbx+0x558], 0xe0000010
         mov dword [rbx+0x560], 0x400
         mov dword [rbx+0x568], 0xffff0ff0
         mov dword [rbx+0x570], 2
