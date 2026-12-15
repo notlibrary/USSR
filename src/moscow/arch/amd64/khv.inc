@@ -2,9 +2,11 @@
 ; with a full flush on entry. No host device or host page is passed through.
 ; AMD APM vol. 2, SVM and Appendix B (VMCB layout).
 KHV_RESET_PT equ 0x16000
-KHV_RESET_GPA equ 0x01000000          ; beyond the maximum guest RAM
-KHV_RESET_PAGES equ 6                ; directory, four low PTs, high PT
-KHV_RAM     equ 0x18000
+KHV_RESET_GPA equ 0x20000000          ; beyond the maximum guest RAM
+KHV_RESET_PAGES equ 130              ; directory, 128 low PTs, high PT
+KHV_RAM     equ 0x118000
+KHV_LARGE_NEXT equ 0x13538
+KHV_LARGE_SIZE equ 0x13540
 KHV_REGS    equ 0x13000
 KHV_OUTPUT  equ 0x13100
 KHV_LENGTH  equ 0x13080
@@ -44,6 +46,7 @@ KHV_TIMER_ON equ 0x13529
 KHV_HALTED equ 0x1352a
 PIC_ISR equ 6
 PIC_READ_ISR equ 7
+KHV_ATAPI_BATCH equ 512              ; words per worker slice
 KHV_STRING_BASE equ 0x13530
 KHV_CMOS    equ 0x13600
 KHV_HSAVE   equ 0x1000
@@ -53,13 +56,14 @@ KHV_MSRPM   equ 0x6000
 KHV_NPT     equ 0x8000
 KHV_PDPT    equ 0x9000
 KHV_PD      equ 0xa000
-KHV_PT      equ 0xb000
+KHV_PT      equ 0x18000
 KHV_EFER    equ 0xc0000080
 KHV_HSAVE_PA equ 0xc0010117
 
 align 8
 khv_slots: times 4 dq 0
 khv_active: dq 0
+khv_large_free: dq 0
 ; ModRM register number to KHV_REGS index. EAX and ESP use the VMCB.
 khv_cr0_gpr: db 0,1,2,0,0,5,3,4
 
@@ -172,7 +176,7 @@ bi_k_khv:
         dec dword [rbx+KHV_REGS+8]     ; ECX
         jz .string_done
         ; Resume REP at the same RIP after each bounded batch.
-        test dword [rbx+KHV_REGS+8], 63
+        test dword [rbx+KHV_REGS+8], KHV_ATAPI_BATCH-1
         jz .reply_done
         mov eax, 1
         jmp .out
@@ -190,8 +194,43 @@ bi_k_khv:
 .stop:
         xor esi, esi
         xchg rsi, [khv_slots+r8*8]
+        mov rax, [rbx+KHV_LARGE_SIZE]
+        test rax, rax
+        jz .stop_small
+        lea rcx, [rbx+rax]
+        cmp rbx, [pmm_end]
+        jne .cache_large
+        mov [pmm_end], rcx
+        shr rax, 12
+        add [pmm_free_n], rax
+        ; An earlier stop may have left a reusable range just above us.
+.reclaim_large:
+        lea rdi, [khv_large_free]
+.reclaim_search:
+        mov rsi, [rdi]
+        test rsi, rsi
+        jz .stop_done
+        cmp rsi, [pmm_end]
+        je .reclaim_found
+        lea rdi, [rsi+KHV_LARGE_NEXT]
+        jmp .reclaim_search
+.reclaim_found:
+        mov rax, [rsi+KHV_LARGE_NEXT]
+        mov [rdi], rax
+        mov rax, [rsi+KHV_LARGE_SIZE]
+        add [pmm_end], rax
+        shr rax, 12
+        add [pmm_free_n], rax
+        jmp .reclaim_large
+.cache_large:
+        mov rax, [khv_large_free]
+        mov [rbx+KHV_LARGE_NEXT], rax
+        mov [khv_large_free], rbx
+        jmp .stop_done
+.stop_small:
         mov rdi, [kpool]
         call pool_free
+.stop_done:
         xor eax, eax
         jmp .out
 .probe:
@@ -267,7 +306,7 @@ bi_k_khv:
 .valid_mode:
         mov r9, [rdi+40]               ; MiB
         dec r9
-        cmp r9, 16
+        cmp r9, 512
         jae .out
         inc r9
         shl r9, 20
@@ -284,16 +323,52 @@ bi_k_khv:
         jae .out
 .rom_size_ok:
         mov rdi, [kpool]
-        lea rsi, [r9+KHV_RAM+4095]
+        lea rsi, [r9+KHV_RAM]
         cmp r11, 16
         jne .alloc_guest
         add rsi, KHV_RESET_PAGES*4096
 .alloc_guest:
+        cmp r9, 128 << 20
+        ja .large_alloc
+        add rsi, 4095
         push r11
         call pool_alloc
         pop r11
+        xor edi, edi
+        jmp .got_guest
+.large_alloc:
+        ; Reserve a contiguous range from the top of the frame arena.
+        ; Released ranges can be reused without disturbing the frame list.
+        lea rcx, [khv_large_free]
+.large_search:
+        mov rax, [rcx]
+        test rax, rax
+        jz .large_fresh
+        mov rdi, [rax+KHV_LARGE_SIZE]
+        cmp rdi, rsi
+        jae .large_reuse
+        lea rcx, [rax+KHV_LARGE_NEXT]
+        jmp .large_search
+.large_reuse:
+        mov rdx, [rax+KHV_LARGE_NEXT]
+        mov [rcx], rdx
+        jmp .got_guest
+.large_fresh:
+        mov rax, [pmm_end]
+        sub rax, rsi
+        jc .nomem
+        mov rcx, [pmm_next]
+        add rcx, 16 << 20             ; leave frames for Moscow
+        cmp rax, rcx
+        jb .nomem
+        mov [pmm_end], rax
+        mov rdi, rsi
+        shr rsi, 12
+        sub [pmm_free_n], rsi
+.got_guest:
         test rax, rax
         jz .nomem
+        push rdi
         mov [khv_slots+r8*8], rax
         lea rbx, [rax+4095]
         and rbx, -4096
@@ -306,6 +381,7 @@ bi_k_khv:
         xor eax, eax
         shr rcx, 3
         rep stosq
+        pop qword [rbx+KHV_LARGE_SIZE]
         mov [rbx+KHV_RAM_SIZE], r9
         mov byte [rbx+KHV_PS2+PS2_CONFIG], 0x30
         mov byte [rbx+KHV_DMA1], 0x0f
@@ -345,9 +421,10 @@ bi_k_khv:
         lea rdi, [rbx+KHV_PD]
         lea rcx, [r9+0x1fffff]
         shr rcx, 21
+        lea rax, [rbx+KHV_PT+7]
 .pd:
-        add rax, 4096
         stosq
+        add rax, 4096
         loop .pd
         lea rdi, [rbx+KHV_PT]
         lea rax, [rbx+KHV_RAM+7]
@@ -438,6 +515,14 @@ bi_k_khv:
         mov eax, r9d
         shr eax, 10
         sub eax, 1024
+        cmp eax, 15*1024
+        jbe .cmos_low_ram
+        mov ecx, eax
+        sub ecx, 15*1024
+        shr ecx, 6
+        mov [rbx+KHV_CMOS+0x34], cx
+        mov eax, 15*1024
+.cmos_low_ram:
         mov [rbx+KHV_CMOS+0x17], ax
         mov [rbx+KHV_CMOS+0x30], ax
         mov byte [rbx+KHV_FIRMWARE], 1
@@ -510,8 +595,8 @@ bi_k_khv:
         stosd
         add eax, 4096
         loop .reset_pages
-        mov dword [rsi+0xffc], KHV_RESET_GPA+0x5003
-        lea rdi, [rsi+0x5f00]
+        mov dword [rsi+0xffc], KHV_RESET_GPA+(KHV_RESET_PAGES-1)*4096+3
+        lea rdi, [rsi+(KHV_RESET_PAGES-1)*4096+0xf00]
         mov eax, 0xc0001
         mov ecx, 64
 .reset_high:
@@ -1228,9 +1313,9 @@ bi_k_khv:
         cmp rsi, [rbx+KHV_RAM_SIZE]
         jae .io_fault
         mov [rbx+KHV_STRING_BASE], rsi
-        ; Validate through the next multiple of 64 remaining words.
+        ; Validate through the next batch boundary.
         dec ecx
-        and ecx, 63
+        and ecx, KHV_ATAPI_BATCH-1
         add ecx, ecx
         test word [rbx+0x570], 0x400
         jz .string_forward

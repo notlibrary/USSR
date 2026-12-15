@@ -46,8 +46,9 @@ letter or digit and contain up to 31 letters, digits, hyphens or underscores.
 The ROM must be a local `.bin` file in the same directory. **Reload** picks
 up manual edits. Stop a guest before replacing its files.
 
-Up to four guests can occupy slots. Each has one vCPU, 1–16 MiB of private
-RAM and a polled serial port. Guest tasks share the host CPU. A timer
+Up to four guests can occupy slots. Each has one vCPU, 1–512 MiB of private
+RAM and a polled serial port. Large guests require a contiguous host
+physical memory range. A 512 MiB guest was tested with 2 GiB of host RAM. Guest tasks share the host CPU. A timer
 interrupt or a bounded set of I/O exits returns execution to Moscow.
 The kernel owns the nested page tables, intercept maps, registers and VMCB.
 The worker can request a slice only for its own assigned slot.
@@ -207,7 +208,7 @@ commands including IDENTIFY PACKET DEVICE, READ CAPACITY and READ(10).
 Firmware and flat guests can use `REP INSW` and `REP OUTSW` on port
 0x1f0 with 32-bit offsets and identity-mapped RAM. OUTSW supports
 SeaBIOS’s ES segment override. KHV checks the segment and RAM bounds before
-each batch of up to 64 words. Other string I/O forms stop the guest.
+each batch of up to 512 words. Other string I/O forms stop the guest.
 
 Assemble `nasm -f bin tests/khv_atapi.nasm -o atapi.bin` and launch it
 as a flat 32-bit guest with CorePure64-17.1.iso copied to `atapi.iso`.

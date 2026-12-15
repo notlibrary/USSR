@@ -38,11 +38,11 @@ org 0x7c00
         out dx, al
         mov dx, 0x1f0
         mov edi, 0x9900
-        mov ecx, 65
+        mov ecx, 513
         std
         rep insw
         cld
-        cmp edi, 0x987e
+        cmp edi, 0x94fe
         jne fail
         cmp word [0x9900], 0x8580
         jne fail
