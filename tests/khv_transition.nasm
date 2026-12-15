@@ -207,6 +207,20 @@ long_entry:
         in al, 0x87
         cmp al, 0xff
         jne failed
+        mov al, 0xd3
+        out 0x64, al
+        mov al, 0x56
+        out 0x60, al
+        in al, 0x64
+        and al, 0x21
+        cmp al, 0x21
+        jne failed
+        in al, 0x60
+        cmp al, 0x56
+        jne failed
+        in al, 0x64
+        test al, 0x21
+        jnz failed
         mov al, 'P'
         out 0xe9, al
         hlt

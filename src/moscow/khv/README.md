@@ -115,8 +115,12 @@ With 512 MiB and SeaBIOS, CorePure64 17.1 can load its kernel and
 initrd, decompress Linux in long mode and enter the kernel. In a
 serial-enabled test under emulated SVM, Linux programmed its syscall
 MSRs, initialized the VGA cursor and probed PCI configuration. The next
-unsupported operation in the full ISO test was an i8042 command write
-to port 0x64. The guest has yet to reach userspace.
+stop in the full ISO test was at Linux's interrupt-enabled idle HLT.
+KHV still treats HLT as terminal in long mode. The guest has yet to
+reach userspace.
+
+The i8042 auxiliary loopback command (0xd3) queues the supplied byte
+and marks it as auxiliary data until the guest reads it.
 
 An unrecognized MSR access in long mode delivers a guest #GP(0).
 Linux can use its exception-table fixups to recover from these probes. The legacy
