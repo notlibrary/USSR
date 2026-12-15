@@ -197,5 +197,12 @@ Keep the file in place while the guest runs. The device reads one
 
 The current device handles scalar PIO and a subset of ATAPI packet
 commands including IDENTIFY PACKET DEVICE, READ CAPACITY and READ(10).
-SeaBIOS compatibility still requires string/REP port I/O, firmware
-startup validation and the remaining PC platform support.
+Flat 32-bit code can use `REP INSW` and `REP OUTSW` on port 0x1f0
+with identity-mapped RAM. KHV checks the segment and RAM bounds before
+each batch of up to 64 words. Other string I/O forms stop the guest.
+
+Assemble `nasm -f bin tests/khv_atapi.nasm -o atapi.bin` and launch it
+as a flat 32-bit guest with CorePure64-17.1.iso copied to `atapi.iso`.
+The test reads the primary volume descriptor at sector 16, checks its
+`CD001` signature and verifies a backwards IDENTIFY transfer. Expect
+`P` followed by a halt, or `F` on failure.

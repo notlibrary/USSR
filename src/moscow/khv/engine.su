@@ -33,7 +33,22 @@ sys_khv_tick(r): args [
     if(_): {state = "paused"} [ return(r): 2 ]
     if(_): {state != "running"} [ return(r): -1 ]
     k_khv(r): 2 slot
-    if(_): {r >= 0x20000} [
+    if(_): {r = 0x301f0 || r = 0x311f0} [
+        set(input): {r = 0x311f0}
+        btget(cd): kh_discs slot
+        set(more): 1
+        while(_): {more = 1} [
+            set(value): 0
+            if(_): {cd != null} [
+                set(out): 0
+                if(_): {input = false} [ k_khv(out): 6 slot ]
+                kh_cd_io(value): cd 0x1f0 input out
+            ]
+            k_khv(more): 7 slot value
+        ]
+        set(r): 0
+    ]
+    elif(_): {r >= 0x20000} [
         set(port): {(r - 0x20000) >> 1}
         set(input): {(r & 1) != 0}
         btget(cd): kh_discs slot

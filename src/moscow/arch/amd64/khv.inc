@@ -33,6 +33,7 @@ PS2_PENDING equ 1
 PS2_PARAM   equ 2
 PS2_COUNT   equ 3                    ; low two bits count, bit 5 auxiliary
 PS2_BYTES   equ 4
+KHV_RAM_SIZE equ 0x13508
 KHV_CMOS    equ 0x13600
 KHV_HSAVE   equ 0x1000
 KHV_HOST    equ 0x2000
@@ -109,6 +110,17 @@ bi_k_khv:
         pop rbx
         jmp bi_int_out
 .port_value:
+        test byte [rbx+0x78], 4
+        jz .scalar_value
+        mov ecx, [rbx+KHV_REGS+24]     ; DS:ESI, checked at .string_io
+        movzx eax, word [rbx+KHV_RAM+rcx]
+        jmp .out
+.scalar_value:
+        test byte [rbx+0x78], 0x20
+        jnz .scalar_word
+        movzx eax, byte [rbx+0x5f8]
+        jmp .out
+.scalar_word:
         movzx eax, word [rbx+0x5f8]
         jmp .out
 .port_reply:
@@ -118,6 +130,8 @@ bi_k_khv:
         jne .out
         mov rdx, [rbx+0x78]
         mov eax, [rdi+40]
+        test dl, 4
+        jnz .string_reply
         test dl, 0x20
         jnz .reply_word
         mov [rbx+0x5f8], al
@@ -127,6 +141,32 @@ bi_k_khv:
 .reply_done:
         xor eax, eax
         jmp .out
+.string_reply:
+        ; Commit exactly one word after the device has serviced it.
+        lea rsi, [rbx+KHV_REGS+24]
+        test dl, 1
+        jz .string_advance
+        add rsi, 8
+        mov ecx, [rsi]
+        mov [rbx+KHV_RAM+rcx], ax
+.string_advance:
+        mov ecx, 2
+        test word [rbx+0x570], 0x400   ; DF
+        jz .string_move
+        neg ecx
+.string_move:
+        add [rsi], ecx
+        dec dword [rbx+KHV_REGS+8]     ; ECX
+        jz .string_done
+        ; Resume REP at the same RIP after each bounded batch.
+        test dword [rbx+KHV_REGS+8], 63
+        jz .reply_done
+        mov eax, 1
+        jmp .out
+.string_done:
+        mov rax, [rbx+0x80]
+        mov [rbx+0x578], rax
+        jmp .reply_done
 .screen:
         lea rsi, [rbx+KHV_OUTPUT]
         mov ecx, [rbx+KHV_LENGTH]
@@ -245,6 +285,7 @@ bi_k_khv:
         xor eax, eax
         shr rcx, 3
         rep stosq
+        mov [rbx+KHV_RAM_SIZE], r9
         mov byte [rbx+KHV_PS2+PS2_CONFIG], 0x30
         mov byte [rbx+KHV_DMA1], 0x0f
         mov byte [rbx+KHV_DMA2], 0x0f
@@ -481,8 +522,8 @@ bi_k_khv:
         jne .fault
         mov rdx, [rbx+0x78]
         mov eax, edx
-        test eax, 0x0c                 ; no strings or REP
-        jnz .io_fault
+        test eax, 0x0c
+        jnz .string_io
         mov rax, [rbx+0x80]             ; IOIO next RIP
         mov [rbx+0x578], rax
         mov eax, edx
@@ -1011,6 +1052,73 @@ bi_k_khv:
         jmp .next
 .pci_in16:
         mov [rbx+0x5f8], ax
+        jmp .next
+.string_io:
+        ; REP INSW/OUTSW on the primary data register, flat 32-bit guests.
+        ; QEMU SVM may omit the address-size field. Check the actual
+        ; unprefixed address form against the identity-mapped code bytes.
+        mov ecx, edx
+        and ecx, 0xffff007c
+        cmp ecx, 0x01f0002c
+        jne .io_fault
+        test byte [rbx+KHV_PCI_IDE+4], 1
+        jz .io_fault
+        movzx ecx, word [rbx+0x412]
+        and ecx, 0x600
+        cmp ecx, 0x400
+        jne .io_fault
+        mov rcx, [rbx+0x418]
+        add rcx, [rbx+0x578]
+        lea rsi, [rcx+3]
+        cmp rsi, [rbx+KHV_RAM_SIZE]
+        ja .io_fault
+        lea rsi, [rbx+KHV_RAM+rcx]
+        cmp word [rsi], 0xf366
+        je .string_opcode
+        cmp word [rsi], 0x66f3
+        jne .io_fault
+.string_opcode:
+        mov ecx, [rbx+KHV_REGS+8]
+        test ecx, ecx
+        jz .string_empty
+        mov eax, [rbx+KHV_REGS+32]     ; ES:EDI
+        lea rdi, [rbx+0x400]
+        test dl, 1
+        jz .string_output
+        cmp byte [rsi+2], 0x6d
+        jne .io_fault
+        jmp .string_bounds
+.string_output:
+        cmp byte [rsi+2], 0x6f
+        jne .io_fault
+        mov eax, [rbx+KHV_REGS+24]     ; DS:ESI
+        lea rdi, [rbx+0x430]
+.string_bounds:
+        cmp qword [rdi+8], 0
+        jne .io_fault
+        ; Validate through the next multiple of 64 remaining words.
+        dec ecx
+        and ecx, 63
+        add ecx, ecx
+        test word [rbx+0x570], 0x400
+        jz .string_forward
+        cmp eax, ecx
+        jb .io_fault
+        xor ecx, ecx
+.string_forward:
+        lea rax, [rax+rcx+1]
+        cmp rax, [rbx+KHV_RAM_SIZE]
+        jae .io_fault
+        cmp eax, [rdi+4]
+        ja .io_fault
+        mov eax, 0x301f0               ; string device request + port
+        and edx, 1
+        shl edx, 12
+        or eax, edx
+        jmp .finish
+.string_empty:
+        mov rax, [rbx+0x80]
+        mov [rbx+0x578], rax
         jmp .next
 .atapi:
         ; Forward scalar byte or word operations to the kernel device model.
