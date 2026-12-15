@@ -84,7 +84,9 @@ The ROM ends at 1 MiB and is aliased below 4 GiB. KHV starts the guest
 at 0xfffffff0 with paging enabled and protected mode disabled.
 Firmware can switch protected mode through CR0.PE. KHV keeps the
 boot page tables enabled and preserves the other reset CR0 flags.
-In firmware mode, PUSHF and POPF operate on guest flags. Unprefixed
+In firmware mode, INT and IRET use the guest vector table and stack.
+Firmware can read its IDTR and GDTR and execute PAUSE in polling loops.
+PUSHF and POPF operate on guest flags. Unprefixed
 CPUID reports a synthetic family 6 CPU with no optional feature bits.
 Only leaves 0 and 1 are defined. Other leaves return zeros. This is a
 firmware probe response, not a Linux-capable CPU model. SeaBIOS sees
@@ -159,7 +161,8 @@ setup, mask changes and idle status. Expect `P` followed by a halt.
 `F` indicates a failed check.
 
 Assemble `nasm -f bin tests/khv_cpu.nasm -o cpu.bin` and use it as a
-16-bit reset ROM. It prints `P` and halts after testing the EFLAGS.ID
+16-bit reset ROM. It prints `P` and halts after testing software interrupt return,
+descriptor-table reads, the EFLAGS.ID
 toggle, CPUID leaves and absent fw_cfg signature. Failure prints `F`.
 
 Assemble `nasm -f bin tests/khv_pci.nasm -o pci.bin` and launch it as

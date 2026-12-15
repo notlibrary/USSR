@@ -368,10 +368,15 @@ bi_k_khv:
         and dword [rbx], ~1           ; guest CR0 reads
         ; SVM switches the IDTR and GDTR on guest entry and exit. Firmware
         ; can load its own tables using the guest memory mappings.
+        and dword [rbx+12], ~((1 << 6) | (1 << 7))   ; SIDT and SGDT
         and dword [rbx+12], ~((1 << 10) | (1 << 11)) ; LIDT and LGDT
         ; SeaBIOS toggles EFLAGS.ID to probe CPUID. Let the guest CPU
         ; apply stack width and privilege checks for PUSHF and POPF.
         and dword [rbx+12], ~((1 << 16) | (1 << 17))
+        ; Let guest INT and IRET use the guest vector table and stack.
+        and dword [rbx+12], ~((1 << 20) | (1 << 21))
+        ; Host timer interrupts still preempt firmware PAUSE loops.
+        and dword [rbx+12], ~(1 << 23)
         ; Alias the last 256 KiB of the first MiB at the top of 32-bit
         ; physical space. The reset fetch is at CS.base + IP = fffffff0.
         lea rax, [rbx+0x14000+7]

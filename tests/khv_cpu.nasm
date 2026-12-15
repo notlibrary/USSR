@@ -6,6 +6,31 @@ start:
         xor ax, ax
         mov ss, ax
         mov sp, 0x7c00
+        ; Install a real-mode handler and verify return IP, flags and SP.
+        mov ds, ax
+        mov word [0x60*4], handler
+        mov word [0x60*4+2], cs
+        stc
+        int 0x60
+        jnc fail
+        cmp ax, 0x1234
+        jne fail
+        cmp sp, 0x7c00
+        jne fail
+        ; Check both guest descriptor tables after the interrupt return.
+        sidt [0x500]
+        cmp word [0x500], 0x3ff
+        jne fail
+        cmp dword [0x502], 0
+        jne fail
+        mov word [0x500], 0x17
+        mov dword [0x502], 0x600
+        lgdt [0x500]
+        sgdt [0x510]
+        cmp word [0x510], 0x17
+        jne fail
+        cmp dword [0x512], 0x600
+        jne fail
         pushfd
         pop ecx
         mov edx, ecx
@@ -53,6 +78,10 @@ start:
 fail:   mov al, 'F'
 done:   out 0xe9, al
         hlt
+handler:
+        mov ax, 0x1234
+        clc
+        iret
 times 0xfff0-($-$$) db 0
         jmp 0xf000:start
 times 65536-($-$$) db 0
