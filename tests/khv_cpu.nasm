@@ -67,14 +67,25 @@ start:
         cmp eax, 0x600
         jne fail
         or ebx, ecx
-        or ebx, edx
         jnz fail
+        cmp edx, 0x07008161
+        jne fail
         mov eax, 0x80000000
+        cpuid
+        cmp eax, 0x80000001
+        jne fail
+        cpuid
+        cmp edx, 1 << 29
+        jne fail
+        mov eax, 0x80000002
         cpuid
         or eax, ebx
         or eax, ecx
         or eax, edx
         jnz fail
+        xor al, al
+        out 0xf0, al
+        out 0xf1, al
         mov dx, 0x510
         xor ax, ax
         out dx, ax
