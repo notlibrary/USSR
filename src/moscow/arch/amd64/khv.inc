@@ -567,9 +567,19 @@ bi_k_khv:
         cmp eax, 0x3f6
         je .atapi
         cmp eax, 0x1f0
-        jb .check_cmos
+        jb .check_parallel
         cmp eax, 0x1f7
         jbe .atapi
+.check_parallel:
+        lea ecx, [rax-0x278]
+        cmp ecx, 2
+        jbe .parallel_absent
+        lea ecx, [rax-0x378]
+        cmp ecx, 2
+        jbe .parallel_absent
+        lea ecx, [rax-0x3bc]
+        cmp ecx, 2
+        jbe .parallel_absent
 .check_cmos:
         cmp ax, 0x510
         je .fw_select
@@ -588,6 +598,16 @@ bi_k_khv:
         cmp ax, 0xe9
         je .output
         jmp .io_fault
+.parallel_absent:
+        ; An unattached port reads high and ignores byte writes.
+        mov ecx, edx
+        and ecx, 0x70
+        cmp ecx, 0x10
+        jne .io_fault
+        test dl, 1
+        jz .next
+        mov al, 0xff
+        jmp .in
 ; Polled 8042 controller for firmware. Replies are packed low byte first.
 .ps2:
         mov ecx, edx
