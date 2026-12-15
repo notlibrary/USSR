@@ -22,7 +22,15 @@ bits 32
         in al, dx
         test al, al
         jnz fail
+        mov al, 2
+        out dx, al
         mov dx, 0x3fa
+        in al, dx
+        cmp al, 2
+        jne fail
+        in al, dx
+        cmp al, 1
+        jne fail
         mov al, 7
         out dx, al
         in al, dx

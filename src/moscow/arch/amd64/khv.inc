@@ -1371,10 +1371,13 @@ bi_k_khv:
         test ecx, ecx
         jnz .uart_register
         test dl, 1
-        jz .output
+        jz .uart_transmit
         xor eax, eax
         xchg al, [rbx+KHV_INPUT]
         jmp .in
+.uart_transmit:
+        mov byte [rdi+10], 1          ; transmitter emptied
+        jmp .output
 .uart_control:
         cmp ecx, 2
         je .uart_fifo
@@ -1386,6 +1389,15 @@ bi_k_khv:
         test dl, 1
         jnz .uart_read
         mov al, [rbx+0x5f8]
+        cmp ecx, 1
+        jne .uart_store
+        and al, 0x0f
+        test al, 2
+        jz .uart_store
+        test byte [rdi+1], 2
+        jnz .uart_store
+        mov byte [rdi+10], 1          ; THRE interrupt newly enabled
+.uart_store:
         mov [rdi+rcx], al
         jmp .next
 .uart_read:
@@ -1401,7 +1413,14 @@ bi_k_khv:
         mov byte [rbx+KHV_INPUT], 0
         jmp .next
 .uart_iir:
-        mov al, 1                     ; no pending interrupts
+        mov al, 1                     ; no interrupt pending by default
+        test byte [rdi+1], 2
+        jz .uart_iir_fifo
+        cmp byte [rdi+10], 0
+        je .uart_iir_fifo
+        mov al, 2                     ; THRE interrupt identification
+        mov byte [rdi+10], 0
+.uart_iir_fifo:
         test byte [rdi+2], 1
         jz .in
         or al, 0xc0                   ; FIFOs enabled
