@@ -1,6 +1,9 @@
 ; KHV: kernel-only AMD SVM backend. Single physical CPU, one ASID reused
 ; with a full flush on entry. No host device or host page is passed through.
 ; AMD APM vol. 2, SVM and Appendix B (VMCB layout).
+KHV_RESET_PT equ 0x16000
+KHV_RESET_GPA equ 0x01000000          ; beyond the maximum guest RAM
+KHV_RESET_PAGES equ 6                ; directory, four low PTs, high PT
 KHV_RAM     equ 0x18000
 KHV_REGS    equ 0x13000
 KHV_OUTPUT  equ 0x13100
@@ -279,6 +282,10 @@ bi_k_khv:
 .rom_size_ok:
         mov rdi, [kpool]
         lea rsi, [r9+KHV_RAM+4095]
+        cmp r11, 16
+        jne .alloc_guest
+        add rsi, KHV_RESET_PAGES*4096
+.alloc_guest:
         push r11
         call pool_alloc
         pop r11
@@ -289,6 +296,10 @@ bi_k_khv:
         and rbx, -4096
         mov rdi, rbx
         lea rcx, [r9+KHV_RAM]
+        cmp r11, 16
+        jne .clear_guest
+        add rcx, KHV_RESET_PAGES*4096
+.clear_guest:
         xor eax, eax
         shr rcx, 3
         rep stosq
@@ -460,15 +471,27 @@ bi_k_khv:
         mov dword [rbx+0x4d0], 1 << 12
         ; Apply guest paging even with PE clear. The directory preserves
         ; the real-mode address space and redirects the reset ROM alias.
-        lea rdi, [rbx+KHV_RAM+0x1000]
+        ; Back the bootstrap tables beyond RAM. Only the hardware page
+        ; walker uses these GPAs. No guest linear mapping exposes them.
+        lea rax, [rbx+KHV_RESET_PT+7]
+        mov [rbx+KHV_PD+(KHV_RESET_GPA>>21)*8], rax
+        lea rsi, [rbx+r9+KHV_RAM]
+        lea rax, [rsi+7]
+        lea rdi, [rbx+KHV_RESET_PT]
+        mov ecx, KHV_RESET_PAGES
+.reset_nested:
+        stosq
+        add rax, 4096
+        loop .reset_nested
+        mov rdi, rsi
         lea rcx, [r9+0x3fffff]
         shr rcx, 22
-        mov eax, 0x20003
+        mov eax, KHV_RESET_GPA+0x1003
 .reset_directory:
         stosd
         add eax, 4096
         loop .reset_directory
-        lea rdi, [rbx+KHV_RAM+0x20000]
+        lea rdi, [rsi+0x1000]
         mov rcx, r9
         shr rcx, 12
         mov eax, 3
@@ -476,15 +499,15 @@ bi_k_khv:
         stosd
         add eax, 4096
         loop .reset_pages
-        mov dword [rbx+KHV_RAM+0x1ffc], 0x24003
-        lea rdi, [rbx+KHV_RAM+0x24f00]
+        mov dword [rsi+0xffc], KHV_RESET_GPA+0x5003
+        lea rdi, [rsi+0x5f00]
         mov eax, 0xc0001
         mov ecx, 64
 .reset_high:
         stosd
         add eax, 4096
         loop .reset_high
-        mov dword [rbx+0x550], 0x1000
+        mov dword [rbx+0x550], KHV_RESET_GPA
         mov dword [rbx+0x558], 0xe0000010
         mov dword [rbx+0x560], 0x400
         mov dword [rbx+0x568], 0xffff0ff0

@@ -6,6 +6,15 @@ start:
         xor ax, ax
         mov ss, ax
         mov sp, 0x7c00
+        ; Firmware is free to clear the former bootstrap paging area.
+        mov ax, 0x2000
+        mov es, ax
+        xor ax, ax
+        xor di, di
+        mov cx, 0x2800
+        cld
+        rep stosw
+        mov [0x1000], ax
         ; Install a real-mode handler and verify return IP, flags and SP.
         mov ds, ax
         mov word [0x60*4], handler

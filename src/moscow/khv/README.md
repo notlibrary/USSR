@@ -84,6 +84,8 @@ The ROM ends at 1 MiB and is aliased below 4 GiB. KHV starts the guest
 at 0xfffffff0 with paging enabled and protected mode disabled.
 Firmware can switch protected mode through CR0.PE. KHV keeps the
 boot page tables enabled and preserves the other reset CR0 flags.
+The bootstrap page tables sit outside guest RAM so firmware can clear
+conventional memory during POST.
 In firmware mode, INT and IRET use the guest vector table and stack.
 Firmware can read its IDTR and GDTR and execute PAUSE in polling loops.
 PUSHF and POPF operate on guest flags. Unprefixed
