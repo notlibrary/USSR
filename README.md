@@ -50,6 +50,7 @@ The actual list of epithets are:
 - Self-referencing
 - Partially AI designed
 - Command
+- Control
 - Virtually executed
 - Portable
 - Multiplatform
