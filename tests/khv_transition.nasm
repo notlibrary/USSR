@@ -166,6 +166,22 @@ long_entry:
         syscall
         cmp eax, 0x1234
         jne failed
+        ; A guarded probe of an absent MSR must arrive at the guest IDT.
+        lea rax, [rel gp_handler]
+        mov word [0x60d0], ax
+        mov word [0x60d2], 16
+        mov word [0x60d4], 0x8e00
+        shr rax, 16
+        mov word [0x60d6], ax
+        shr rax, 16
+        mov dword [0x60d8], eax
+        mov dword [0x60dc], 0
+        lidt [rel idtr]
+        xor r11d, r11d
+        mov ecx, 0x201e
+        rdmsr
+        cmp r11d, 1
+        jne failed
         mov dx, 0x3d4
         mov ax, 0x420f
         out dx, ax
@@ -191,6 +207,15 @@ long_entry:
         mov al, 'P'
         out 0xe9, al
         hlt
+gp_handler:
+        cmp qword [rsp], 0
+        jne failed
+        add rsp, 8
+        add qword [rsp], 2
+        mov r11d, 1
+        iretq
+idtr:   dw 0xdf
+        dq 0x6000
 syscall_entry:
         mov eax, 0x1234
         jmp rcx

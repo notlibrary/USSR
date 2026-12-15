@@ -1967,7 +1967,7 @@ bi_k_khv:
         cmp ecx, 3
         jbe .guest_syscall_msr
         cmp dword [rbx+KHV_REGS+8], KHV_EFER
-        jne .fault
+        jne .unknown_msr
         test byte [rbx+0x78], 1
         jnz .write_efer
         movzx eax, byte [rbx+KHV_LME]
@@ -1982,6 +1982,17 @@ bi_k_khv:
         mov [rbx+0x5f8], rax
         mov qword [rbx+KHV_REGS+16], 0
         jmp .cpu_done
+.unknown_msr:
+        ; Long-mode kernels probe absent MSRs with an exception fixup.
+        ; Inject #GP(0) at the faulting instruction without accessing a
+        ; host MSR. Keep the early firmware failure behavior.
+        test word [rbx+0x4d0], 1 << 10
+        jz .fault
+        test byte [rbx+0xab], 0x80
+        jnz .fault
+        mov dword [rbx+0xac], 0
+        mov dword [rbx+0xa8], 0x80000b0d
+        jmp .next
 .write_efer:
         test word [rbx+0x4d0], 1 << 10
         jnz .long_efer
