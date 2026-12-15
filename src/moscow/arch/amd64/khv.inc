@@ -6,6 +6,9 @@ KHV_CR3     equ 0x13548
 KHV_CR4     equ 0x13550
 KHV_LME     equ 0x13558
 KHV_CRTC_INDEX equ 0x13559
+KHV_IOAPIC_SEL equ 0x13900
+KHV_IOAPIC_ID equ 0x13904
+KHV_IOAPIC_REDIRECT equ 0x13908
 KHV_CRTC_CURSOR equ 0x1355a
 KHV_HOST_FX equ 0x17000
 KHV_GUEST_FX equ 0x17200
@@ -436,6 +439,12 @@ bi_k_khv:
         xor eax, eax
         shr rcx, 3
         rep stosq
+        xor eax, eax
+.ioapic_reset:
+        mov dword [rbx+KHV_IOAPIC_REDIRECT+rax*8], 1 << 16
+        inc eax
+        cmp eax, 24
+        jb .ioapic_reset
         mov word [rbx+KHV_GUEST_FX], 0x37f
         mov dword [rbx+KHV_GUEST_FX+24], 0x1f80
         pop qword [rbx+KHV_LARGE_SIZE]
@@ -2001,6 +2010,12 @@ bi_k_khv:
         jnc .fault
         bt qword [rbx+0x78], 33       ; reject guest page-table walks
         jc .fault
+        mov eax, 0xfec00000
+        cmp [rbx+0x80], rax
+        je .ioapic
+        add eax, 0x10
+        cmp [rbx+0x80], rax
+        je .ioapic
         test byte [rbx+0x78], 0x12    ; reject writes and instruction fetches
         jnz .fault
         lea rax, [rcx+6]
@@ -2026,6 +2041,105 @@ bi_k_khv:
         mov [rbx+0x5f8], rax
         add qword [rbx+0x578], 6
         jmp .next
+.ioapic:
+        ; Decode MOV r32,[RAX+disp8] and MOV [RAX+disp8],r32.
+        ; The selector also uses the no-displacement form.
+        test byte [rbx+0x78], 0x10
+        jnz .fault
+        mov r8d, [rbx+0x578]
+        and r8d, 4095
+        cmp r8d, 4092
+        ja .fault
+        lea rax, [rcx+4]
+        cmp rax, rdi
+        ja .fault
+        xor r8d, r8d
+        cmp byte [rsi], 0x44         ; REX.R selects r8d through r15d
+        jne .ioapic_opcode
+        inc rsi
+        mov r8d, 8
+.ioapic_opcode:
+        mov al, 0x8b
+        test byte [rbx+0x78], 2
+        jz .ioapic_check_opcode
+        mov al, 0x89
+.ioapic_check_opcode:
+        cmp [rsi], al
+        jne .fault
+        movzx edx, byte [rsi+1]
+        mov eax, edx
+        and eax, 0xc7
+        mov r9d, 2
+        cmp dword [rbx+0x80], 0xfec00000
+        jne .ioapic_window
+        test eax, eax
+        jnz .fault
+        lea rdi, [rbx+KHV_IOAPIC_SEL]
+        jmp .ioapic_operand
+.ioapic_window:
+        cmp eax, 0x40
+        jne .fault
+        cmp byte [rsi+2], 0x10
+        jne .fault
+        inc r9d
+        movzx eax, byte [rbx+KHV_IOAPIC_SEL]
+        lea rdi, [rbx+KHV_IOAPIC_ID]
+        test eax, eax
+        jz .ioapic_operand
+        cmp eax, 2
+        je .ioapic_operand           ; arbitration ID
+        cmp eax, 1
+        je .ioapic_version
+        sub eax, 0x10
+        cmp eax, 48
+        jae .fault
+        lea rdi, [rbx+KHV_IOAPIC_REDIRECT+rax*4]
+        jmp .ioapic_operand
+.ioapic_version:
+        test byte [rbx+0x78], 2
+        jnz .ioapic_retire
+        mov eax, 0x00170011          ; version 0x11, 24 inputs
+        jmp .ioapic_read
+.ioapic_operand:
+        test byte [rbx+0x78], 2
+        jz .ioapic_load
+        call .ioapic_gpr
+        mov eax, [rsi]
+        lea rcx, [rbx+KHV_IOAPIC_ID]
+        cmp rdi, rcx
+        jne .ioapic_store
+        and eax, 0x0f000000
+.ioapic_store:
+        mov [rdi], eax
+        jmp .ioapic_retire
+.ioapic_load:
+        mov eax, [rdi]
+.ioapic_read:
+        call .ioapic_gpr
+        mov [rsi], rax
+.ioapic_retire:
+        cmp r8d, 8
+        jne .ioapic_advance
+        inc r9d
+.ioapic_advance:
+        add [rbx+0x578], r9
+        jmp .next
+.ioapic_gpr:
+        shr edx, 3
+        and edx, 7
+        lea rsi, [rbx+KHV_REGS+48+rdx*8]
+        test r8d, r8d
+        jnz .ioapic_gpr_done
+        lea rsi, [rbx+0x5f8]
+        test edx, edx
+        jz .ioapic_gpr_done
+        lea rsi, [rbx+0x5d8]
+        cmp edx, 4
+        je .ioapic_gpr_done
+        movzx edx, byte [khv_cr_gpr+rdx]
+        lea rsi, [rbx+KHV_REGS+rdx*8]
+.ioapic_gpr_done:
+        ret
 .firmware_apic_version:
         ; SeaBIOS uses MOV EAX,moffs32 in its flat 32-bit firmware code.
         ; Keep the APIC page unmapped and handle only this version read.

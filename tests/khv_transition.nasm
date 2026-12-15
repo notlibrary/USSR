@@ -24,6 +24,7 @@ protected:
         mov dword [0x2000], 0x3003
         mov dword [0x3000], 0x83
         mov dword [0x2018], 0x4003  ; APIC linear mapping in the fourth GiB
+        mov dword [0x4fb0], 0xfec00083
         mov dword [0x4fb8], 0xfee00083
         mov dword [0x3008], 0x83     ; alias low memory at 2 MiB
 %ifdef BAD_CR3
@@ -111,6 +112,23 @@ long_entry:
         jnz failed
         mov eax, [dword rdi+0x30]
         cmp eax, 0x00050014
+        jne failed
+        mov eax, 0xfec00000
+        mov ebx, 1
+        mov [rax], ebx
+        mov eax, [rax+0x10]
+        cmp eax, 0x00170011
+        jne failed
+        mov eax, 0xfec00000
+        mov edx, 0x10
+        mov [rax], edx
+        mov r12d, [rax+0x10]
+        cmp r12d, 0x10000
+        jne failed
+        mov r12d, 0x10031
+        mov [rax+0x10], r12d
+        mov eax, [rax+0x10]
+        cmp eax, 0x10031
         jne failed
         mov dx, 0x3d4
         mov al, 0x0f

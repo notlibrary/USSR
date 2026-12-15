@@ -114,10 +114,14 @@ the port. A guest reset request stops the vCPU with status
 With 512 MiB and SeaBIOS, CorePure64 17.1 can load its kernel and
 initrd, decompress Linux in long mode and enter the kernel. In a
 serial-enabled ISO test under emulated SVM, the first unsupported
-operation was an I/O APIC register selection write at physical
-0xfec00000 (SVM nested page fault 0x400). Long-mode guests can use
-RDTSC and read the fixed local APIC base, ID and version. The guest
-has yet to reach userspace.
+operation after I/O APIC discovery was a write to IA32_STAR
+(MSR 0xc0000081, SVM exit 0x7c). The guest has yet to reach userspace.
+
+The I/O APIC at physical 0xfec00000 supports selector and data-window
+access via the 32-bit MOV forms used during Linux discovery. It stores
+ID and redirection entries and reports 24 inputs. Redirection entries
+start masked. Interrupt delivery continues through the existing PIC
+model.
 
 Assemble `demo64.nasm` to try the long-mode serial demo. ESP is 0x7c00, EBX holds the RAM size in bytes, interrupts are off
 and the flat code and data selectors are 8 and 16. The guest GDT starts
