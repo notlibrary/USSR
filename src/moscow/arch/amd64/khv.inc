@@ -44,6 +44,7 @@ KHV_TIMER_ON equ 0x13529
 KHV_HALTED equ 0x1352a
 PIC_ISR equ 6
 PIC_READ_ISR equ 7
+KHV_STRING_BASE equ 0x13530
 KHV_CMOS    equ 0x13600
 KHV_HSAVE   equ 0x1000
 KHV_HOST    equ 0x2000
@@ -123,6 +124,7 @@ bi_k_khv:
         test byte [rbx+0x78], 4
         jz .scalar_value
         mov ecx, [rbx+KHV_REGS+24]     ; DS:ESI, checked at .string_io
+        add rcx, [rbx+KHV_STRING_BASE]
         movzx eax, word [rbx+KHV_RAM+rcx]
         jmp .out
 .scalar_value:
@@ -158,6 +160,7 @@ bi_k_khv:
         jz .string_advance
         add rsi, 8
         mov ecx, [rsi]
+        add rcx, [rbx+KHV_STRING_BASE]
         mov [rbx+KHV_RAM+rcx], ax
 .string_advance:
         mov ecx, 2
@@ -1147,9 +1150,9 @@ bi_k_khv:
         mov [rbx+0x5f8], ax
         jmp .next
 .string_io:
-        ; REP INSW/OUTSW on the primary data register, flat 32-bit guests.
+        ; REP INSW/OUTSW on the primary data register with 32-bit offsets.
         ; QEMU SVM may omit the address-size field. Check the actual
-        ; unprefixed address form against the identity-mapped code bytes.
+        ; instruction bytes to verify 32-bit addressing and segment choice.
         mov ecx, edx
         and ecx, 0xffff007c
         cmp ecx, 0x01f0002c
@@ -1157,38 +1160,56 @@ bi_k_khv:
         test byte [rbx+KHV_PCI_IDE+4], 1
         jz .io_fault
         movzx ecx, word [rbx+0x412]
-        and ecx, 0x600
-        cmp ecx, 0x400
-        jne .io_fault
+        test ecx, 0x200               ; 64-bit code is unsupported
+        jnz .io_fault
         mov rcx, [rbx+0x418]
         add rcx, [rbx+0x578]
         lea rsi, [rcx+3]
         cmp rsi, [rbx+KHV_RAM_SIZE]
         ja .io_fault
         lea rsi, [rbx+KHV_RAM+rcx]
-        cmp word [rsi], 0xf366
+        lea rdi, [rbx+0x430]           ; default OUTSW source is DS
+        cmp byte [rsi], 0x26
+        jne .string_prefixes
+        inc rsi
+        inc rcx
+        add rcx, 3
+        cmp rcx, [rbx+KHV_RAM_SIZE]
+        ja .io_fault
+        lea rdi, [rbx+0x400]           ; SeaBIOS packet source is ES
+.string_prefixes:
+        mov eax, 0x66                 ; 32-bit code needs a word override
+        test word [rbx+0x412], 0x400
+        jnz .string_check_prefix
+        mov eax, 0x67                 ; 16-bit code needs a 32-bit address
+.string_check_prefix:
+        mov ah, 0xf3
+        cmp [rsi], ax
         je .string_opcode
-        cmp word [rsi], 0x66f3
+        xchg al, ah
+        cmp [rsi], ax
         jne .io_fault
 .string_opcode:
         mov ecx, [rbx+KHV_REGS+8]
         test ecx, ecx
         jz .string_empty
         mov eax, [rbx+KHV_REGS+32]     ; ES:EDI
-        lea rdi, [rbx+0x400]
         test dl, 1
         jz .string_output
+        lea rdi, [rbx+0x400]
         cmp byte [rsi+2], 0x6d
         jne .io_fault
         jmp .string_bounds
 .string_output:
         cmp byte [rsi+2], 0x6f
         jne .io_fault
-        mov eax, [rbx+KHV_REGS+24]     ; DS:ESI
-        lea rdi, [rbx+0x430]
+        mov eax, [rbx+KHV_REGS+24]     ; source offset ESI
 .string_bounds:
-        cmp qword [rdi+8], 0
-        jne .io_fault
+        ; In 32-bit mode segment bases are 32-bit. Reject wraparound.
+        mov rsi, [rdi+8]
+        cmp rsi, [rbx+KHV_RAM_SIZE]
+        jae .io_fault
+        mov [rbx+KHV_STRING_BASE], rsi
         ; Validate through the next multiple of 64 remaining words.
         dec ecx
         and ecx, 63
@@ -1200,10 +1221,12 @@ bi_k_khv:
         xor ecx, ecx
 .string_forward:
         lea rax, [rax+rcx+1]
+        mov ecx, [rdi+4]
+        cmp rax, rcx
+        ja .io_fault
+        add rax, rsi
         cmp rax, [rbx+KHV_RAM_SIZE]
         jae .io_fault
-        cmp eax, [rdi+4]
-        ja .io_fault
         mov eax, 0x301f0               ; string device request + port
         and edx, 1
         shl edx, 12

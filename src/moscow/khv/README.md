@@ -204,8 +204,9 @@ Keep the file in place while the guest runs. The device reads one
 
 The current device handles scalar PIO and a subset of ATAPI packet
 commands including IDENTIFY PACKET DEVICE, READ CAPACITY and READ(10).
-Flat 32-bit code can use `REP INSW` and `REP OUTSW` on port 0x1f0
-with identity-mapped RAM. KHV checks the segment and RAM bounds before
+Firmware and flat guests can use `REP INSW` and `REP OUTSW` on port
+0x1f0 with 32-bit offsets and identity-mapped RAM. OUTSW supports
+SeaBIOS’s ES segment override. KHV checks the segment and RAM bounds before
 each batch of up to 64 words. Other string I/O forms stop the guest.
 
 Assemble `nasm -f bin tests/khv_atapi.nasm -o atapi.bin` and launch it

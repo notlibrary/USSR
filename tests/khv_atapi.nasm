@@ -8,7 +8,7 @@ org 0x7c00
         mov dx, 0x1f0
         mov esi, packet
         mov ecx, 6
-        rep outsw
+        db 0x26, 0x66, 0xf3, 0x6f     ; ES REP OUTSW as encoded by SeaBIOS
         cmp esi, packet+12
         jne fail
         test ecx, ecx
