@@ -1888,6 +1888,8 @@ bi_k_khv:
         cmovnz eax, edx
         cmp [rsi], ax
         jne .fault
+        cmp dword [rbx+KHV_REGS+8], 0xc0000101 ; GS_BASE
+        je .guest_gs_base
         cmp dword [rbx+KHV_REGS+8], KHV_EFER
         jne .fault
         test byte [rbx+0x78], 1
@@ -1910,6 +1912,30 @@ bi_k_khv:
         test eax, ~(1 << 8)
         jnz .fault
         mov [rbx+KHV_LME], ah
+        jmp .cpu_done
+.guest_gs_base:
+        test word [rbx+0x4d0], 1 << 10
+        jz .fault
+        ; VMLOAD/VMSAVE switch the guest's GS base with its segment state.
+        test byte [rbx+0x78], 1
+        jnz .write_gs_base
+        mov rax, [rbx+0x458]
+        mov [rbx+0x5f8], eax
+        mov dword [rbx+0x5fc], 0
+        shr rax, 32
+        mov [rbx+KHV_REGS+16], rax
+        jmp .cpu_done
+.write_gs_base:
+        mov edx, [rbx+KHV_REGS+16]
+        shl rdx, 32
+        mov eax, [rbx+0x5f8]
+        or rax, rdx
+        mov rdx, rax
+        shl rdx, 16
+        sar rdx, 16
+        cmp rax, rdx
+        jne .fault
+        mov [rbx+0x458], rax
         jmp .cpu_done
 .firmware_apic_version:
         ; SeaBIOS uses MOV EAX,moffs32 in its flat 32-bit firmware code.

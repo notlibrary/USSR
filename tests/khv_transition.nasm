@@ -69,6 +69,18 @@ long_entry:
         movq r9, xmm15
         cmp r9, r8
         jne failed
+        mov ecx, 0xc0000101
+        mov dword [0x5100], 0x31415926
+        mov eax, 0x5100
+        xor edx, edx
+        wrmsr
+        rdmsr
+        cmp eax, 0x5100
+        jne failed
+        test edx, edx
+        jnz failed
+        cmp dword [gs:0], 0x31415926
+        jne failed
         mov dx, 0x3d4
         mov al, 0x0f
         out dx, al
