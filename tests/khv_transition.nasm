@@ -91,6 +91,12 @@ long_entry:
         jnz failed
         cmp dword [gs:0], 0x31415926
         jne failed
+        mov ecx, 0xc0000100
+        mov eax, 0x5100
+        xor edx, edx
+        wrmsr
+        cmp dword [fs:0], 0x31415926
+        jne failed
         rdtsc
         shl rdx, 32
         or rax, rdx
@@ -130,12 +136,40 @@ long_entry:
         mov eax, [rax+0x10]
         cmp eax, 0x10031
         jne failed
+        mov ecx, 0xc0000081
+        xor eax, eax
+        mov edx, 16                 ; SYSCALL loads CS=16 and SS=24
+        wrmsr
+        rdmsr
+        cmp edx, 16
+        jne failed
+        test eax, eax
+        jnz failed
+        mov ecx, 0xc0000082
+        lea rax, [rel syscall_entry]
+        mov rdx, rax
+        shr rdx, 32
+        wrmsr
+        mov ecx, 0xc0000084
+        xor eax, eax
+        xor edx, edx
+        wrmsr
+        mov ecx, 0x174
+        mov eax, 16
+        xor edx, edx
+        wrmsr
+        rdmsr
+        cmp eax, 16
+        jne failed
+        test edx, edx
+        jnz failed
+        syscall
+        cmp eax, 0x1234
+        jne failed
         mov dx, 0x3d4
-        mov al, 0x0f
-        out dx, al
+        mov ax, 0x420f
+        out dx, ax
         inc dx
-        mov al, 0x42
-        out dx, al
         xor eax, eax
         in al, dx
         cmp al, 0x42
@@ -143,6 +177,9 @@ long_entry:
         mov al, 'P'
         out 0xe9, al
         hlt
+syscall_entry:
+        mov eax, 0x1234
+        jmp rcx
 times 0xfff0-($-$$) db 0
 bits 16
         jmp 0xf000:0

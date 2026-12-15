@@ -839,7 +839,7 @@ bi_k_khv:
         mov ecx, edx
         and ecx, 0x70
         cmp ecx, 0x10
-        jne .io_fault
+        jne .crtc_word
         lea rdi, [rbx+KHV_CRTC_INDEX]
         cmp ax, 0x3d4
         je .crtc_access
@@ -854,6 +854,22 @@ bi_k_khv:
         jnz .in
         mov al, [rbx+0x5f8]
         mov [rdi], al
+        jmp .next
+.crtc_word:
+        ; OUTW to the index port writes the selector and data together.
+        cmp ecx, 0x20
+        jne .io_fault
+        cmp ax, 0x3d4
+        jne .io_fault
+        test dl, 1
+        jnz .io_fault
+        movzx ecx, byte [rbx+0x5f8]
+        mov [rbx+KHV_CRTC_INDEX], cl
+        sub ecx, 0x0e
+        cmp ecx, 1
+        ja .next
+        mov al, [rbx+0x5f9]
+        mov [rbx+KHV_CRTC_CURSOR+rcx], al
         jmp .next
 .post_delay:
         ; POST/debug and I/O delay writes complete inside the guest.
@@ -1927,8 +1943,20 @@ bi_k_khv:
         jne .fault
         cmp dword [rbx+KHV_REGS+8], 0x1b      ; IA32_APIC_BASE
         je .guest_apic_base
+        cmp dword [rbx+KHV_REGS+8], 0xc0000100 ; FS_BASE
+        je .guest_fs_base
         cmp dword [rbx+KHV_REGS+8], 0xc0000101 ; GS_BASE
         je .guest_gs_base
+        mov ecx, [rbx+KHV_REGS+8]
+        cmp ecx, 0xc0000102           ; KERNEL_GS_BASE
+        je .guest_kernel_gs
+        sub ecx, 0x174                 ; SYSENTER_CS, ESP, EIP
+        cmp ecx, 2
+        jbe .guest_sysenter_msr
+        mov ecx, [rbx+KHV_REGS+8]
+        sub ecx, 0xc0000081           ; STAR, LSTAR, CSTAR, SFMASK
+        cmp ecx, 3
+        jbe .guest_syscall_msr
         cmp dword [rbx+KHV_REGS+8], KHV_EFER
         jne .fault
         test byte [rbx+0x78], 1
@@ -1977,29 +2005,55 @@ bi_k_khv:
         mov [rbx+0x5f8], rax
         mov qword [rbx+KHV_REGS+16], 0
         jmp .cpu_done
+.guest_kernel_gs:
+        lea rdi, [rbx+0x620]
+        jmp .guest_canonical_msr
+.guest_sysenter_msr:
+        lea rdi, [rbx+0x628+rcx*8]
+        test ecx, ecx
+        jnz .guest_canonical_msr
+        jmp .guest_saved_msr
+.guest_syscall_msr:
+        ; These save-area fields are switched by VMLOAD and VMSAVE.
+        lea rdi, [rbx+0x600+rcx*8]
+        cmp ecx, 1
+        je .guest_canonical_msr
+        cmp ecx, 2
+        je .guest_canonical_msr
+        xor ecx, ecx
+        jmp .guest_saved_msr
+.guest_fs_base:
+        lea rdi, [rbx+0x448]
+        jmp .guest_canonical_msr
 .guest_gs_base:
+        lea rdi, [rbx+0x458]
+.guest_canonical_msr:
+        mov ecx, 1
+.guest_saved_msr:
         test word [rbx+0x4d0], 1 << 10
         jz .fault
-        ; VMLOAD/VMSAVE switch the guest's GS base with its segment state.
         test byte [rbx+0x78], 1
-        jnz .write_gs_base
-        mov rax, [rbx+0x458]
-        mov [rbx+0x5f8], eax
-        mov dword [rbx+0x5fc], 0
+        jnz .write_saved_msr
+        mov rax, [rdi]
+        mov edx, eax
+        mov [rbx+0x5f8], rdx
         shr rax, 32
         mov [rbx+KHV_REGS+16], rax
         jmp .cpu_done
-.write_gs_base:
+.write_saved_msr:
         mov edx, [rbx+KHV_REGS+16]
         shl rdx, 32
         mov eax, [rbx+0x5f8]
         or rax, rdx
+        test ecx, ecx
+        jz .store_saved_msr
         mov rdx, rax
         shl rdx, 16
         sar rdx, 16
         cmp rax, rdx
         jne .fault
-        mov [rbx+0x458], rax
+.store_saved_msr:
+        mov [rdi], rax
         jmp .cpu_done
 .long_apic_read:
         ; Read-only xAPIC identification registers. Match the unprefixed

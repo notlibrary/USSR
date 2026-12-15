@@ -113,9 +113,14 @@ the port. A guest reset request stops the vCPU with status
 
 With 512 MiB and SeaBIOS, CorePure64 17.1 can load its kernel and
 initrd, decompress Linux in long mode and enter the kernel. In a
-serial-enabled ISO test under emulated SVM, the first unsupported
-operation after I/O APIC discovery was a write to IA32_STAR
-(MSR 0xc0000081, SVM exit 0x7c). The guest has yet to reach userspace.
+serial-enabled test under emulated SVM, Linux programmed its syscall
+MSRs and initialized the VGA cursor. The next unsupported operation in
+the kernel-only test was a PCI probe byte write to port 0xcfb. The guest
+has yet to reach userspace.
+
+Long-mode guests can program the SYSCALL and SYSENTER MSRs and the FS,
+GS and kernel GS bases. KHV stores them in the guest VMCB and switches
+them with VMLOAD and VMSAVE.
 
 The I/O APIC at physical 0xfec00000 supports selector and data-window
 access via the 32-bit MOV forms used during Linux discovery. It stores
