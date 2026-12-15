@@ -135,7 +135,18 @@ in-service registers. KHV does not yet deliver hardware interrupts
 to the guest. The firmware can read a synthetic local APIC version
 register at 0xfee00030. Other local APIC operations remain unsupported.
 
+## Programmable interval timer
+
+Ports 0x40–0x43 support binary counter loading, count latching and
+SeaBIOS's channel 0 count read-back command. Counter reads approximate
+a periodic countdown using Moscow's 100 Hz tick. Exact mode timing,
+the channel 2 gate and output on port 0x61, and timer interrupts
+remain unsupported.
+
 ## Checks
+
+Assemble `nasm -f bin tests/khv_pit.nasm -o pit.bin` and run it as a
+32-bit flat guest. Expect `P` followed by a halt, or `F` on failure.
 
 Assemble `nasm -f bin tests/khv_pic.nasm -o pic.bin` and launch it as
 a 32-bit flat guest. It checks the interleaved SeaBIOS setup sequence,

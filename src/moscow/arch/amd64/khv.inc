@@ -16,6 +16,15 @@ KHV_DMA2    equ 0x13098
 KHV_PIC1    equ 0x130a0
 KHV_PIC2    equ 0x130a8
 KHV_PIC_STEP equ 5                  ; next ICW number, zero when ready
+KHV_PIT     equ 0x130b0              ; three 24-byte channel records
+PIT_ACCESS  equ 0
+PIT_PHASE   equ 1
+PIT_LATCHED equ 2
+PIT_RELOAD  equ 4
+PIT_PENDING equ 6
+PIT_EPOCH   equ 8
+PIT_SNAPSHOT equ 16
+PIT_READ_PHASE equ 18
 KHV_PCI_HOST equ 0x13700
 KHV_PCI_IDE  equ 0x13800
 KHV_CMOS    equ 0x13600
@@ -476,6 +485,11 @@ bi_k_khv:
         je .pic_primary
         cmp ecx, 0xa0
         je .pic_secondary
+        cmp eax, 0x40
+        jb .check_dma_secondary
+        cmp eax, 0x43
+        jbe .pit
+.check_dma_secondary:
         cmp eax, 0xd0
         jb .check_pci
         cmp eax, 0xde
@@ -512,6 +526,112 @@ bi_k_khv:
         cmp ax, 0xe9
         je .output
         jmp .io_fault
+; Binary PIT counter programming. Elapsed time follows Moscow's 100 Hz
+; clock. Counters and latches are per guest. No IRQ is generated here.
+.pit:
+        mov ecx, edx
+        and ecx, 0x70
+        cmp ecx, 0x10
+        jne .io_fault
+        sub eax, 0x40
+        cmp eax, 3
+        je .pit_control
+        lea eax, [rax+rax*2]
+        lea rdi, [rbx+KHV_PIT+rax*8]
+        test dl, 1
+        jnz .pit_read
+        mov al, [rbx+0x5f8]
+        movzx ecx, byte [rdi+PIT_ACCESS]
+        cmp ecx, 2
+        je .pit_high_write
+        cmp ecx, 3
+        jne .pit_low_write
+        xor byte [rdi+PIT_PHASE], 1
+        jz .pit_pair_write
+        mov [rdi+PIT_PENDING], al
+        jmp .next
+.pit_pair_write:
+        mov ah, al
+        mov al, [rdi+PIT_PENDING]
+        jmp .pit_load
+.pit_high_write:
+        mov ah, al
+        xor al, al
+        jmp .pit_load
+.pit_low_write:
+        movzx eax, al
+.pit_load:
+        mov [rdi+PIT_RELOAD], ax
+        mov rax, [ticks]
+        mov [rdi+PIT_EPOCH], rax
+        jmp .next
+.pit_control:
+        test dl, 1
+        jnz .io_fault
+        movzx ecx, byte [rbx+0x5f8]
+        mov eax, ecx
+        shr eax, 6
+        cmp eax, 3
+        jne .pit_select
+        ; SeaBIOS uses count-only read-back for channel zero (0xd2).
+        cmp cl, 0xd2
+        jne .io_fault
+        lea rdi, [rbx+KHV_PIT]
+        jmp .pit_latch
+.pit_select:
+        lea eax, [rax+rax*2]
+        lea rdi, [rbx+KHV_PIT+rax*8]
+        mov eax, ecx
+        shr eax, 4
+        and eax, 3
+        jz .pit_latch
+        test cl, 1                     ; BCD counting is unsupported
+        jnz .io_fault
+        mov [rdi+PIT_ACCESS], al
+        mov byte [rdi+PIT_PHASE], 0
+        mov byte [rdi+PIT_READ_PHASE], 0
+        mov byte [rdi+PIT_LATCHED], 0
+        jmp .next
+.pit_latch:
+        cmp byte [rdi+PIT_LATCHED], 0
+        jne .next
+        call .pit_count
+        mov [rdi+PIT_SNAPSHOT], ax
+        mov byte [rdi+PIT_LATCHED], 1
+        jmp .next
+.pit_read:
+        call .pit_count
+        cmp byte [rdi+PIT_LATCHED], 0
+        je .pit_read_byte
+        mov ax, [rdi+PIT_SNAPSHOT]
+.pit_read_byte:
+        cmp byte [rdi+PIT_ACCESS], 2
+        je .pit_high_read
+        cmp byte [rdi+PIT_ACCESS], 3
+        jne .pit_read_done
+        xor byte [rdi+PIT_READ_PHASE], 1
+        jnz .in
+.pit_high_read:
+        mov al, ah
+.pit_read_done:
+        mov byte [rdi+PIT_LATCHED], 0
+        jmp .in
+.pit_count:
+        push rdx
+        movzx ecx, word [rdi+PIT_RELOAD]
+        test ecx, ecx
+        jnz .pit_period
+        mov ecx, 65536
+.pit_period:
+        mov rax, [ticks]
+        sub rax, [rdi+PIT_EPOCH]
+        imul rax, 11932
+        xor edx, edx
+        div rcx
+        mov eax, ecx
+        sub eax, edx
+        pop rdx
+        ret
 ; SeaBIOS interleaves writes to the two PICs. Each advances independently.
 .pic_primary:
         lea rdi, [rbx+KHV_PIC1]
