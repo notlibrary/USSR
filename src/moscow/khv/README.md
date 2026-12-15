@@ -113,9 +113,28 @@ the port. A guest reset request stops the vCPU with status
 
 With 512 MiB and SeaBIOS, CorePure64 17.1 can load its kernel and
 initrd, decompress Linux in long mode and enter the kernel. In a
-serial-enabled ISO test under emulated SVM, the first unsupported
-operation after early PCI probing was RDTSC (SVM exit 0x6e) in a
-kernel-only diagnostic run. The guest has yet to reach userspace.
+serial-enabled test under emulated SVM, Linux programmed its syscall
+MSRs, initialized the VGA cursor and probed PCI configuration. The
+full ISO test reached userspace after Linux woke from its idle HLT.
+The init process exited when glibc reported that the CPU ISA level was
+lower than required, and Linux panicked with exit code 0x00007f00.
+
+The i8042 auxiliary loopback command (0xd3) queues the supplied byte
+and marks it as auxiliary data until the guest reads it.
+
+An unrecognized MSR access in long mode delivers a guest #GP(0).
+Linux can use its exception-table fixups to recover from these probes. The legacy
+DMA page probe at port 0x87 reads 0xff to report an absent register.
+
+Long-mode guests can program the SYSCALL and SYSENTER MSRs and the FS,
+GS and kernel GS bases. KHV stores them in the guest VMCB and switches
+them with VMLOAD and VMSAVE.
+
+The I/O APIC at physical 0xfec00000 supports selector and data-window
+access via the 32-bit MOV forms used during Linux discovery. It stores
+ID and redirection entries and reports 24 inputs. Redirection entries
+start masked. Interrupt delivery continues through the existing PIC
+model.
 
 Assemble `demo64.nasm` to try the long-mode serial demo. ESP is 0x7c00, EBX holds the RAM size in bytes, interrupts are off
 and the flat code and data selectors are 8 and 16. The guest GDT starts
@@ -126,7 +145,9 @@ paging bounds access to the configured guest RAM.
 
 Use byte I/O. OUT to 0x3f8 or 0xe9 appends printable ASCII or LF to the
 serial log. IN from 0x3fd reports transmitter ready and bit 0 indicates
-a pending key. IN from 0x3f8 consumes that byte. HLT ends execution.
+a pending key. IN from 0x3f8 consumes that byte. In a reset-ROM guest,
+HLT with interrupts enabled waits for a virtual IRQ, including after
+the switch to long mode. HLT with interrupts disabled ends execution.
 Unsupported control-register changes, other MSRs, CPUID outside firmware
 mode and unhandled device I/O stop the guest. The machine has no built-in
 BIOS, network, guest display or OS bootloader. A stock
