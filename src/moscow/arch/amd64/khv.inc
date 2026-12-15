@@ -433,6 +433,13 @@ bi_k_khv:
         lea rdi, [rbx+KHV_RAM+0x7c00]
         jmp .copy_setup
 .reset:
+        ; BIOS CMOS memory sizes are in KiB below 16 MiB.
+        mov word [rbx+KHV_CMOS+0x15], 640
+        mov eax, r9d
+        shr eax, 10
+        sub eax, 1024
+        mov [rbx+KHV_CMOS+0x17], ax
+        mov [rbx+KHV_CMOS+0x30], ax
         mov byte [rbx+KHV_FIRMWARE], 1
         and dword [rbx], ~1           ; guest CR0 reads
         ; SVM switches the IDTR and GDTR on guest entry and exit. Firmware
@@ -1527,14 +1534,17 @@ bi_k_khv:
         mov eax, 0xfff00000
         sub rcx, rax
 .firmware_low:
-        cmp rcx, 0xffffe
+        mov rdi, [rbx+KHV_RAM_SIZE]
+        lea rax, [rcx+2]
+        cmp rax, rdi
         ja .fault
         lea rsi, [rbx+KHV_RAM+rcx]
         cmp byte [rbx+0x70], 0x72
         je .firmware_cpuid
         cmp byte [rbx+0x70], 0x4e
         je .firmware_apic_version
-        cmp rcx, 0xffffd
+        lea rax, [rcx+3]
+        cmp rax, rdi
         ja .fault
         cmp word [rsi], 0x220f
         jne .fault
@@ -1563,7 +1573,8 @@ bi_k_khv:
 .firmware_apic_version:
         ; SeaBIOS uses MOV EAX,moffs32 in its flat 32-bit firmware code.
         ; Keep the APIC page unmapped and handle only this version read.
-        cmp rcx, 0xffffb
+        lea rax, [rcx+5]
+        cmp rax, rdi
         ja .fault
         test word [rbx+0x412], 0x400   ; CS.D: 32-bit operand/address size
         jz .fault
