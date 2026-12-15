@@ -764,6 +764,8 @@ bi_k_khv:
 .check_pci:
         cmp eax, 0xcf8
         je .pci_address
+        cmp eax, 0xcfb
+        je .pci_probe
         cmp eax, 0xcfc
         jb .check_ide
         cmp eax, 0xcff
@@ -1309,6 +1311,13 @@ bi_k_khv:
         jmp .in
 ; Configuration mechanism 1. The latch and configuration spaces are
 ; private to this slot and cleared when a new guest is created.
+.pci_probe:
+        ; Linux writes a byte here before probing configuration mechanism 1.
+        ; Only dword cycles at CF8 alter the mechanism 1 address latch.
+        and edx, 0x71
+        cmp edx, 0x10
+        jne .io_fault
+        jmp .next
 .pci_address:
         mov ecx, edx
         and ecx, 0x70

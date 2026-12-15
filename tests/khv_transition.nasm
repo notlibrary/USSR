@@ -174,6 +174,20 @@ long_entry:
         in al, dx
         cmp al, 0x42
         jne failed
+        mov dx, 0xcf8
+        mov eax, 0x80000000
+        out dx, eax
+        mov dx, 0xcfb
+        mov al, 1
+        out dx, al
+        mov dx, 0xcf8
+        in eax, dx
+        cmp eax, 0x80000000
+        jne failed
+        mov dx, 0xcfc
+        in eax, dx
+        cmp eax, 0x00011234
+        jne failed
         mov al, 'P'
         out 0xe9, al
         hlt
