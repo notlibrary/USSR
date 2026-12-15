@@ -34,6 +34,7 @@ PS2_PARAM   equ 2
 PS2_COUNT   equ 3                    ; low two bits count, bit 5 auxiliary
 PS2_BYTES   equ 4
 KHV_RAM_SIZE equ 0x13508
+KHV_UART    equ 0x13510              ; COM1 register storage
 KHV_CMOS    equ 0x13600
 KHV_HSAVE   equ 0x1000
 KHV_HOST    equ 0x2000
@@ -573,13 +574,13 @@ bi_k_khv:
 .check_parallel:
         lea ecx, [rax-0x278]
         cmp ecx, 2
-        jbe .parallel_absent
+        jbe .legacy_port_absent
         lea ecx, [rax-0x378]
         cmp ecx, 2
-        jbe .parallel_absent
+        jbe .legacy_port_absent
         lea ecx, [rax-0x3bc]
         cmp ecx, 2
-        jbe .parallel_absent
+        jbe .legacy_port_absent
 .check_cmos:
         cmp ax, 0x510
         je .fw_select
@@ -591,14 +592,25 @@ bi_k_khv:
         je .cmos
         cmp ax, 0x71
         je .cmos
+        lea ecx, [rax-0x3f8]
+        cmp ecx, 7
+        jbe .uart
+        ; SeaBIOS also probes the three unpopulated COM ports.
+        lea ecx, [rax-0x2f8]
+        cmp ecx, 7
+        jbe .legacy_port_absent
+        lea ecx, [rax-0x3e8]
+        cmp ecx, 7
+        jbe .legacy_port_absent
+        lea ecx, [rax-0x2e8]
+        cmp ecx, 7
+        jbe .legacy_port_absent
         test dl, 1
-        jnz .input
-        cmp ax, 0x3f8
-        je .output
+        jnz .io_fault
         cmp ax, 0xe9
         je .output
         jmp .io_fault
-.parallel_absent:
+.legacy_port_absent:
         ; An unattached port reads high and ignores byte writes.
         mov ecx, edx
         and ecx, 0x70
@@ -1248,15 +1260,65 @@ bi_k_khv:
 .cmos_read:
         mov al, [rbx+KHV_CMOS+rcx]
         jmp .in
-.input:
-        cmp ax, 0x3fd
-        je .lsr
-        cmp ax, 0x3f8
+.uart:
+        mov esi, edx
+        and esi, 0x70
+        cmp esi, 0x10
         jne .io_fault
+        lea rdi, [rbx+KHV_UART]
+        cmp ecx, 1
+        ja .uart_control
+        test byte [rdi+3], 0x80       ; divisor latch access bit
+        jz .uart_data
+        add ecx, 8
+        jmp .uart_register
+.uart_data:
+        test ecx, ecx
+        jnz .uart_register
+        test dl, 1
+        jz .output
         xor eax, eax
         xchg al, [rbx+KHV_INPUT]
         jmp .in
-.lsr:
+.uart_control:
+        cmp ecx, 2
+        je .uart_fifo
+        cmp ecx, 5
+        je .uart_lsr
+        cmp ecx, 6
+        je .uart_msr
+.uart_register:
+        test dl, 1
+        jnz .uart_read
+        mov al, [rbx+0x5f8]
+        mov [rdi+rcx], al
+        jmp .next
+.uart_read:
+        mov al, [rdi+rcx]
+        jmp .in
+.uart_fifo:
+        test dl, 1
+        jnz .uart_iir
+        mov al, [rbx+0x5f8]
+        mov [rdi+2], al
+        test al, 2                    ; clear receive FIFO
+        jz .next
+        mov byte [rbx+KHV_INPUT], 0
+        jmp .next
+.uart_iir:
+        mov al, 1                     ; no pending interrupts
+        test byte [rdi+2], 1
+        jz .in
+        or al, 0xc0                   ; FIFOs enabled
+        jmp .in
+.uart_msr:
+        test dl, 1
+        jz .next
+        xor eax, eax
+        jmp .in
+.uart_lsr:
+        test dl, 1
+        jz .next
         cmp byte [rbx+KHV_INPUT], 0
         setne al
         or al, 0x60
