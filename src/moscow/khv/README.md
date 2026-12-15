@@ -145,7 +145,19 @@ a periodic countdown using Moscow's 100 Hz tick. Exact mode timing,
 the channel 2 gate and output on port 0x61, and timer interrupts
 remain unsupported.
 
+## PS/2 firmware probes
+
+The polled i8042 on ports 0x60 and 0x64 handles controller self-test,
+configuration, port enable and disable, keyboard identification and reset.
+The auxiliary port reports a resend for an absent mouse. Interactive input
+still uses the serial console. Keyboard IRQs and scan code delivery remain
+unsupported.
+
 ## Checks
+
+Assemble `nasm -f bin tests/khv_ps2.nasm -o ps2.bin` and launch it as a
+32-bit flat guest. It checks controller configuration, reply ordering and
+auxiliary status. Expect `P` followed by a halt, or `F` on failure.
 
 Assemble `nasm -f bin tests/khv_pit.nasm -o pit.bin` and run it as a
 32-bit flat guest. Expect `P` followed by a halt, or `F` on failure.

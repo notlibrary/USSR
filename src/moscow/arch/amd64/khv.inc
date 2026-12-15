@@ -27,6 +27,12 @@ PIT_SNAPSHOT equ 16
 PIT_READ_PHASE equ 18
 KHV_PCI_HOST equ 0x13700
 KHV_PCI_IDE  equ 0x13800
+KHV_PS2     equ 0x13500
+PS2_CONFIG  equ 0
+PS2_PENDING equ 1
+PS2_PARAM   equ 2
+PS2_COUNT   equ 3                    ; low two bits count, bit 5 auxiliary
+PS2_BYTES   equ 4
 KHV_CMOS    equ 0x13600
 KHV_HSAVE   equ 0x1000
 KHV_HOST    equ 0x2000
@@ -239,6 +245,7 @@ bi_k_khv:
         xor eax, eax
         shr rcx, 3
         rep stosq
+        mov byte [rbx+KHV_PS2+PS2_CONFIG], 0x30
         mov byte [rbx+KHV_DMA1], 0x0f
         mov byte [rbx+KHV_DMA2], 0x0f
         mov byte [rbx+KHV_PIC1], 0xff
@@ -495,6 +502,10 @@ bi_k_khv:
         cmp eax, 0x43
         jbe .pit
 .check_dma_secondary:
+        cmp eax, 0x60
+        je .ps2
+        cmp eax, 0x64
+        je .ps2
         cmp eax, 0xd0
         jb .check_pci
         cmp eax, 0xde
@@ -507,6 +518,11 @@ bi_k_khv:
         cmp eax, 0xcff
         jbe .pci_data
 .check_ide:
+        cmp eax, 0x376
+        je .atapi
+        lea ecx, [rax-0x170]
+        cmp ecx, 7
+        jbe .atapi
         cmp eax, 0x3f6
         je .atapi
         cmp eax, 0x1f0
@@ -531,6 +547,161 @@ bi_k_khv:
         cmp ax, 0xe9
         je .output
         jmp .io_fault
+; Polled 8042 controller for firmware. Replies are packed low byte first.
+.ps2:
+        mov ecx, edx
+        and ecx, 0x70
+        cmp ecx, 0x10
+        jne .io_fault
+        lea rdi, [rbx+KHV_PS2]
+        test dl, 1
+        jnz .ps2_read
+        cmp al, 0x64
+        mov al, [rbx+0x5f8]
+        je .ps2_command
+        xor ecx, ecx
+        xchg cl, [rdi+PS2_PENDING]
+        cmp cl, 0x60
+        je .ps2_config
+        cmp cl, 0xd1
+        je .ps2_output
+        cmp cl, 0xd4
+        je .ps2_mouse
+        ; Keyboard commands and their arguments.
+        and byte [rdi+PS2_CONFIG], ~0x10
+        cmp byte [rdi+PS2_PARAM], 0
+        jne .ps2_argument
+        cmp al, 0xff
+        je .ps2_reset
+        cmp al, 0xf2
+        je .ps2_identify
+        cmp al, 0xed
+        je .ps2_parameter
+        cmp al, 0xf0
+        je .ps2_parameter
+        cmp al, 0xf3
+        je .ps2_parameter
+        cmp al, 0xf4
+        jb .io_fault
+        cmp al, 0xf6
+        ja .io_fault
+        jmp .ps2_ack
+.ps2_parameter:
+        mov [rdi+PS2_PARAM], al
+        jmp .ps2_ack
+.ps2_argument:
+        xor ecx, ecx
+        xchg cl, [rdi+PS2_PARAM]
+        cmp cl, 0xf0
+        jne .ps2_ack
+        test al, al
+        jnz .ps2_ack
+        mov eax, 0x02fa
+        jmp .ps2_two
+.ps2_ack:
+        mov al, 0xfa
+        jmp .ps2_one
+.ps2_reset:
+        mov eax, 0xaafa
+.ps2_two:
+        mov cl, 2
+        jmp .ps2_reply
+.ps2_identify:
+        mov eax, 0x83abfa
+        mov cl, 3
+        jmp .ps2_reply
+.ps2_mouse:
+        ; Auxiliary port has no attached mouse. Report a resend.
+        mov al, 0xfe
+        mov cl, 0x21
+        jmp .ps2_reply
+.ps2_config:
+        mov [rdi+PS2_CONFIG], al
+        jmp .next
+.ps2_output:
+        test al, 1                     ; active-low reset, A20 stays high
+        jnz .next
+        mov eax, 3
+        jmp .finish
+.ps2_command:
+        mov byte [rdi+PS2_PENDING], 0
+        cmp al, 0x20
+        je .ps2_get_config
+        cmp al, 0x60
+        je .ps2_pending
+        cmp al, 0xd1
+        je .ps2_pending
+        cmp al, 0xd4
+        je .ps2_pending
+        cmp al, 0xaa
+        je .ps2_self_test
+        cmp al, 0xab
+        je .ps2_test_port
+        cmp al, 0xa9
+        je .ps2_test_port
+        cmp al, 0xd0
+        je .ps2_get_output
+        cmp al, 0xfe
+        je .ps2_output
+        mov cl, 0x10
+        cmp al, 0xad
+        je .ps2_disable
+        cmp al, 0xae
+        je .ps2_enable
+        mov cl, 0x20
+        cmp al, 0xa7
+        je .ps2_disable
+        cmp al, 0xa8
+        jne .io_fault
+.ps2_enable:
+        not cl
+        and [rdi+PS2_CONFIG], cl
+        jmp .next
+.ps2_disable:
+        or [rdi+PS2_CONFIG], cl
+        jmp .next
+.ps2_pending:
+        mov [rdi+PS2_PENDING], al
+        jmp .next
+.ps2_get_output:
+        mov al, 3
+        jmp .ps2_one
+.ps2_get_config:
+        mov al, [rdi+PS2_CONFIG]
+        jmp .ps2_one
+.ps2_self_test:
+        or byte [rdi+PS2_CONFIG], 4
+        mov al, 0x55
+        jmp .ps2_one
+.ps2_test_port:
+        xor eax, eax
+.ps2_one:
+        mov cl, 1
+.ps2_reply:
+        mov [rdi+PS2_BYTES], eax
+        mov [rdi+PS2_COUNT], cl
+        jmp .next
+.ps2_read:
+        cmp al, 0x64
+        je .ps2_status
+        xor eax, eax
+        cmp byte [rdi+PS2_COUNT], 0
+        je .in
+        mov al, [rdi+PS2_BYTES]
+        shr dword [rdi+PS2_BYTES], 8
+        and byte [rdi+PS2_COUNT], 3
+        dec byte [rdi+PS2_COUNT]
+        jmp .in
+.ps2_status:
+        mov al, [rdi+PS2_CONFIG]
+        and al, 4
+        cmp byte [rdi+PS2_COUNT], 0
+        je .in
+        mov cl, [rdi+PS2_COUNT]
+        and cl, 0x20
+        or al, cl
+        or al, 1
+        jmp .in
 ; Binary PIT counter programming. Elapsed time follows Moscow's 100 Hz
 ; clock. Counters and latches are per guest. No IRQ is generated here.
 .pit:
@@ -850,8 +1021,14 @@ bi_k_khv:
         cmp ecx, 0x20
         jne .io_fault
 .atapi_decode:
+        ; Only the primary IDE channel is populated.
+        cmp eax, 0x376
+        je .ide_absent
+        cmp eax, 0x1f0
+        jb .ide_absent
         test byte [rbx+KHV_PCI_IDE+4], 1
         jnz .atapi_exit
+.ide_absent:
         test dl, 1
         jz .next
         mov eax, -1

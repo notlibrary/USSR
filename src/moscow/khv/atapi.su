@@ -71,21 +71,34 @@ kh_cd_io(r): cd port input value [
     set(r): 0
     btget(slave): cd "slave" false
     if(_): {input = false && port = 0x1f6} [
+        btput(_): cd "select" {value & 255}
         btput(_): cd "slave" {(value & 16) != 0}
         return(r): 0
     ]
     if(_): {input = false && port = 0x3f6} [
-        if(_): {(value & 4) != 0} [ kh_cd_done(_): cd 0x40 ]
+        if(_): {(value & 4) != 0} [
+            kh_cd_done(_): cd 0x40
+            btput(_): cd "reason" 1
+            btput(_): cd "sector" 1
+            btput(_): cd "slave" false
+            btput(_): cd "select" 0xa0
+        ]
         return(r): 0
     ]
+    if(_): {input && port = 0x1f6} [ btget(r): cd "select" 0xa0 return(r): r ]
     if(_): slave [ return(r): 0 ]
     btget(status): cd "status" 0x40
     btget(data): cd "data"
+    # Firmware probes the drive by writing and reading the task file.
+    if(_): {input = false && data = null} [
+        if(_): {port = 0x1f2} [ btput(_): cd "reason" {value & 255} return(r): 0 ]
+        if(_): {port = 0x1f3} [ btput(_): cd "sector" {value & 255} return(r): 0 ]
+    ]
     if(_): input [
         if(_): {port = 0x1f7 || port = 0x3f6} [ return(r): status ]
         if(_): {port = 0x1f2} [ btget(r): cd "reason" 1 return(r): r ]
         if(_): {port = 0x1f1 && status = 0x41} [ return(r): 4 ]
-        if(_): {port = 0x1f3 && data = null} [ return(r): 1 ]
+        if(_): {port = 0x1f3 && data = null} [ btget(r): cd "sector" 1 return(r): r ]
         if(_): {port = 0x1f4 || port = 0x1f5} [
             if(_): {data = null && port = 0x1f4} [ return(r): 0x14 ]
             if(_): {data = null} [ return(r): 0xeb ]
