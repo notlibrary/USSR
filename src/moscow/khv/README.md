@@ -84,6 +84,11 @@ The ROM ends at 1 MiB and is aliased below 4 GiB. KHV starts the guest
 at 0xfffffff0 with paging enabled and protected mode disabled.
 Firmware can switch protected mode through CR0.PE. KHV keeps the
 boot page tables enabled and preserves the other reset CR0 flags.
+In firmware mode, PUSHF and POPF operate on guest flags. Unprefixed
+CPUID reports a synthetic family 6 CPU with no optional feature bits.
+Only leaves 0 and 1 are defined. Other leaves return zeros. This is a
+firmware probe response, not a Linux-capable CPU model. SeaBIOS sees
+the QEMU fw_cfg signature probe at 0x510/0x511 as an absent device.
 Port 0x92 reports A20 enabled. A20 stays enabled when the guest writes
 the port. A guest reset request stops the vCPU with status
 `reset requested`. Full SeaBIOS ISO boot still requires additional
@@ -99,7 +104,7 @@ Use byte I/O. OUT to 0x3f8 or 0xe9 appends printable ASCII or LF to the
 serial log. IN from 0x3fd reports transmitter ready and bit 0 indicates
 a pending key. IN from 0x3f8 consumes that byte. HLT ends execution.
 Unsupported operations such as control-register changes, MSR access,
-CPUID and other device I/O stop the guest. The machine has no built-in BIOS,
+CPUID outside firmware mode and other device I/O stop the guest. The machine has no built-in BIOS,
 network, guest display, FPU or OS bootloader. A stock
 Moscow or Linux ISO cannot boot on this device model.
 
@@ -113,6 +118,10 @@ The IDE command register's I/O enable bit controls the primary ports.
 BARs are fixed at zero and DMA is unavailable. No access reaches host PCI.
 
 ## Checks
+
+Assemble `nasm -f bin tests/khv_cpu.nasm -o cpu.bin` and use it as a
+16-bit reset ROM. It prints `P` and halts after testing the EFLAGS.ID
+toggle, CPUID leaves and absent fw_cfg signature. Failure prints `F`.
 
 Assemble `nasm -f bin tests/khv_pci.nasm -o pci.bin` and launch it as
 a 32-bit flat guest. Expect a halted guest with `P` on its serial console.

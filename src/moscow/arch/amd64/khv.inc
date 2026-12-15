@@ -349,6 +349,9 @@ bi_k_khv:
         ; SVM switches the IDTR and GDTR on guest entry and exit. Firmware
         ; can load its own tables using the guest memory mappings.
         and dword [rbx+12], ~((1 << 10) | (1 << 11)) ; LIDT and LGDT
+        ; SeaBIOS toggles EFLAGS.ID to probe CPUID. Let the guest CPU
+        ; apply stack width and privilege checks for PUSHF and POPF.
+        and dword [rbx+12], ~((1 << 16) | (1 << 17))
         ; Alias the last 256 KiB of the first MiB at the top of 32-bit
         ; physical space. The reset fetch is at CS.base + IP = fffffff0.
         lea rax, [rbx+0x14000+7]
@@ -433,7 +436,9 @@ bi_k_khv:
         mov rbx, [khv_active]
         mov rax, [rbx+0x70]
         cmp rax, 0x10                   ; MOV to CR0
-        je .firmware_cr0
+        je .firmware_instruction
+        cmp rax, 0x72                   ; CPUID
+        je .firmware_instruction
         cmp rax, 0x60                   ; host interrupt
         je .yield
         cmp rax, 0x78                   ; HLT
@@ -462,6 +467,10 @@ bi_k_khv:
         cmp eax, 0x1f7
         jbe .atapi
 .check_cmos:
+        cmp ax, 0x510
+        je .fw_select
+        cmp ax, 0x511
+        je .fw_data
         cmp ax, 0x92
         je .system_control
         cmp ax, 0x70
@@ -591,6 +600,22 @@ bi_k_khv:
         inc ecx
         mov [rbx+KHV_LENGTH], ecx
         jmp .next
+; SeaBIOS probes QEMU fw_cfg. No such device is attached to KHV.
+.fw_select:
+        cmp byte [rbx+KHV_FIRMWARE], 1
+        jne .io_fault
+        and edx, 0x71
+        cmp edx, 0x20                  ; OUTW selector
+        jne .io_fault
+        jmp .next
+.fw_data:
+        cmp byte [rbx+KHV_FIRMWARE], 1
+        jne .io_fault
+        and edx, 0x71
+        cmp edx, 0x11                  ; INB signature
+        jne .io_fault
+        mov al, 0xff
+        jmp .in
 .system_control:
         ; A20 is permanently enabled in KHV's guest address map.
         ; Port 92 is virtual: never forward a reset request to the host.
@@ -668,7 +693,7 @@ bi_k_khv:
 .halt:
         mov eax, 1
         jmp .finish
-.firmware_cr0:
+.firmware_instruction:
         cmp byte [rbx+KHV_FIRMWARE], 1
         jne .fault
         ; Only inspect bytes in the firmware's fixed identity mappings.
@@ -677,16 +702,20 @@ bi_k_khv:
         add rcx, [rbx+0x578]           ; RIP
         mov eax, 0xfffc0000
         cmp rcx, rax
-        jb .cr0_low
-        mov eax, 0xfffffffd
+        jb .firmware_low
+        mov eax, 0xfffffffe
         cmp rcx, rax
         ja .fault
         mov eax, 0xfff00000
         sub rcx, rax
-.cr0_low:
-        cmp rcx, 0xffffd
+.firmware_low:
+        cmp rcx, 0xffffe
         ja .fault
         lea rsi, [rbx+KHV_RAM+rcx]
+        cmp byte [rbx+0x70], 0x72
+        je .firmware_cpuid
+        cmp rcx, 0xffffd
+        ja .fault
         cmp word [rsi], 0x220f
         jne .fault
         movzx ecx, byte [rsi+2]
@@ -710,6 +739,29 @@ bi_k_khv:
         and byte [rbx+0x558], 0xfe
         or [rbx+0x558], al
         add qword [rbx+0x578], 3
+        jmp .next
+.firmware_cpuid:
+        ; SeaBIOS uses unprefixed CPUID. Never expose host CPU features.
+        cmp word [rsi], 0xa20f
+        jne .fault
+        mov eax, [rbx+0x5f8]
+        mov qword [rbx+0x5f8], 0
+        mov qword [rbx+KHV_REGS], 0
+        mov qword [rbx+KHV_REGS+8], 0
+        mov qword [rbx+KHV_REGS+16], 0
+        test eax, eax
+        jz .cpu_vendor
+        cmp eax, 1
+        jne .cpu_done                  ; unsupported leaves return zero
+        mov dword [rbx+0x5f8], 0x600   ; family 6, no optional features
+        jmp .cpu_done
+.cpu_vendor:
+        mov dword [rbx+0x5f8], 1
+        mov dword [rbx+KHV_REGS], 'KHV '     ; EBX
+        mov dword [rbx+KHV_REGS+16], 'Virt'  ; EDX
+        mov dword [rbx+KHV_REGS+8], 'ual '   ; ECX
+.cpu_done:
+        add qword [rbx+0x578], 2
         jmp .next
 .io_fault:
         mov eax, [rbx+0x78]
