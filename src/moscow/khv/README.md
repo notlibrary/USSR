@@ -99,11 +99,24 @@ Use byte I/O. OUT to 0x3f8 or 0xe9 appends printable ASCII or LF to the
 serial log. IN from 0x3fd reports transmitter ready and bit 0 indicates
 a pending key. IN from 0x3f8 consumes that byte. HLT ends execution.
 Unsupported operations such as control-register changes, MSR access,
-CPUID and other device I/O stop the guest. The machine has no BIOS,
-disk controller, network, guest display, FPU or OS bootloader. A stock
+CPUID and other device I/O stop the guest. The machine has no built-in BIOS,
+network, guest display, FPU or OS bootloader. A stock
 Moscow or Linux ISO cannot boot on this device model.
 
+## PCI configuration
+
+Each guest has a private PCI bus with a synthetic host bridge at
+`00:00.0` and a compatibility-mode IDE controller at `00:01.0`.
+Use dword accesses to `0xcf8` and aligned byte, word or dword accesses
+to `0xcfc–0xcff`. Disabled and absent targets read as all ones.
+The IDE command register's I/O enable bit controls the primary ports.
+BARs are fixed at zero and DMA is unavailable. No access reaches host PCI.
+
 ## Checks
+
+Assemble `nasm -f bin tests/khv_pci.nasm -o pci.bin` and launch it as
+a 32-bit flat guest. Expect a halted guest with `P` on its serial console.
+`F` indicates a failed PCI check.
 
 `./ussr tests/khv_device.su` checks the UNO round trip and rejects invalid
 memory sizes, filenames and records. The Moscow QEMU suite checks that

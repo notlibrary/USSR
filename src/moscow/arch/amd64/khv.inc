@@ -8,6 +8,9 @@ KHV_LENGTH  equ 0x13080
 KHV_INPUT   equ 0x13088
 KHV_CMOS_INDEX equ 0x13089
 KHV_FIRMWARE equ 0x1308a
+KHV_PCI_ADDR equ 0x1308c
+KHV_PCI_HOST equ 0x13700
+KHV_PCI_IDE  equ 0x13800
 KHV_CMOS    equ 0x13600
 KHV_HSAVE   equ 0x1000
 KHV_HOST    equ 0x2000
@@ -220,6 +223,13 @@ bi_k_khv:
         xor eax, eax
         shr rcx, 3
         rep stosq
+        ; Synthetic PCI bus 0. The IDE controller uses fixed legacy ports
+        ; (no native mode, BARs, IRQ routing or bus mastering).
+        mov dword [rbx+KHV_PCI_HOST], 0x00011234
+        mov dword [rbx+KHV_PCI_HOST+8], 0x06000000
+        mov dword [rbx+KHV_PCI_IDE], 0x00021234
+        mov dword [rbx+KHV_PCI_IDE+8], 0x01010000
+        mov byte [rbx+KHV_PCI_IDE+4], 1
         ; VMCB control area. Trap control/debug registers, exceptions,
         ; external interrupts, CPUID, HLT, I/O, MSRs and SVM instructions.
         mov dword [rbx], 0x011d011d
@@ -438,6 +448,13 @@ bi_k_khv:
         mov [rbx+0x578], rax
         mov eax, edx
         shr eax, 16
+        cmp eax, 0xcf8
+        je .pci_address
+        cmp eax, 0xcfc
+        jb .check_ide
+        cmp eax, 0xcff
+        jbe .pci_data
+.check_ide:
         cmp eax, 0x3f6
         je .atapi
         cmp eax, 0x1f0
@@ -458,14 +475,94 @@ bi_k_khv:
         cmp ax, 0xe9
         je .output
         jmp .io_fault
+; Configuration mechanism 1. The latch and configuration spaces are
+; private to this slot and cleared when a new guest is created.
+.pci_address:
+        mov ecx, edx
+        and ecx, 0x70
+        cmp ecx, 0x40
+        jne .io_fault
+        mov eax, [rbx+KHV_PCI_ADDR]
+        test dl, 1
+        jnz .pci_in32
+        mov eax, [rbx+0x5f8]
+        and eax, 0x80fffffc
+        mov [rbx+KHV_PCI_ADDR], eax
+        jmp .next
+.pci_data:
+        and eax, 3
+        mov ecx, edx
+        and ecx, 0x70
+        cmp ecx, 0x10
+        je .pci_lookup
+        cmp ecx, 0x20
+        je .pci_word
+        cmp ecx, 0x40
+        jne .io_fault
+        test eax, eax
+        jnz .io_fault
+.pci_word:
+        test al, 1
+        jnz .io_fault
+.pci_lookup:
+        mov edi, [rbx+KHV_PCI_ADDR]
+        movzx esi, dil
+        and edi, 0xffffff00
+        lea r8, [rbx+KHV_PCI_HOST]
+        cmp edi, 0x80000000
+        je .pci_present
+        lea r8, [rbx+KHV_PCI_IDE]
+        cmp edi, 0x80000800
+        je .pci_present
+        test dl, 1
+        jz .next
+        mov eax, -1
+        jmp .pci_input
+.pci_present:
+        test dl, 1
+        jnz .pci_read
+        test eax, eax
+        jnz .next
+        ; Only IDE command.IO is writable. Ignore BAR sizing writes.
+        cmp edi, 0x80000800
+        jne .next
+        cmp esi, 4
+        jne .next
+        mov al, [rbx+0x5f8]
+        and al, 1
+        mov [r8+4], al
+        jmp .next
+.pci_read:
+        ; Fetch an aligned dword and select the addressed byte lane.
+        lea ecx, [rax*8]
+        mov eax, [r8+rsi]
+        shr eax, cl
+.pci_input:
+        test dl, 0x10
+        jnz .in
+        test dl, 0x20
+        jnz .pci_in16
+.pci_in32:
+        mov [rbx+0x5f8], rax
+        jmp .next
+.pci_in16:
+        mov [rbx+0x5f8], ax
+        jmp .next
 .atapi:
         ; Forward scalar byte or word operations to the kernel device model.
         mov ecx, edx
         and ecx, 0x70
         cmp ecx, 0x10
-        je .atapi_exit
+        je .atapi_decode
         cmp ecx, 0x20
         jne .io_fault
+.atapi_decode:
+        test byte [rbx+KHV_PCI_IDE+4], 1
+        jnz .atapi_exit
+        test dl, 1
+        jz .next
+        mov eax, -1
+        jmp .pci_input
 .atapi_exit:
         and edx, 1
         lea eax, [eax+eax+edx+0x20000]
