@@ -18,7 +18,10 @@ if(_): {size != "16" || file != "boot_2.bin"} [ fail(_): "invalid fields" ]
 kh_tree(text): "1" "demo.bin"
 kh_parse(fields): text
 if(_): {fields = null} [ fail(_): "minimum memory" ]
-kh_tree(text): "17" "demo.bin"
+kh_tree(text): "512" "demo.bin"
+kh_parse(fields): text
+if(_): {fields = null} [ fail(_): "maximum memory" ]
+kh_tree(text): "513" "demo.bin"
 kh_parse(fields): text
 if(_): {fields != null} [ fail(_): "oversized RAM" ]
 kh_tree(text): "0" "demo.bin"
