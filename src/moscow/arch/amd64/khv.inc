@@ -624,6 +624,8 @@ bi_k_khv:
         je .fw_select
         cmp ax, 0x511
         je .fw_data
+        cmp ax, 0x80
+        je .post_delay
         cmp ax, 0x92
         je .system_control
         cmp ax, 0x70
@@ -648,6 +650,14 @@ bi_k_khv:
         cmp ax, 0xe9
         je .output
         jmp .io_fault
+.post_delay:
+        ; POST/debug and I/O delay writes complete inside the guest.
+        cmp byte [rbx+KHV_FIRMWARE], 1
+        jne .io_fault
+        and edx, 0x71
+        cmp edx, 0x10
+        jne .io_fault
+        jmp .next
 .legacy_port_absent:
         ; An unattached port reads high and ignores byte writes.
         mov ecx, edx
