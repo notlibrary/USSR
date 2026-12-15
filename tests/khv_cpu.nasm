@@ -57,17 +57,20 @@ start:
         cpuid
         cmp eax, 1
         jne fail
-        cmp ebx, 'KHV '
+        cmp ebx, 'Auth'
         jne fail
-        cmp edx, 'Virt'
+        cmp edx, 'enti'
         jne fail
-        cmp ecx, 'ual '
+        cmp ecx, 'cAMD'
         jne fail
         cpuid
         cmp eax, 0x600
         jne fail
-        or ebx, ecx
+        test ebx, ebx
         jnz fail
+        test ecx, ~((1 << 0) | (1 << 9) | (1 << 13) | (1 << 19) | (1 << 20) | (1 << 23))
+        jnz fail
+        and edx, ~(1 << 23)
         cmp edx, 0x07008161
         jne fail
         mov eax, 0x80000000
@@ -75,6 +78,8 @@ start:
         cmp eax, 0x80000001
         jne fail
         cpuid
+        test ecx, ~1
+        jnz fail
         cmp edx, 1 << 29
         jne fail
         mov eax, 0x80000002

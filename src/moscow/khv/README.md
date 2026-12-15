@@ -99,9 +99,12 @@ string I/O and the bootstrap APIC probe end at the switch.
 In firmware mode, INT and IRET use the guest vector table and stack.
 Firmware can read its IDTR and GDTR and execute PAUSE in polling loops.
 PUSHF and POPF operate on guest flags. Unprefixed
-CPUID reports a synthetic family 6 CPU with FPU, MSR, PAE, CX8, CMOV,
-FXSR, SSE, SSE2 and long mode. Leaves 0, 1, 0x80000000 and 0x80000001
-are defined. Others return zeros. The guest has private x87 and XMM
+CPUID reports the AMD vendor ID with a synthetic family 6 model and
+a limited feature set. KHV reports host-supported MMX, SSE3, SSSE3,
+CX16, SSE4.1, SSE4.2, POPCNT and LAHF/SAHF alongside its baseline
+features. The additional instructions use integer registers or the
+existing x87 and XMM save area. Leaves 0, 1, 0x80000000 and
+0x80000001 are defined. Others return zeros. The guest has private x87 and XMM
 state. KHV models guest EFER, including SCE in long mode, and guest GS_BASE. KHV accepts legacy x87 latch and
 reset byte writes to 0xf0 and 0xf1. The VGA color CRT controller at
 0x3d4/0x3d5 stores the text cursor position (indices 0x0e and 0x0f).
@@ -116,8 +119,9 @@ initrd, decompress Linux in long mode and enter the kernel. In a
 serial-enabled test under emulated SVM, Linux programmed its syscall
 MSRs, initialized the VGA cursor and probed PCI configuration. The
 full ISO test reached userspace after Linux woke from its idle HLT.
-The init process exited when glibc reported that the CPU ISA level was
-lower than required, and Linux panicked with exit code 0x00007f00.
+With the AMD vendor ID and host-supported MMX exposed, glibc passed
+its ISA check and the standard startup scripts reached udev startup.
+A shell prompt has yet to be verified.
 
 The i8042 auxiliary loopback command (0xd3) queues the supplied byte
 and marks it as auxiliary data until the guest reads it.

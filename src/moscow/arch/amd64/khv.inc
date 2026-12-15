@@ -78,6 +78,11 @@ khv_large_free: dq 0
 ; ModRM register number to KHV_REGS index. EAX and ESP use the VMCB.
 khv_cr_gpr: db 0,1,2,0,0,5,3,4
 
+; x86-64-v2 additions use integer registers or existing FXSAVE state.
+KHV_V2_ECX equ (1 << 0) | (1 << 9) | (1 << 13) | (1 << 19) | (1 << 20) | (1 << 23)
+khv_basic_ecx: dd 0
+khv_basic_edx: dd 0
+khv_extended_ecx: dd 0
 khv_ready: db 0
 n_k_khv: db "k_khv",0
 
@@ -331,6 +336,16 @@ bi_k_khv:
         rdmsr
         test eax, 1 << 12               ; another owner of SVM
         jnz .virtual
+        mov eax, 1
+        cpuid
+        and ecx, KHV_V2_ECX
+        mov [khv_basic_ecx], ecx
+        and edx, 1 << 23               ; MMX shares the saved x87 state
+        mov [khv_basic_edx], edx
+        mov eax, 0x80000001
+        cpuid
+        and ecx, 1                     ; LAHF/SAHF in 64-bit mode
+        mov [khv_extended_ecx], ecx
         mov byte [khv_ready], 1
         mov eax, 1
         jmp .out
@@ -2276,19 +2291,25 @@ bi_k_khv:
         jne .cpu_done
         mov dword [rbx+0x5f8], 0x600
         ; FPU, MSR, PAE, CX8, CMOV, FXSR, SSE and SSE2.
-        mov dword [rbx+KHV_REGS+16], 0x07008161
+        mov eax, [khv_basic_edx]
+        or eax, 0x07008161
+        mov [rbx+KHV_REGS+16], eax
+        mov eax, [khv_basic_ecx]
+        mov [rbx+KHV_REGS+8], eax
         jmp .cpu_done
 .cpu_extended:
         mov dword [rbx+0x5f8], 0x80000001
         jmp .cpu_done
 .cpu_long:
         mov dword [rbx+KHV_REGS+16], 1 << 29
+        mov eax, [khv_extended_ecx]
+        mov [rbx+KHV_REGS+8], eax
         jmp .cpu_done
 .cpu_vendor:
         mov dword [rbx+0x5f8], 1
-        mov dword [rbx+KHV_REGS], 'KHV '     ; EBX
-        mov dword [rbx+KHV_REGS+16], 'Virt'  ; EDX
-        mov dword [rbx+KHV_REGS+8], 'ual '   ; ECX
+        mov dword [rbx+KHV_REGS], 'Auth'     ; EBX
+        mov dword [rbx+KHV_REGS+16], 'enti'  ; EDX
+        mov dword [rbx+KHV_REGS+8], 'cAMD'   ; ECX
 .cpu_done:
         add qword [rbx+0x578], 2
         jmp .next
