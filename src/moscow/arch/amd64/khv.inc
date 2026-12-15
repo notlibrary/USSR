@@ -1699,18 +1699,19 @@ bi_k_khv:
         xor eax, eax
         jmp .finish
 .halt:
-        test word [rbx+0x4d0], 1 << 10
-        jnz .halt_exit
         cmp byte [rbx+KHV_FIRMWARE], 1
         jne .halt_exit
         test word [rbx+0x570], 0x200   ; IF
         jz .halt_exit
+        test word [rbx+0x4d0], 1 << 10
+        jnz .long_instruction
         mov rax, [rbx+0x418]
         add rax, [rbx+0x578]
         cmp rax, [rbx+KHV_RAM_SIZE]
         jae .halt_exit
         cmp byte [rbx+KHV_RAM+rax], 0xf4
         jne .halt_exit
+.halt_wait:
         inc qword [rbx+0x578]
         and byte [rbx+0x68], ~1       ; HLT retires the STI shadow
         mov byte [rbx+KHV_HALTED], 1
@@ -1774,6 +1775,8 @@ bi_k_khv:
         jnz .linear
         add r8, [rbx+0x418]
 .linear:
+        cmp byte [rbx+0x70], 0x78
+        je .walk_start
         mov eax, r8d
         and eax, 4095
         cmp eax, 4094                 ; no split instruction fetches
@@ -1812,7 +1815,13 @@ bi_k_khv:
         not rax
         and rax, r8
         lea rcx, [rdx+rax]
-        jmp .firmware_low
+        cmp byte [rbx+0x70], 0x78
+        jne .firmware_low
+        cmp rcx, [rbx+KHV_RAM_SIZE]
+        jae .fault
+        cmp byte [rbx+KHV_RAM+rcx], 0xf4
+        jne .fault
+        jmp .halt_wait
 .descend:
         sub ecx, 9
         jmp .walk

@@ -221,6 +221,34 @@ long_entry:
         in al, 0x64
         test al, 0x21
         jnz failed
+        lea rax, [rel timer_handler]
+        mov word [0x6200], ax
+        mov word [0x6202], 16
+        mov word [0x6204], 0x8e00
+        shr rax, 16
+        mov word [0x6206], ax
+        shr rax, 16
+        mov dword [0x6208], eax
+        mov dword [0x620c], 0
+        mov al, 0x13
+        out 0x20, al
+        mov al, 0x20
+        out 0x21, al
+        mov al, 3
+        out 0x21, al
+        mov al, 0xfe
+        out 0x21, al
+        mov al, 0x34
+        out 0x43, al
+        xor al, al
+        out 0x40, al
+        out 0x40, al
+        xor r11d, r11d
+        sti
+        hlt
+        cli
+        test r11d, r11d
+        jz failed
         mov al, 'P'
         out 0xe9, al
         hlt
@@ -231,7 +259,10 @@ gp_handler:
         add qword [rsp], 2
         mov r11d, 1
         iretq
-idtr:   dw 0xdf
+timer_handler:
+        inc r11d
+        iretq
+idtr:   dw 0x20f
         dq 0x6000
 syscall_entry:
         mov eax, 0x1234
