@@ -807,6 +807,9 @@ bi_k_khv:
         je .post_delay
         cmp ax, 0xf1
         je .post_delay
+        ; No DMA page registers or DMA transfers are attached.
+        cmp ax, 0x87
+        je .legacy_port_absent
         cmp ax, 0x80
         je .post_delay
         cmp ax, 0x92

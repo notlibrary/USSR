@@ -115,11 +115,12 @@ With 512 MiB and SeaBIOS, CorePure64 17.1 can load its kernel and
 initrd, decompress Linux in long mode and enter the kernel. In a
 serial-enabled test under emulated SVM, Linux programmed its syscall
 MSRs, initialized the VGA cursor and probed PCI configuration. The next
-unsupported operation in the full ISO test was a byte read from legacy
-DMA page port 0x87. The guest has yet to reach userspace.
+unsupported operation in the full ISO test was an i8042 command write
+to port 0x64. The guest has yet to reach userspace.
 
 An unrecognized MSR access in long mode delivers a guest #GP(0).
-Linux can use its exception-table fixups to recover from these probes.
+Linux can use its exception-table fixups to recover from these probes. The legacy
+DMA page probe at port 0x87 reads 0xff to report an absent register.
 
 Long-mode guests can program the SYSCALL and SYSENTER MSRs and the FS,
 GS and kernel GS bases. KHV stores them in the guest VMCB and switches

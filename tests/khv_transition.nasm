@@ -204,6 +204,9 @@ long_entry:
         in eax, dx
         cmp eax, 0x00011234
         jne failed
+        in al, 0x87
+        cmp al, 0xff
+        jne failed
         mov al, 'P'
         out 0xe9, al
         hlt
