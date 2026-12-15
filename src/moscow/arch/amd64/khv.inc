@@ -1820,7 +1820,7 @@ bi_k_khv:
         cmp dl, 0x14
         je .write_cr4
         test word [rbx+0x4d0], 1 << 10
-        jnz .fault
+        jnz .long_cr0
         cmp byte [rbx+KHV_LME], 1
         jne .bootstrap_pe
         bt eax, 31
@@ -1843,7 +1843,26 @@ bi_k_khv:
         mov [rbx+0x558], rax
         or word [rbx+0x4d0], (1 << 8) | (1 << 10)
         mov qword [rbx+KHV_PD+(KHV_RESET_GPA>>21)*8], 0
-        and dword [rbx], ~((1 << 3) | (1 << 4) | (1 << 19))
+        ; Linux populates its direct map in its own page-fault handler.
+        and dword [rbx+8], ~(1 << 14)
+        and dword [rbx+12], ~(1 << 25) ; guest INVLPG, scoped to its ASID
+        and dword [rbx], ~((1 << 2) | (1 << 3) | (1 << 4) | (1 << 18) | (1 << 19))
+        jmp .cr_done
+.long_cr0:
+        ; Keep PE and PG set. Accept only the existing architectural mask.
+        mov ecx, eax
+        and ecx, 0x80000001
+        cmp ecx, 0x80000001
+        jne .fault
+        test eax, ~0xe005003f
+        jnz .fault
+        bt eax, 29
+        jnc .long_cr0_apply
+        bt eax, 30
+        jnc .fault
+.long_cr0_apply:
+        or eax, 0x10
+        mov [rbx+0x558], rax
         jmp .cr_done
 .bootstrap_pe:
         and eax, 1
@@ -1858,7 +1877,7 @@ bi_k_khv:
         mov [rbx+KHV_CR3], rax
         jmp .cr_done
 .write_cr4:
-        test eax, ~0x620              ; PAE, OSFXSR, OSXMMEXCPT
+        test eax, ~0x6b0              ; PSE, PAE, PGE, OSFXSR, OSXMMEXCPT
         jnz .fault
         test word [rbx+0x4d0], 1 << 10
         jz .shadow_cr4
@@ -1899,19 +1918,35 @@ bi_k_khv:
         test word [rbx+0x4d0], 1 << 10
         jz .read_efer
         or eax, 1 << 10
+        movzx edx, byte [rbx+0x4d0]
+        and edx, 1
+        or eax, edx
 .read_efer:
         mov [rbx+0x5f8], rax
         mov qword [rbx+KHV_REGS+16], 0
         jmp .cpu_done
 .write_efer:
         test word [rbx+0x4d0], 1 << 10
-        jnz .fault
+        jnz .long_efer
         cmp dword [rbx+KHV_REGS+16], 0
         jne .fault
         mov eax, [rbx+0x5f8]
         test eax, ~(1 << 8)
         jnz .fault
         mov [rbx+KHV_LME], ah
+        jmp .cpu_done
+.long_efer:
+        ; Permit SCE while preserving LME, LMA and the internal SVME bit.
+        cmp dword [rbx+KHV_REGS+16], 0
+        jne .fault
+        mov eax, [rbx+0x5f8]
+        and eax, ~1
+        cmp eax, 0x500
+        jne .fault
+        mov al, [rbx+0x5f8]
+        and al, 1
+        and byte [rbx+0x4d0], ~1
+        or [rbx+0x4d0], al
         jmp .cpu_done
 .guest_gs_base:
         test word [rbx+0x4d0], 1 << 10

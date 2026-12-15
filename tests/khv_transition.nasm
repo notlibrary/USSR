@@ -57,11 +57,18 @@ long_entry:
         mov rax, cr4
         and eax, 0x20
         mov cr4, rax
-        or eax, 0x600
+        or eax, 0x690
         mov cr4, rax
         rdmsr
         cmp eax, 0x500
         jne failed
+        or eax, 1
+        wrmsr
+        rdmsr
+        cmp eax, 0x501
+        jne failed
+        mov eax, 0x80050033
+        db 0x0f, 0x22, 0xc0
         mov r8, 0x123456789abcdef0
         movq xmm15, r8
         xor eax, eax

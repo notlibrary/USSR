@@ -92,8 +92,9 @@ segment with a far transfer. Keep `CPU.bits=16` for a SeaBIOS guest.
 
 KHV supports four-level paging for this transition. The intercepted
 CPUID, EFER and control-register instructions must be unprefixed and
-fit in a single page. KHV permits PAE, OSFXSR and OSXMMEXCPT in CR4.
-After the switch, guest CR3 loads use SVM and nested paging. Firmware
+fit in a single page. KHV permits PSE, PAE, PGE, OSFXSR and OSXMMEXCPT in CR4.
+After the switch, the guest handles page faults and can access CR2, load
+CR3 and use INVLPG. Nested paging still bounds guest physical access. Firmware
 string I/O and the bootstrap APIC probe end at the switch.
 In firmware mode, INT and IRET use the guest vector table and stack.
 Firmware can read its IDTR and GDTR and execute PAUSE in polling loops.
@@ -101,7 +102,7 @@ PUSHF and POPF operate on guest flags. Unprefixed
 CPUID reports a synthetic family 6 CPU with FPU, MSR, PAE, CX8, CMOV,
 FXSR, SSE, SSE2 and long mode. Leaves 0, 1, 0x80000000 and 0x80000001
 are defined. Others return zeros. The guest has private x87 and XMM
-state. KHV models guest EFER and, in long mode, guest GS_BASE. KHV accepts legacy x87 latch and
+state. KHV models guest EFER, including SCE in long mode, and guest GS_BASE. KHV accepts legacy x87 latch and
 reset byte writes to 0xf0 and 0xf1. The VGA color CRT controller at
 0x3d4/0x3d5 stores the text cursor position (indices 0x0e and 0x0f).
 It does not render a display. SeaBIOS sees
@@ -113,8 +114,8 @@ the port. A guest reset request stops the vCPU with status
 With 512 MiB and SeaBIOS, CorePure64 17.1 can load its kernel and
 initrd, decompress Linux in long mode and enter the kernel. In a
 serial-enabled ISO test under emulated SVM, the first unsupported
-operation after initializing GS_BASE was a CR4 write that sets PSE
-(SVM exit 20). The guest has yet to reach userspace.
+operation after early PCI probing was RDTSC (SVM exit 0x6e) in a
+kernel-only diagnostic run. The guest has yet to reach userspace.
 
 Assemble `demo64.nasm` to try the long-mode serial demo. ESP is 0x7c00, EBX holds the RAM size in bytes, interrupts are off
 and the flat code and data selectors are 8 and 16. The guest GDT starts
