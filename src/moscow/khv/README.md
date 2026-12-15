@@ -132,18 +132,18 @@ The ATAPI controller continues to use programmed I/O.
 KHV emulates the initialization sequence of the two 8259 PICs on
 ports 0x20/0x21 and 0xa0/0xa1. Each guest keeps independent vector
 bases, cascade configuration and interrupt masks. The controllers
-accept end-of-interrupt commands and report empty request and
-in-service registers. KHV does not yet deliver hardware interrupts
-to the guest. The firmware can read a synthetic local APIC version
+accept end-of-interrupt commands and track IRQ0 in service. Other
+interrupt sources and request-register reporting remain unsupported. The firmware can read a synthetic local APIC version
 register at 0xfee00030. Other local APIC operations remain unsupported.
 
 ## Programmable interval timer
 
 Ports 0x40–0x43 support binary counter loading, count latching and
 SeaBIOS's channel 0 count read-back command. Counter reads approximate
-a periodic countdown using Moscow's 100 Hz tick. Exact mode timing,
-the channel 2 gate and output on port 0x61, and timer interrupts
-remain unsupported.
+a periodic countdown using Moscow's 100 Hz tick. Channel 0 mode 2
+delivers IRQ0 to firmware through the primary PIC and can wake an
+interrupt-enabled HLT. Exact mode timing and the channel 2 gate and
+output on port 0x61 remain unsupported.
 
 ## PS/2 firmware probes
 
@@ -154,6 +154,11 @@ still uses the serial console. Keyboard IRQs and scan code delivery remain
 unsupported.
 
 ## Checks
+
+Assemble `nasm -f bin tests/khv_irq.nasm -o irq.bin` and run it as a
+16-bit reset ROM. It waits in HLT for two PIT interrupts, acknowledges
+each through the PIC, and prints `P` before halting with interrupts off.
+
 
 Assemble `nasm -f bin tests/khv_ps2.nasm -o ps2.bin` and launch it as a
 32-bit flat guest. It checks controller configuration, reply ordering and

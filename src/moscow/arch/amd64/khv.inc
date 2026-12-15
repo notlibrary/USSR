@@ -35,6 +35,12 @@ PS2_COUNT   equ 3                    ; low two bits count, bit 5 auxiliary
 PS2_BYTES   equ 4
 KHV_RAM_SIZE equ 0x13508
 KHV_UART    equ 0x13510              ; COM1 register storage
+KHV_TIMER_LAST equ 0x13520
+KHV_TIMER_MODE equ 0x13528
+KHV_TIMER_ON equ 0x13529
+KHV_HALTED equ 0x1352a
+PIC_ISR equ 6
+PIC_READ_ISR equ 7
 KHV_CMOS    equ 0x13600
 KHV_HSAVE   equ 0x1000
 KHV_HOST    equ 0x2000
@@ -506,6 +512,12 @@ bi_k_khv:
         mov eax, 64
         push rax
 .again:
+        cmp byte [rbx+KHV_FIRMWARE], 1
+        jne .enter
+        call .timer_irq
+        cmp byte [rbx+KHV_HALTED], 0
+        jne .yield
+.enter:
         call khv_enter
         mov rbx, [khv_active]
         mov rax, [rbx+0x70]
@@ -813,6 +825,14 @@ bi_k_khv:
         mov [rdi+PIT_RELOAD], ax
         mov rax, [ticks]
         mov [rdi+PIT_EPOCH], rax
+        lea rcx, [rbx+KHV_PIT]
+        cmp rdi, rcx
+        jne .next
+        mov [rbx+KHV_TIMER_LAST], rax
+        mov al, [rbx+KHV_TIMER_MODE]
+        and al, 6
+        cmp al, 4
+        sete byte [rbx+KHV_TIMER_ON]
         jmp .next
 .pit_control:
         test dl, 1
@@ -836,6 +856,12 @@ bi_k_khv:
         jz .pit_latch
         test cl, 1                     ; BCD counting is unsupported
         jnz .io_fault
+        lea rsi, [rbx+KHV_PIT]
+        cmp rdi, rsi
+        jne .pit_set_access
+        mov [rbx+KHV_TIMER_MODE], cl
+        mov byte [rbx+KHV_TIMER_ON], 0
+.pit_set_access:
         mov [rdi+PIT_ACCESS], al
         mov byte [rdi+PIT_PHASE], 0
         mov byte [rdi+PIT_READ_PHASE], 0
@@ -904,18 +930,25 @@ bi_k_khv:
         mov byte [rdi+KHV_PIC_STEP], 2
         jmp .next
 .pic_command:
-        ; No pending or in-service IRQs yet. IRR/ISR selection and
-        ; specific/non-specific end-of-interrupt leave the PIC idle.
         cmp al, 0x0a
-        je .next
+        je .pic_select_read
         cmp al, 0x0b
-        je .next
+        je .pic_select_read
         cmp al, 0x20
-        je .next
+        je .pic_eoi
+        cmp al, 0x60                  ; specific EOI for IRQ0
+        je .pic_eoi
         and al, 0xf8
         cmp al, 0x60
         je .next
         jmp .io_fault
+.pic_select_read:
+        and al, 1
+        mov [rdi+PIC_READ_ISR], al
+        jmp .next
+.pic_eoi:
+        mov byte [rdi+PIC_ISR], 0
+        jmp .next
 .pic_data:
         movzx ecx, byte [rdi+KHV_PIC_STEP]
         test ecx, ecx
@@ -946,7 +979,12 @@ bi_k_khv:
         jmp .next
 .pic_read:
         and al, 1
-        jz .in                         ; IRR and ISR are both empty
+        jnz .pic_read_mask
+        cmp byte [rdi+PIC_READ_ISR], 0
+        je .in
+        mov al, [rdi+PIC_ISR]
+        jmp .in
+.pic_read_mask:
         mov al, [rdi]
         jmp .in
 ; 8237 initialization only. No device can request a DMA transfer.
@@ -1342,8 +1380,61 @@ bi_k_khv:
         xor eax, eax
         jmp .finish
 .halt:
+        cmp byte [rbx+KHV_FIRMWARE], 1
+        jne .halt_exit
+        test word [rbx+0x570], 0x200   ; IF
+        jz .halt_exit
+        mov rax, [rbx+0x418]
+        add rax, [rbx+0x578]
+        cmp rax, [rbx+KHV_RAM_SIZE]
+        jae .halt_exit
+        cmp byte [rbx+KHV_RAM+rax], 0xf4
+        jne .halt_exit
+        inc qword [rbx+0x578]
+        and byte [rbx+0x68], ~1       ; HLT retires the STI shadow
+        mov byte [rbx+KHV_HALTED], 1
+        jmp .yield
+.halt_exit:
         mov eax, 1
         jmp .finish
+.timer_irq:
+        ; Deliver IRQ0 on the primary PIC's programmed vector. One edge is
+        ; coalesced while masked or in service. Host ticks are 10 ms apart.
+        cmp byte [rbx+KHV_TIMER_ON], 1
+        jne .timer_done
+        test word [rbx+0x570], 0x200
+        jz .timer_done
+        test byte [rbx+0x68], 1       ; interrupt shadow
+        jnz .timer_done
+        test byte [rbx+0xab], 0x80    ; event already queued
+        jnz .timer_done
+        cmp byte [rbx+KHV_PIC1+KHV_PIC_STEP], 0
+        jne .timer_done
+        test byte [rbx+KHV_PIC1], 1
+        jnz .timer_done
+        cmp byte [rbx+KHV_PIC1+PIC_ISR], 0
+        jne .timer_done
+        mov rax, [ticks]
+        sub rax, [rbx+KHV_TIMER_LAST]
+        imul rax, 11932
+        movzx ecx, word [rbx+KHV_PIT+PIT_RELOAD]
+        test ecx, ecx
+        jnz .timer_period
+        mov ecx, 65536
+.timer_period:
+        cmp rax, rcx
+        jb .timer_done
+        mov rax, [ticks]
+        mov [rbx+KHV_TIMER_LAST], rax
+        movzx eax, byte [rbx+KHV_PIC1+2]
+        or eax, 0x80000000           ; EVENTINJ valid, external interrupt
+        mov [rbx+0xa8], eax
+        mov byte [rbx+KHV_HALTED], 0
+        test byte [rbx+KHV_PIC1+4], 2 ; auto EOI
+        jnz .timer_done
+        mov byte [rbx+KHV_PIC1+PIC_ISR], 1
+.timer_done:
+        ret
 .firmware_instruction:
         cmp byte [rbx+KHV_FIRMWARE], 1
         jne .fault
