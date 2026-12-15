@@ -84,6 +84,11 @@ The ROM ends at 1 MiB and is aliased below 4 GiB. KHV starts the guest
 at 0xfffffff0 with paging enabled and protected mode disabled.
 Firmware can switch protected mode through CR0.PE. KHV keeps the
 boot page tables enabled and preserves the other reset CR0 flags.
+In firmware mode, PUSHF and POPF operate on guest flags. Unprefixed
+CPUID reports a synthetic family 6 CPU with no optional feature bits.
+Only leaves 0 and 1 are defined. Other leaves return zeros. This is a
+firmware probe response, not a Linux-capable CPU model. SeaBIOS sees
+the QEMU fw_cfg signature probe at 0x510/0x511 as an absent device.
 Port 0x92 reports A20 enabled. A20 stays enabled when the guest writes
 the port. A guest reset request stops the vCPU with status
 `reset requested`. Full SeaBIOS ISO boot still requires additional
@@ -99,11 +104,67 @@ Use byte I/O. OUT to 0x3f8 or 0xe9 appends printable ASCII or LF to the
 serial log. IN from 0x3fd reports transmitter ready and bit 0 indicates
 a pending key. IN from 0x3f8 consumes that byte. HLT ends execution.
 Unsupported operations such as control-register changes, MSR access,
-CPUID and other device I/O stop the guest. The machine has no BIOS,
-disk controller, network, guest display, FPU or OS bootloader. A stock
+CPUID outside firmware mode and other device I/O stop the guest. The machine has no built-in BIOS,
+network, guest display, FPU or OS bootloader. A stock
 Moscow or Linux ISO cannot boot on this device model.
 
+## PCI configuration
+
+Each guest has a private PCI bus with a synthetic host bridge at
+`00:00.0` and a compatibility-mode IDE controller at `00:01.0`.
+Use dword accesses to `0xcf8` and aligned byte, word or dword accesses
+to `0xcfc–0xcff`. Disabled and absent targets read as all ones.
+The IDE command register's I/O enable bit controls the primary ports.
+BARs are fixed at zero and DMA is unavailable. No access reaches host PCI.
+
+## Legacy DMA initialization
+
+Each guest has two independent 8237 controller register sets. SeaBIOS can
+reset both controllers, set channel modes and unmask the cascade channel.
+KHV supports byte access to channel masks and reports idle status. There
+are no DMA transfers, address or count registers, or host DMA accesses.
+The ATAPI controller continues to use programmed I/O.
+
+## Legacy interrupt controllers
+
+KHV emulates the initialization sequence of the two 8259 PICs on
+ports 0x20/0x21 and 0xa0/0xa1. Each guest keeps independent vector
+bases, cascade configuration and interrupt masks. The controllers
+accept end-of-interrupt commands and report empty request and
+in-service registers. KHV does not yet deliver hardware interrupts
+to the guest. The firmware can read a synthetic local APIC version
+register at 0xfee00030. Other local APIC operations remain unsupported.
+
+## Programmable interval timer
+
+Ports 0x40–0x43 support binary counter loading, count latching and
+SeaBIOS's channel 0 count read-back command. Counter reads approximate
+a periodic countdown using Moscow's 100 Hz tick. Exact mode timing,
+the channel 2 gate and output on port 0x61, and timer interrupts
+remain unsupported.
+
 ## Checks
+
+Assemble `nasm -f bin tests/khv_pit.nasm -o pit.bin` and run it as a
+32-bit flat guest. Expect `P` followed by a halt, or `F` on failure.
+
+Assemble `nasm -f bin tests/khv_pic.nasm -o pic.bin` and launch it as
+a 32-bit flat guest. It checks the interleaved SeaBIOS setup sequence,
+interrupt masks, idle status, end-of-interrupt commands and single-mode
+reinitialization. Expect `P` followed by a halt, or `F` on failure.
+
+Assemble `nasm -f bin tests/khv_dma.nasm -o dma.bin` and launch it as
+a 32-bit flat guest. It checks independent controller resets, cascade
+setup, mask changes and idle status. Expect `P` followed by a halt.
+`F` indicates a failed check.
+
+Assemble `nasm -f bin tests/khv_cpu.nasm -o cpu.bin` and use it as a
+16-bit reset ROM. It prints `P` and halts after testing the EFLAGS.ID
+toggle, CPUID leaves and absent fw_cfg signature. Failure prints `F`.
+
+Assemble `nasm -f bin tests/khv_pci.nasm -o pci.bin` and launch it as
+a 32-bit flat guest. Expect a halted guest with `P` on its serial console.
+`F` indicates a failed PCI check.
 
 `./ussr tests/khv_device.su` checks the UNO round trip and rejects invalid
 memory sizes, filenames and records. The Moscow QEMU suite checks that

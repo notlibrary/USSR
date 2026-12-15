@@ -8,6 +8,25 @@ KHV_LENGTH  equ 0x13080
 KHV_INPUT   equ 0x13088
 KHV_CMOS_INDEX equ 0x13089
 KHV_FIRMWARE equ 0x1308a
+KHV_PCI_ADDR equ 0x1308c
+; Each 8237 has a channel mask followed by four mode bytes.
+KHV_DMA1    equ 0x13090
+KHV_DMA2    equ 0x13098
+; Two guest-local 8259s. Offset 0 is the mask, 1..4 hold ICW1..4.
+KHV_PIC1    equ 0x130a0
+KHV_PIC2    equ 0x130a8
+KHV_PIC_STEP equ 5                  ; next ICW number, zero when ready
+KHV_PIT     equ 0x130b0              ; three 24-byte channel records
+PIT_ACCESS  equ 0
+PIT_PHASE   equ 1
+PIT_LATCHED equ 2
+PIT_RELOAD  equ 4
+PIT_PENDING equ 6
+PIT_EPOCH   equ 8
+PIT_SNAPSHOT equ 16
+PIT_READ_PHASE equ 18
+KHV_PCI_HOST equ 0x13700
+KHV_PCI_IDE  equ 0x13800
 KHV_CMOS    equ 0x13600
 KHV_HSAVE   equ 0x1000
 KHV_HOST    equ 0x2000
@@ -220,6 +239,17 @@ bi_k_khv:
         xor eax, eax
         shr rcx, 3
         rep stosq
+        mov byte [rbx+KHV_DMA1], 0x0f
+        mov byte [rbx+KHV_DMA2], 0x0f
+        mov byte [rbx+KHV_PIC1], 0xff
+        mov byte [rbx+KHV_PIC2], 0xff
+        ; Synthetic PCI bus 0. The IDE controller uses fixed legacy ports
+        ; (no native mode, BARs, IRQ routing or bus mastering).
+        mov dword [rbx+KHV_PCI_HOST], 0x00011234
+        mov dword [rbx+KHV_PCI_HOST+8], 0x06000000
+        mov dword [rbx+KHV_PCI_IDE], 0x00021234
+        mov dword [rbx+KHV_PCI_IDE+8], 0x01010000
+        mov byte [rbx+KHV_PCI_IDE+4], 1
         ; VMCB control area. Trap control/debug registers, exceptions,
         ; external interrupts, CPUID, HLT, I/O, MSRs and SVM instructions.
         mov dword [rbx], 0x011d011d
@@ -339,6 +369,9 @@ bi_k_khv:
         ; SVM switches the IDTR and GDTR on guest entry and exit. Firmware
         ; can load its own tables using the guest memory mappings.
         and dword [rbx+12], ~((1 << 10) | (1 << 11)) ; LIDT and LGDT
+        ; SeaBIOS toggles EFLAGS.ID to probe CPUID. Let the guest CPU
+        ; apply stack width and privilege checks for PUSHF and POPF.
+        and dword [rbx+12], ~((1 << 16) | (1 << 17))
         ; Alias the last 256 KiB of the first MiB at the top of 32-bit
         ; physical space. The reset fetch is at CS.base + IP = fffffff0.
         lea rax, [rbx+0x14000+7]
@@ -423,7 +456,11 @@ bi_k_khv:
         mov rbx, [khv_active]
         mov rax, [rbx+0x70]
         cmp rax, 0x10                   ; MOV to CR0
-        je .firmware_cr0
+        je .firmware_instruction
+        cmp rax, 0x4e                   ; guest page fault
+        je .firmware_instruction
+        cmp rax, 0x72                   ; CPUID
+        je .firmware_instruction
         cmp rax, 0x60                   ; host interrupt
         je .yield
         cmp rax, 0x78                   ; HLT
@@ -438,6 +475,33 @@ bi_k_khv:
         mov [rbx+0x578], rax
         mov eax, edx
         shr eax, 16
+        cmp eax, 0x08
+        jb .io_fault
+        cmp eax, 0x0f
+        jbe .dma_primary
+        mov ecx, eax
+        and ecx, ~1
+        cmp ecx, 0x20
+        je .pic_primary
+        cmp ecx, 0xa0
+        je .pic_secondary
+        cmp eax, 0x40
+        jb .check_dma_secondary
+        cmp eax, 0x43
+        jbe .pit
+.check_dma_secondary:
+        cmp eax, 0xd0
+        jb .check_pci
+        cmp eax, 0xde
+        jbe .dma_secondary
+.check_pci:
+        cmp eax, 0xcf8
+        je .pci_address
+        cmp eax, 0xcfc
+        jb .check_ide
+        cmp eax, 0xcff
+        jbe .pci_data
+.check_ide:
         cmp eax, 0x3f6
         je .atapi
         cmp eax, 0x1f0
@@ -445,6 +509,10 @@ bi_k_khv:
         cmp eax, 0x1f7
         jbe .atapi
 .check_cmos:
+        cmp ax, 0x510
+        je .fw_select
+        cmp ax, 0x511
+        je .fw_data
         cmp ax, 0x92
         je .system_control
         cmp ax, 0x70
@@ -458,14 +526,331 @@ bi_k_khv:
         cmp ax, 0xe9
         je .output
         jmp .io_fault
+; Binary PIT counter programming. Elapsed time follows Moscow's 100 Hz
+; clock. Counters and latches are per guest. No IRQ is generated here.
+.pit:
+        mov ecx, edx
+        and ecx, 0x70
+        cmp ecx, 0x10
+        jne .io_fault
+        sub eax, 0x40
+        cmp eax, 3
+        je .pit_control
+        lea eax, [rax+rax*2]
+        lea rdi, [rbx+KHV_PIT+rax*8]
+        test dl, 1
+        jnz .pit_read
+        mov al, [rbx+0x5f8]
+        movzx ecx, byte [rdi+PIT_ACCESS]
+        cmp ecx, 2
+        je .pit_high_write
+        cmp ecx, 3
+        jne .pit_low_write
+        xor byte [rdi+PIT_PHASE], 1
+        jz .pit_pair_write
+        mov [rdi+PIT_PENDING], al
+        jmp .next
+.pit_pair_write:
+        mov ah, al
+        mov al, [rdi+PIT_PENDING]
+        jmp .pit_load
+.pit_high_write:
+        mov ah, al
+        xor al, al
+        jmp .pit_load
+.pit_low_write:
+        movzx eax, al
+.pit_load:
+        mov [rdi+PIT_RELOAD], ax
+        mov rax, [ticks]
+        mov [rdi+PIT_EPOCH], rax
+        jmp .next
+.pit_control:
+        test dl, 1
+        jnz .io_fault
+        movzx ecx, byte [rbx+0x5f8]
+        mov eax, ecx
+        shr eax, 6
+        cmp eax, 3
+        jne .pit_select
+        ; SeaBIOS uses count-only read-back for channel zero (0xd2).
+        cmp cl, 0xd2
+        jne .io_fault
+        lea rdi, [rbx+KHV_PIT]
+        jmp .pit_latch
+.pit_select:
+        lea eax, [rax+rax*2]
+        lea rdi, [rbx+KHV_PIT+rax*8]
+        mov eax, ecx
+        shr eax, 4
+        and eax, 3
+        jz .pit_latch
+        test cl, 1                     ; BCD counting is unsupported
+        jnz .io_fault
+        mov [rdi+PIT_ACCESS], al
+        mov byte [rdi+PIT_PHASE], 0
+        mov byte [rdi+PIT_READ_PHASE], 0
+        mov byte [rdi+PIT_LATCHED], 0
+        jmp .next
+.pit_latch:
+        cmp byte [rdi+PIT_LATCHED], 0
+        jne .next
+        call .pit_count
+        mov [rdi+PIT_SNAPSHOT], ax
+        mov byte [rdi+PIT_LATCHED], 1
+        jmp .next
+.pit_read:
+        call .pit_count
+        cmp byte [rdi+PIT_LATCHED], 0
+        je .pit_read_byte
+        mov ax, [rdi+PIT_SNAPSHOT]
+.pit_read_byte:
+        cmp byte [rdi+PIT_ACCESS], 2
+        je .pit_high_read
+        cmp byte [rdi+PIT_ACCESS], 3
+        jne .pit_read_done
+        xor byte [rdi+PIT_READ_PHASE], 1
+        jnz .in
+.pit_high_read:
+        mov al, ah
+.pit_read_done:
+        mov byte [rdi+PIT_LATCHED], 0
+        jmp .in
+.pit_count:
+        push rdx
+        movzx ecx, word [rdi+PIT_RELOAD]
+        test ecx, ecx
+        jnz .pit_period
+        mov ecx, 65536
+.pit_period:
+        mov rax, [ticks]
+        sub rax, [rdi+PIT_EPOCH]
+        imul rax, 11932
+        xor edx, edx
+        div rcx
+        mov eax, ecx
+        sub eax, edx
+        pop rdx
+        ret
+; SeaBIOS interleaves writes to the two PICs. Each advances independently.
+.pic_primary:
+        lea rdi, [rbx+KHV_PIC1]
+        jmp .pic
+.pic_secondary:
+        lea rdi, [rbx+KHV_PIC2]
+.pic:
+        mov ecx, edx
+        and ecx, 0x70
+        cmp ecx, 0x10
+        jne .io_fault
+        test dl, 1
+        jnz .pic_read
+        test al, 1
+        mov al, [rbx+0x5f8]
+        jnz .pic_data
+        test al, 0x10                  ; ICW1 restarts initialization
+        jz .pic_command
+        mov qword [rdi], 0
+        mov [rdi+1], al
+        mov byte [rdi+KHV_PIC_STEP], 2
+        jmp .next
+.pic_command:
+        ; No pending or in-service IRQs yet. IRR/ISR selection and
+        ; specific/non-specific end-of-interrupt leave the PIC idle.
+        cmp al, 0x0a
+        je .next
+        cmp al, 0x0b
+        je .next
+        cmp al, 0x20
+        je .next
+        and al, 0xf8
+        cmp al, 0x60
+        je .next
+        jmp .io_fault
+.pic_data:
+        movzx ecx, byte [rdi+KHV_PIC_STEP]
+        test ecx, ecx
+        jz .pic_mask
+        cmp ecx, 2
+        jne .pic_store
+        and al, 0xf8                   ; aligned 8086 interrupt vector base
+.pic_store:
+        mov [rdi+rcx], al
+        cmp ecx, 4
+        je .pic_ready
+        cmp ecx, 3
+        je .pic_check_icw4
+        test byte [rdi+1], 2           ; single mode skips ICW3
+        jnz .pic_check_icw4
+        mov byte [rdi+KHV_PIC_STEP], 3
+        jmp .next
+.pic_check_icw4:
+        test byte [rdi+1], 1
+        jz .pic_ready
+        mov byte [rdi+KHV_PIC_STEP], 4
+        jmp .next
+.pic_ready:
+        mov byte [rdi+KHV_PIC_STEP], 0
+        jmp .next
+.pic_mask:
+        mov [rdi], al
+        jmp .next
+.pic_read:
+        and al, 1
+        jz .in                         ; IRR and ISR are both empty
+        mov al, [rdi]
+        jmp .in
+; 8237 initialization only. No device can request a DMA transfer.
+.dma_secondary:
+        test al, 1
+        jnz .io_fault
+        sub eax, 0xc0
+        shr eax, 1                      ; even ports D0..DE map to 08..0F
+        lea rdi, [rbx+KHV_DMA2]
+        jmp .dma_control
+.dma_primary:
+        lea rdi, [rbx+KHV_DMA1]
+.dma_control:
+        mov ecx, edx
+        and ecx, 0x70
+        cmp ecx, 0x10
+        jne .io_fault
+        test dl, 1
+        jnz .dma_read
+        movzx ecx, byte [rbx+0x5f8]
+        cmp al, 0x0d                    ; master clear masks all channels
+        je .dma_reset
+        cmp al, 0x0e
+        je .dma_clear_masks
+        cmp al, 0x0f
+        je .dma_write_masks
+        cmp al, 0x0b
+        je .dma_mode
+        cmp al, 0x0a
+        jne .io_fault
+        mov eax, 1
+        and ecx, 3
+        shl eax, cl
+        test byte [rbx+0x5f8], 4        ; bit 2 sets or clears a mask
+        jnz .dma_mask
+        not al
+        and [rdi], al
+        jmp .next
+.dma_mask:
+        or [rdi], al
+        jmp .next
+.dma_mode:
+        mov eax, ecx
+        and ecx, 3
+        mov [rdi+1+rcx], al
+        jmp .next
+.dma_reset:
+        mov byte [rdi], 0x0f
+        jmp .next
+.dma_clear_masks:
+        xor ecx, ecx
+.dma_write_masks:
+        and cl, 0x0f
+        mov [rdi], cl
+        jmp .next
+.dma_read:
+        cmp al, 0x08
+        je .dma_idle
+        cmp al, 0x0f
+        jne .io_fault
+        mov al, [rdi]
+        jmp .in
+.dma_idle:
+        xor eax, eax                    ; no requests or terminal counts
+        jmp .in
+; Configuration mechanism 1. The latch and configuration spaces are
+; private to this slot and cleared when a new guest is created.
+.pci_address:
+        mov ecx, edx
+        and ecx, 0x70
+        cmp ecx, 0x40
+        jne .io_fault
+        mov eax, [rbx+KHV_PCI_ADDR]
+        test dl, 1
+        jnz .pci_in32
+        mov eax, [rbx+0x5f8]
+        and eax, 0x80fffffc
+        mov [rbx+KHV_PCI_ADDR], eax
+        jmp .next
+.pci_data:
+        and eax, 3
+        mov ecx, edx
+        and ecx, 0x70
+        cmp ecx, 0x10
+        je .pci_lookup
+        cmp ecx, 0x20
+        je .pci_word
+        cmp ecx, 0x40
+        jne .io_fault
+        test eax, eax
+        jnz .io_fault
+.pci_word:
+        test al, 1
+        jnz .io_fault
+.pci_lookup:
+        mov edi, [rbx+KHV_PCI_ADDR]
+        movzx esi, dil
+        and edi, 0xffffff00
+        lea r8, [rbx+KHV_PCI_HOST]
+        cmp edi, 0x80000000
+        je .pci_present
+        lea r8, [rbx+KHV_PCI_IDE]
+        cmp edi, 0x80000800
+        je .pci_present
+        test dl, 1
+        jz .next
+        mov eax, -1
+        jmp .pci_input
+.pci_present:
+        test dl, 1
+        jnz .pci_read
+        test eax, eax
+        jnz .next
+        ; Only IDE command.IO is writable. Ignore BAR sizing writes.
+        cmp edi, 0x80000800
+        jne .next
+        cmp esi, 4
+        jne .next
+        mov al, [rbx+0x5f8]
+        and al, 1
+        mov [r8+4], al
+        jmp .next
+.pci_read:
+        ; Fetch an aligned dword and select the addressed byte lane.
+        lea ecx, [rax*8]
+        mov eax, [r8+rsi]
+        shr eax, cl
+.pci_input:
+        test dl, 0x10
+        jnz .in
+        test dl, 0x20
+        jnz .pci_in16
+.pci_in32:
+        mov [rbx+0x5f8], rax
+        jmp .next
+.pci_in16:
+        mov [rbx+0x5f8], ax
+        jmp .next
 .atapi:
         ; Forward scalar byte or word operations to the kernel device model.
         mov ecx, edx
         and ecx, 0x70
         cmp ecx, 0x10
-        je .atapi_exit
+        je .atapi_decode
         cmp ecx, 0x20
         jne .io_fault
+.atapi_decode:
+        test byte [rbx+KHV_PCI_IDE+4], 1
+        jnz .atapi_exit
+        test dl, 1
+        jz .next
+        mov eax, -1
+        jmp .pci_input
 .atapi_exit:
         and edx, 1
         lea eax, [eax+eax+edx+0x20000]
@@ -494,6 +879,22 @@ bi_k_khv:
         inc ecx
         mov [rbx+KHV_LENGTH], ecx
         jmp .next
+; SeaBIOS probes QEMU fw_cfg. No such device is attached to KHV.
+.fw_select:
+        cmp byte [rbx+KHV_FIRMWARE], 1
+        jne .io_fault
+        and edx, 0x71
+        cmp edx, 0x20                  ; OUTW selector
+        jne .io_fault
+        jmp .next
+.fw_data:
+        cmp byte [rbx+KHV_FIRMWARE], 1
+        jne .io_fault
+        and edx, 0x71
+        cmp edx, 0x11                  ; INB signature
+        jne .io_fault
+        mov al, 0xff
+        jmp .in
 .system_control:
         ; A20 is permanently enabled in KHV's guest address map.
         ; Port 92 is virtual: never forward a reset request to the host.
@@ -571,7 +972,7 @@ bi_k_khv:
 .halt:
         mov eax, 1
         jmp .finish
-.firmware_cr0:
+.firmware_instruction:
         cmp byte [rbx+KHV_FIRMWARE], 1
         jne .fault
         ; Only inspect bytes in the firmware's fixed identity mappings.
@@ -580,16 +981,22 @@ bi_k_khv:
         add rcx, [rbx+0x578]           ; RIP
         mov eax, 0xfffc0000
         cmp rcx, rax
-        jb .cr0_low
-        mov eax, 0xfffffffd
+        jb .firmware_low
+        mov eax, 0xfffffffe
         cmp rcx, rax
         ja .fault
         mov eax, 0xfff00000
         sub rcx, rax
-.cr0_low:
-        cmp rcx, 0xffffd
+.firmware_low:
+        cmp rcx, 0xffffe
         ja .fault
         lea rsi, [rbx+KHV_RAM+rcx]
+        cmp byte [rbx+0x70], 0x72
+        je .firmware_cpuid
+        cmp byte [rbx+0x70], 0x4e
+        je .firmware_apic_version
+        cmp rcx, 0xffffd
+        ja .fault
         cmp word [rsi], 0x220f
         jne .fault
         movzx ecx, byte [rsi+2]
@@ -613,6 +1020,50 @@ bi_k_khv:
         and byte [rbx+0x558], 0xfe
         or [rbx+0x558], al
         add qword [rbx+0x578], 3
+        jmp .next
+.firmware_apic_version:
+        ; SeaBIOS uses MOV EAX,moffs32 in its flat 32-bit firmware code.
+        ; Keep the APIC page unmapped and handle only this version read.
+        cmp rcx, 0xffffb
+        ja .fault
+        test word [rbx+0x412], 0x400   ; CS.D: 32-bit operand/address size
+        jz .fault
+        cmp qword [rbx+0x438], 0      ; DS.base
+        jne .fault
+        cmp qword [rbx+0x78], 0      ; supervisor read, page absent
+        jne .fault
+        mov eax, 0xfee00030
+        cmp [rbx+0x80], rax
+        jne .fault
+        cmp byte [rsi], 0xa1
+        jne .fault
+        cmp [rsi+1], eax
+        jne .fault
+        mov qword [rbx+0x5f8], 0x00050014 ; integrated APIC, six LVT entries
+        add qword [rbx+0x578], 5
+        jmp .next
+.firmware_cpuid:
+        ; SeaBIOS uses unprefixed CPUID. Never expose host CPU features.
+        cmp word [rsi], 0xa20f
+        jne .fault
+        mov eax, [rbx+0x5f8]
+        mov qword [rbx+0x5f8], 0
+        mov qword [rbx+KHV_REGS], 0
+        mov qword [rbx+KHV_REGS+8], 0
+        mov qword [rbx+KHV_REGS+16], 0
+        test eax, eax
+        jz .cpu_vendor
+        cmp eax, 1
+        jne .cpu_done                  ; unsupported leaves return zero
+        mov dword [rbx+0x5f8], 0x600   ; family 6, no optional features
+        jmp .cpu_done
+.cpu_vendor:
+        mov dword [rbx+0x5f8], 1
+        mov dword [rbx+KHV_REGS], 'KHV '     ; EBX
+        mov dword [rbx+KHV_REGS+16], 'Virt'  ; EDX
+        mov dword [rbx+KHV_REGS+8], 'ual '   ; ECX
+.cpu_done:
+        add qword [rbx+0x578], 2
         jmp .next
 .io_fault:
         mov eax, [rbx+0x78]
