@@ -12,6 +12,10 @@ KHV_PCI_ADDR equ 0x1308c
 ; Each 8237 has a channel mask followed by four mode bytes.
 KHV_DMA1    equ 0x13090
 KHV_DMA2    equ 0x13098
+; Two guest-local 8259s. Offset 0 is the mask, 1..4 hold ICW1..4.
+KHV_PIC1    equ 0x130a0
+KHV_PIC2    equ 0x130a8
+KHV_PIC_STEP equ 5                  ; next ICW number, zero when ready
 KHV_PCI_HOST equ 0x13700
 KHV_PCI_IDE  equ 0x13800
 KHV_CMOS    equ 0x13600
@@ -228,6 +232,8 @@ bi_k_khv:
         rep stosq
         mov byte [rbx+KHV_DMA1], 0x0f
         mov byte [rbx+KHV_DMA2], 0x0f
+        mov byte [rbx+KHV_PIC1], 0xff
+        mov byte [rbx+KHV_PIC2], 0xff
         ; Synthetic PCI bus 0. The IDE controller uses fixed legacy ports
         ; (no native mode, BARs, IRQ routing or bus mastering).
         mov dword [rbx+KHV_PCI_HOST], 0x00011234
@@ -462,6 +468,12 @@ bi_k_khv:
         jb .io_fault
         cmp eax, 0x0f
         jbe .dma_primary
+        mov ecx, eax
+        and ecx, ~1
+        cmp ecx, 0x20
+        je .pic_primary
+        cmp ecx, 0xa0
+        je .pic_secondary
         cmp eax, 0xd0
         jb .check_pci
         cmp eax, 0xde
@@ -498,6 +510,74 @@ bi_k_khv:
         cmp ax, 0xe9
         je .output
         jmp .io_fault
+; SeaBIOS interleaves writes to the two PICs. Each advances independently.
+.pic_primary:
+        lea rdi, [rbx+KHV_PIC1]
+        jmp .pic
+.pic_secondary:
+        lea rdi, [rbx+KHV_PIC2]
+.pic:
+        mov ecx, edx
+        and ecx, 0x70
+        cmp ecx, 0x10
+        jne .io_fault
+        test dl, 1
+        jnz .pic_read
+        test al, 1
+        mov al, [rbx+0x5f8]
+        jnz .pic_data
+        test al, 0x10                  ; ICW1 restarts initialization
+        jz .pic_command
+        mov qword [rdi], 0
+        mov [rdi+1], al
+        mov byte [rdi+KHV_PIC_STEP], 2
+        jmp .next
+.pic_command:
+        ; No pending or in-service IRQs yet. IRR/ISR selection and
+        ; specific/non-specific end-of-interrupt leave the PIC idle.
+        cmp al, 0x0a
+        je .next
+        cmp al, 0x0b
+        je .next
+        cmp al, 0x20
+        je .next
+        and al, 0xf8
+        cmp al, 0x60
+        je .next
+        jmp .io_fault
+.pic_data:
+        movzx ecx, byte [rdi+KHV_PIC_STEP]
+        test ecx, ecx
+        jz .pic_mask
+        cmp ecx, 2
+        jne .pic_store
+        and al, 0xf8                   ; aligned 8086 interrupt vector base
+.pic_store:
+        mov [rdi+rcx], al
+        cmp ecx, 4
+        je .pic_ready
+        cmp ecx, 3
+        je .pic_check_icw4
+        test byte [rdi+1], 2           ; single mode skips ICW3
+        jnz .pic_check_icw4
+        mov byte [rdi+KHV_PIC_STEP], 3
+        jmp .next
+.pic_check_icw4:
+        test byte [rdi+1], 1
+        jz .pic_ready
+        mov byte [rdi+KHV_PIC_STEP], 4
+        jmp .next
+.pic_ready:
+        mov byte [rdi+KHV_PIC_STEP], 0
+        jmp .next
+.pic_mask:
+        mov [rdi], al
+        jmp .next
+.pic_read:
+        and al, 1
+        jz .in                         ; IRR and ISR are both empty
+        mov al, [rdi]
+        jmp .in
 ; 8237 initialization only. No device can request a DMA transfer.
 .dma_secondary:
         test al, 1

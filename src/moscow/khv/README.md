@@ -125,7 +125,21 @@ KHV supports byte access to channel masks and reports idle status. There
 are no DMA transfers, address or count registers, or host DMA accesses.
 The ATAPI controller continues to use programmed I/O.
 
+## Legacy interrupt controllers
+
+KHV emulates the initialization sequence of the two 8259 PICs on
+ports 0x20/0x21 and 0xa0/0xa1. Each guest keeps independent vector
+bases, cascade configuration and interrupt masks. The controllers
+accept end-of-interrupt commands and report empty request and
+in-service registers. KHV does not yet deliver hardware interrupts
+to the guest or provide a local APIC.
+
 ## Checks
+
+Assemble `nasm -f bin tests/khv_pic.nasm -o pic.bin` and launch it as
+a 32-bit flat guest. It checks the interleaved SeaBIOS setup sequence,
+interrupt masks, idle status, end-of-interrupt commands and single-mode
+reinitialization. Expect `P` followed by a halt, or `F` on failure.
 
 Assemble `nasm -f bin tests/khv_dma.nasm -o dma.bin` and launch it as
 a 32-bit flat guest. It checks independent controller resets, cascade
