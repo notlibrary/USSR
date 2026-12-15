@@ -114,8 +114,10 @@ the port. A guest reset request stops the vCPU with status
 With 512 MiB and SeaBIOS, CorePure64 17.1 can load its kernel and
 initrd, decompress Linux in long mode and enter the kernel. In a
 serial-enabled ISO test under emulated SVM, the first unsupported
-operation after early PCI probing was RDTSC (SVM exit 0x6e) in a
-kernel-only diagnostic run. The guest has yet to reach userspace.
+operation was an I/O APIC register selection write at physical
+0xfec00000 (SVM nested page fault 0x400). Long-mode guests can use
+RDTSC and read the fixed local APIC base, ID and version. The guest
+has yet to reach userspace.
 
 Assemble `demo64.nasm` to try the long-mode serial demo. ESP is 0x7c00, EBX holds the RAM size in bytes, interrupts are off
 and the flat code and data selectors are 8 and 16. The guest GDT starts

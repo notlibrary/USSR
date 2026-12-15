@@ -23,6 +23,8 @@ protected:
         mov dword [0x1000], 0x2003
         mov dword [0x2000], 0x3003
         mov dword [0x3000], 0x83
+        mov dword [0x2018], 0x4003  ; APIC linear mapping in the fourth GiB
+        mov dword [0x4fb8], 0xfee00083
         mov dword [0x3008], 0x83     ; alias low memory at 2 MiB
 %ifdef BAD_CR3
         mov ebx, 0x20000000           ; outside even a 512 MiB guest
@@ -87,6 +89,28 @@ long_entry:
         test edx, edx
         jnz failed
         cmp dword [gs:0], 0x31415926
+        jne failed
+        rdtsc
+        shl rdx, 32
+        or rax, rdx
+        mov r10, rax
+        rdtsc
+        shl rdx, 32
+        or rax, rdx
+        cmp rax, r10
+        jb failed
+        mov ecx, 0x1b
+        rdmsr
+        cmp eax, 0xfee00900
+        jne failed
+        test edx, edx
+        jnz failed
+        mov edi, 0xfee00000
+        mov eax, [dword rdi+0x20]
+        test eax, eax
+        jnz failed
+        mov eax, [dword rdi+0x30]
+        cmp eax, 0x00050014
         jne failed
         mov dx, 0x3d4
         mov al, 0x0f

@@ -709,6 +709,8 @@ bi_k_khv:
         je .firmware_instruction
         cmp rax, 0x10                   ; MOV to CR0
         je .firmware_instruction
+        cmp rax, 0x400                  ; nested page fault
+        je .firmware_instruction
         cmp rax, 0x4e                   ; guest page fault
         je .firmware_instruction
         cmp rax, 0x72                   ; CPUID
@@ -1712,7 +1714,11 @@ bi_k_khv:
         cmp byte [rbx+KHV_FIRMWARE], 1
         jne .fault
         test word [rbx+0x4d0], 1 << 10
-        jz .bootstrap_instruction
+        jnz .long_instruction
+        cmp eax, 0x400
+        je .fault
+        jmp .bootstrap_instruction
+.long_instruction:
         ; Fetch a short unprefixed instruction through the guest's
         ; four-level tables. Never dereference a guest address directly.
         cmp eax, 0x4e
@@ -1783,6 +1789,8 @@ bi_k_khv:
         cmp rax, rdi
         ja .fault
         lea rsi, [rbx+KHV_RAM+rcx]
+        cmp word [rbx+0x70], 0x400
+        je .long_apic_read
         cmp byte [rbx+0x70], 0x72
         je .firmware_cpuid
         cmp byte [rbx+0x70], 0x4e
@@ -1846,6 +1854,7 @@ bi_k_khv:
         ; Linux populates its direct map in its own page-fault handler.
         and dword [rbx+8], ~(1 << 14)
         and dword [rbx+12], ~(1 << 25) ; guest INVLPG, scoped to its ASID
+        and dword [rbx+12], ~(1 << 14) ; guest RDTSC uses the SVM TSC offset
         and dword [rbx], ~((1 << 2) | (1 << 3) | (1 << 4) | (1 << 18) | (1 << 19))
         jmp .cr_done
 .long_cr0:
@@ -1907,6 +1916,8 @@ bi_k_khv:
         cmovnz eax, edx
         cmp [rsi], ax
         jne .fault
+        cmp dword [rbx+KHV_REGS+8], 0x1b      ; IA32_APIC_BASE
+        je .guest_apic_base
         cmp dword [rbx+KHV_REGS+8], 0xc0000101 ; GS_BASE
         je .guest_gs_base
         cmp dword [rbx+KHV_REGS+8], KHV_EFER
@@ -1948,6 +1959,15 @@ bi_k_khv:
         and byte [rbx+0x4d0], ~1
         or [rbx+0x4d0], al
         jmp .cpu_done
+.guest_apic_base:
+        test word [rbx+0x4d0], 1 << 10
+        jz .fault
+        test byte [rbx+0x78], 1
+        jnz .fault
+        mov eax, 0xfee00900            ; fixed xAPIC base, enabled, BSP
+        mov [rbx+0x5f8], rax
+        mov qword [rbx+KHV_REGS+16], 0
+        jmp .cpu_done
 .guest_gs_base:
         test word [rbx+0x4d0], 1 << 10
         jz .fault
@@ -1972,6 +1992,40 @@ bi_k_khv:
         jne .fault
         mov [rbx+0x458], rax
         jmp .cpu_done
+.long_apic_read:
+        ; Read-only xAPIC identification registers. Match the unprefixed
+        ; MOV EAX,[RDI+disp32] used by Linux's native APIC accessor.
+        test word [rbx+0x412], 0x200
+        jz .fault
+        bt qword [rbx+0x78], 32       ; final guest physical access
+        jnc .fault
+        bt qword [rbx+0x78], 33       ; reject guest page-table walks
+        jc .fault
+        test byte [rbx+0x78], 0x12    ; reject writes and instruction fetches
+        jnz .fault
+        lea rax, [rcx+6]
+        cmp rax, rdi
+        ja .fault
+        mov eax, [rbx+0x578]
+        and eax, 4095
+        cmp eax, 4090
+        ja .fault
+        cmp word [rsi], 0x878b
+        jne .fault
+        mov eax, 0xfee00020
+        cmp [rbx+0x80], rax
+        je .long_apic_id
+        add eax, 0x10
+        cmp [rbx+0x80], rax
+        jne .fault
+        mov eax, 0x00050014
+        jmp .long_apic_done
+.long_apic_id:
+        xor eax, eax
+.long_apic_done:
+        mov [rbx+0x5f8], rax
+        add qword [rbx+0x578], 6
+        jmp .next
 .firmware_apic_version:
         ; SeaBIOS uses MOV EAX,moffs32 in its flat 32-bit firmware code.
         ; Keep the APIC page unmapped and handle only this version read.
