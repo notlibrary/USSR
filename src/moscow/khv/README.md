@@ -83,21 +83,40 @@ The Control Room exposes this field when creating or editing a guest.
 Use 16 for experimental reset-vector startup with a 64, 128 or 256 KiB ROM.
 The ROM ends at 1 MiB and is aliased below 4 GiB. KHV starts the guest
 at 0xfffffff0 with paging enabled and protected mode disabled.
-Firmware can switch protected mode through CR0.PE. KHV keeps the
-boot page tables enabled and preserves the other reset CR0 flags.
-The bootstrap page tables sit outside guest RAM so firmware can clear
-conventional memory during POST.
+Firmware can toggle protected mode through CR0.PE. KHV keeps its
+bootstrap page tables outside guest RAM during POST. A 32-bit loader
+can set CR4.PAE, install a page-aligned PML4 in CR3, set EFER.LME and
+write CR0 with PE and PG set. KHV commits these settings together,
+removes the bootstrap mapping and lets the guest select a long code
+segment with a far transfer. Keep `CPU.bits=16` for a SeaBIOS guest.
+
+KHV supports four-level paging for this transition. The intercepted
+CPUID, EFER and control-register instructions must be unprefixed and
+fit in a single page. KHV permits PSE, PAE, PGE, OSFXSR and OSXMMEXCPT in CR4.
+After the switch, the guest handles page faults and can access CR2, load
+CR3 and use INVLPG. Nested paging still bounds guest physical access. Firmware
+string I/O and the bootstrap APIC probe end at the switch.
 In firmware mode, INT and IRET use the guest vector table and stack.
 Firmware can read its IDTR and GDTR and execute PAUSE in polling loops.
 PUSHF and POPF operate on guest flags. Unprefixed
-CPUID reports a synthetic family 6 CPU with no optional feature bits.
-Only leaves 0 and 1 are defined. Other leaves return zeros. This is a
-firmware probe response, not a Linux-capable CPU model. SeaBIOS sees
+CPUID reports a synthetic family 6 CPU with FPU, MSR, PAE, CX8, CMOV,
+FXSR, SSE, SSE2 and long mode. Leaves 0, 1, 0x80000000 and 0x80000001
+are defined. Others return zeros. The guest has private x87 and XMM
+state. KHV models guest EFER, including SCE in long mode, and guest GS_BASE. KHV accepts legacy x87 latch and
+reset byte writes to 0xf0 and 0xf1. The VGA color CRT controller at
+0x3d4/0x3d5 stores the text cursor position (indices 0x0e and 0x0f).
+It does not render a display. SeaBIOS sees
 the QEMU fw_cfg signature probe at 0x510/0x511 as an absent device.
 Port 0x92 reports A20 enabled. A20 stays enabled when the guest writes
 the port. A guest reset request stops the vCPU with status
-`reset requested`. Full SeaBIOS ISO boot still requires additional
-platform and ATAPI support.
+`reset requested`.
+
+With 512 MiB and SeaBIOS, CorePure64 17.1 can load its kernel and
+initrd, decompress Linux in long mode and enter the kernel. In a
+serial-enabled ISO test under emulated SVM, the first unsupported
+operation after early PCI probing was RDTSC (SVM exit 0x6e) in a
+kernel-only diagnostic run. The guest has yet to reach userspace.
+
 Assemble `demo64.nasm` to try the long-mode serial demo. ESP is 0x7c00, EBX holds the RAM size in bytes, interrupts are off
 and the flat code and data selectors are 8 and 16. The guest GDT starts
 at 0x500. In 32-bit mode, the page directory is at 0x1000 and the page
@@ -108,9 +127,9 @@ paging bounds access to the configured guest RAM.
 Use byte I/O. OUT to 0x3f8 or 0xe9 appends printable ASCII or LF to the
 serial log. IN from 0x3fd reports transmitter ready and bit 0 indicates
 a pending key. IN from 0x3f8 consumes that byte. HLT ends execution.
-Unsupported operations such as control-register changes, MSR access,
-CPUID outside firmware mode and other device I/O stop the guest. The machine has no built-in BIOS,
-network, guest display, FPU or OS bootloader. A stock
+Unsupported control-register changes, other MSRs, CPUID outside firmware
+mode and unhandled device I/O stop the guest. The machine has no built-in
+BIOS, network, guest display or OS bootloader. A stock
 Moscow or Linux ISO cannot boot on this device model.
 
 ## PCI configuration
@@ -185,6 +204,14 @@ Assemble `nasm -f bin tests/khv_cpu.nasm -o cpu.bin` and use it as a
 descriptor-table reads, the EFLAGS.ID
 toggle, CPUID leaves and absent fw_cfg signature. Failure prints `F`.
 
+Assemble `nasm -f bin tests/khv_transition.nasm -o transition.bin` and
+start it as a 16-bit reset ROM. Expect `P` and a halt. It switches
+through protected mode into 64-bit code at a nonidentity mapping,
+checks EFER, verifies XMM15 survives a CPUID exit and reads back the
+low byte of the text cursor position. Assemble with `-DBAD_CR3` to
+check rejection of an out-of-RAM page table (SVM exit 19), or
+`-DBAD_EFER` to check rejection of guest SVME (SVM exit 124).
+
 Assemble `nasm -f bin tests/khv_pci.nasm -o pci.bin` and launch it as
 a 32-bit flat guest. Expect a halted guest with `P` on its serial console.
 `F` indicates a failed PCI check.
@@ -208,7 +235,9 @@ commands including IDENTIFY PACKET DEVICE, READ CAPACITY and READ(10).
 Firmware and flat guests can use `REP INSW` and `REP OUTSW` on port
 0x1f0 with 32-bit offsets and identity-mapped RAM. OUTSW supports
 SeaBIOS’s ES segment override. KHV checks the segment and RAM bounds before
-each batch of up to 512 words. Other string I/O forms stop the guest.
+each batch of up to 512 words. Forward INSW batches can copy 1024 bytes
+directly from the device buffer. Short and reverse requests use the
+word path. Other string I/O forms stop the guest.
 
 Assemble `nasm -f bin tests/khv_atapi.nasm -o atapi.bin` and launch it
 as a flat 32-bit guest with CorePure64-17.1.iso copied to `atapi.iso`.

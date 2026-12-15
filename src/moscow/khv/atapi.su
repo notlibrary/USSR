@@ -67,6 +67,14 @@ kh_cd_packet(r): cd packet [
     kh_cd_done(_): cd 0x41
 ]
 
+kh_cd_advance(r): cd data next [
+    len(n): data
+    if(_): {next < n} [ btput(_): cd "index" next return(r): 0 ]
+    btget(left): cd "left" 0
+    if(_): {left > 0} [ kh_cd_block(_): cd ]
+    else(_): [ kh_cd_done(_): cd 0x40 ]
+]
+
 kh_cd_io(r): cd port input value [
     set(r): 0
     btget(slave): cd "slave" false
@@ -109,11 +117,7 @@ kh_cd_io(r): cd port input value [
         if(_): {port != 0x1f0 || data = null} [ return(r): 0 ]
         btget(i): cd "index"
         bl_le(r): data i 2
-        len(n): data
-        if(_): {i + 2 < n} [ btput(_): cd "index" {i + 2} return(r): r ]
-        btget(left): cd "left" 0
-        if(_): {left > 0} [ kh_cd_block(_): cd ]
-        else(_): [ kh_cd_done(_): cd 0x40 ]
+        kh_cd_advance(_): cd data {i + 2}
         return(r): r
     ]
     if(_): {port = 0x1f7} [

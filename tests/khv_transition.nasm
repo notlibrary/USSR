@@ -1,0 +1,107 @@
+; Reset-vector guest following the Linux 32-bit decompressor's handoff.
+bits 16
+org 0
+        cli
+        lgdt [cs:gdtr]
+        mov eax, cr0
+        or al, 1
+        mov cr0, eax
+        jmp dword 8:0xf0000+protected
+align 8
+gdt:    dq 0, 0x00cf9a000000ffff, 0x00af9a000000ffff, 0x00cf92000000ffff
+gdtr:   dw $-gdt-1
+        dd 0xf0000+gdt
+bits 32
+protected:
+        mov ax, 24
+        mov ds, ax
+        mov ss, ax
+        mov esp, 0x8000
+        mov eax, cr4
+        or eax, 0x620
+        mov cr4, eax
+        mov dword [0x1000], 0x2003
+        mov dword [0x2000], 0x3003
+        mov dword [0x3000], 0x83
+        mov dword [0x3008], 0x83     ; alias low memory at 2 MiB
+%ifdef BAD_CR3
+        mov ebx, 0x20000000           ; outside even a 512 MiB guest
+%else
+        mov ebx, 0x1000
+%endif
+        mov cr3, ebx
+        mov edx, cr3
+        cmp edx, ebx
+        jne failed
+        mov ecx, 0xc0000080
+        rdmsr
+        test eax, eax
+        jnz failed
+%ifdef BAD_EFER
+        bts eax, 12                   ; guest may not set SVME
+%else
+        bts eax, 8
+%endif
+        wrmsr
+        push 16
+        push dword 0x2f0000+long_entry
+        mov eax, 0x80050033
+        mov cr0, eax
+        retf
+failed:
+        mov al, 'F'
+        out 0xe9, al
+        hlt
+bits 64
+long_entry:
+        mov rax, cr4
+        and eax, 0x20
+        mov cr4, rax
+        or eax, 0x690
+        mov cr4, rax
+        rdmsr
+        cmp eax, 0x500
+        jne failed
+        or eax, 1
+        wrmsr
+        rdmsr
+        cmp eax, 0x501
+        jne failed
+        mov eax, 0x80050033
+        db 0x0f, 0x22, 0xc0
+        mov r8, 0x123456789abcdef0
+        movq xmm15, r8
+        xor eax, eax
+        cpuid
+        movq r9, xmm15
+        cmp r9, r8
+        jne failed
+        mov ecx, 0xc0000101
+        mov dword [0x5100], 0x31415926
+        mov eax, 0x5100
+        xor edx, edx
+        wrmsr
+        rdmsr
+        cmp eax, 0x5100
+        jne failed
+        test edx, edx
+        jnz failed
+        cmp dword [gs:0], 0x31415926
+        jne failed
+        mov dx, 0x3d4
+        mov al, 0x0f
+        out dx, al
+        inc dx
+        mov al, 0x42
+        out dx, al
+        xor eax, eax
+        in al, dx
+        cmp al, 0x42
+        jne failed
+        mov al, 'P'
+        out 0xe9, al
+        hlt
+times 0xfff0-($-$$) db 0
+bits 16
+        jmp 0xf000:0
+times 65536-($-$$) db 0

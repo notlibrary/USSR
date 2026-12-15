@@ -41,6 +41,17 @@ sys_khv_tick(r): args [
             set(input): {r = 0x311f0}
             btget(cd): kh_discs slot
             set(more): 1
+            if(_): {input && cd != null} [
+                btget(data): cd "data"
+                if(_): {data != null} [
+                    btget(index): cd "index"
+                    k_khv(copied): 8 slot data index
+                    if(_): {copied = 0} [
+                        kh_cd_advance(_): cd data {index + 1024}
+                        set(more): 0
+                    ]
+                ]
+            ]
             while(_): {more = 1} [
                 set(value): 0
                 if(_): {cd != null} [

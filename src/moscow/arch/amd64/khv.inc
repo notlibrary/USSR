@@ -1,6 +1,14 @@
 ; KHV: kernel-only AMD SVM backend. Single physical CPU, one ASID reused
 ; with a full flush on entry. No host device or host page is passed through.
 ; AMD APM vol. 2, SVM and Appendix B (VMCB layout).
+; Shadow the guest paging setup until CR0.PG commits the switch.
+KHV_CR3     equ 0x13548
+KHV_CR4     equ 0x13550
+KHV_LME     equ 0x13558
+KHV_CRTC_INDEX equ 0x13559
+KHV_CRTC_CURSOR equ 0x1355a
+KHV_HOST_FX equ 0x17000
+KHV_GUEST_FX equ 0x17200
 KHV_RESET_PT equ 0x16000
 KHV_RESET_GPA equ 0x20000000          ; beyond the maximum guest RAM
 KHV_RESET_PAGES equ 130              ; directory, 128 low PTs, high PT
@@ -65,7 +73,7 @@ khv_slots: times 4 dq 0
 khv_active: dq 0
 khv_large_free: dq 0
 ; ModRM register number to KHV_REGS index. EAX and ESP use the VMCB.
-khv_cr0_gpr: db 0,1,2,0,0,5,3,4
+khv_cr_gpr: db 0,1,2,0,0,5,3,4
 
 khv_ready: db 0
 n_k_khv: db "k_khv",0
@@ -107,6 +115,8 @@ bi_k_khv:
         je .screen
         cmp rcx, 6
         je .port_value
+        cmp rcx, 8
+        je .sector_reply
         cmp rcx, 7
         je .port_reply
         cmp rcx, 5
@@ -139,6 +149,51 @@ bi_k_khv:
 .scalar_word:
         movzx eax, word [rbx+0x5f8]
         jmp .out
+.sector_reply:
+        ; Fast path for a full forward REP INSW batch. Device state stays
+        ; in Moscow. Fall back to individual words for short/reverse I/O.
+        cmp esi, 4
+        jne .out
+        cmp qword [rdi+32], T_VEC
+        jne .out
+        cmp qword [rdi+48], T_INT
+        jne .out
+        mov ecx, [rbx+0x78]
+        and ecx, 0xffff007d
+        cmp ecx, 0x01f0002d
+        jne .out
+        test word [rbx+0x570], 0x400
+        jnz .out
+        mov ecx, [rbx+KHV_REGS+8]
+        test ecx, ecx
+        jz .out
+        test ecx, KHV_ATAPI_BATCH-1
+        jnz .out
+        mov rsi, [rdi+40]
+        mov rcx, [rsi+VEC_COUNT]
+        sub rcx, KHV_ATAPI_BATCH*2
+        jb .out
+        mov rdx, [rdi+56]
+        cmp rdx, rcx
+        ja .out
+        shl rdx, 4
+        add rdx, [rsi+VEC_ITEMS]
+        mov edi, [rbx+KHV_REGS+32]
+        add rdi, [rbx+KHV_STRING_BASE]
+        lea rcx, [rdi+KHV_ATAPI_BATCH*2]
+        cmp rcx, [rbx+KHV_RAM_SIZE]
+        ja .out
+        lea rdi, [rbx+KHV_RAM+rdi]
+        mov ecx, KHV_ATAPI_BATCH*2
+.sector_copy:
+        mov al, [rdx+8]
+        stosb
+        add rdx, 16
+        loop .sector_copy
+        add dword [rbx+KHV_REGS+32], KHV_ATAPI_BATCH*2
+        sub dword [rbx+KHV_REGS+8], KHV_ATAPI_BATCH
+        jz .string_done
+        jmp .reply_done
 .port_reply:
         cmp esi, 3
         jne .out
@@ -381,6 +436,8 @@ bi_k_khv:
         xor eax, eax
         shr rcx, 3
         rep stosq
+        mov word [rbx+KHV_GUEST_FX], 0x37f
+        mov dword [rbx+KHV_GUEST_FX+24], 0x1f80
         pop qword [rbx+KHV_LARGE_SIZE]
         mov [rbx+KHV_RAM_SIZE], r9
         mov byte [rbx+KHV_PS2+PS2_CONFIG], 0x30
@@ -640,6 +697,16 @@ bi_k_khv:
         call khv_enter
         mov rbx, [khv_active]
         mov rax, [rbx+0x70]
+        cmp rax, 0x7c                   ; MSR
+        je .firmware_instruction
+        cmp rax, 3                      ; read CR3 or CR4
+        je .firmware_instruction
+        cmp rax, 4
+        je .firmware_instruction
+        cmp rax, 0x13                   ; write CR3 or CR4
+        je .firmware_instruction
+        cmp rax, 0x14
+        je .firmware_instruction
         cmp rax, 0x10                   ; MOV to CR0
         je .firmware_instruction
         cmp rax, 0x4e                   ; guest page fault
@@ -713,10 +780,20 @@ bi_k_khv:
         cmp ecx, 2
         jbe .legacy_port_absent
 .check_cmos:
+        cmp ax, 0x3d4
+        je .crtc
+        cmp ax, 0x3d5
+        je .crtc
         cmp ax, 0x510
         je .fw_select
         cmp ax, 0x511
         je .fw_data
+        ; Linux clears the legacy x87 IRQ latch and resets the external
+        ; coprocessor before entering protected mode. Neither is attached.
+        cmp ax, 0xf0
+        je .post_delay
+        cmp ax, 0xf1
+        je .post_delay
         cmp ax, 0x80
         je .post_delay
         cmp ax, 0x92
@@ -743,6 +820,30 @@ bi_k_khv:
         cmp ax, 0xe9
         je .output
         jmp .io_fault
+.crtc:
+        ; The Linux decompressor updates the text cursor even with
+        ; serial output. Model only the two position registers.
+        cmp byte [rbx+KHV_FIRMWARE], 1
+        jne .io_fault
+        mov ecx, edx
+        and ecx, 0x70
+        cmp ecx, 0x10
+        jne .io_fault
+        lea rdi, [rbx+KHV_CRTC_INDEX]
+        cmp ax, 0x3d4
+        je .crtc_access
+        movzx ecx, byte [rdi]
+        sub ecx, 0x0e
+        cmp ecx, 1
+        ja .legacy_port_absent
+        lea rdi, [rbx+KHV_CRTC_CURSOR+rcx]
+.crtc_access:
+        mov al, [rdi]
+        test dl, 1
+        jnz .in
+        mov al, [rbx+0x5f8]
+        mov [rdi], al
+        jmp .next
 .post_delay:
         ; POST/debug and I/O delay writes complete inside the guest.
         cmp byte [rbx+KHV_FIRMWARE], 1
@@ -1253,6 +1354,8 @@ bi_k_khv:
         mov [rbx+0x5f8], ax
         jmp .next
 .string_io:
+        test word [rbx+0x4d0], 1 << 10 ; guest-defined linear mappings
+        jnz .io_fault
         ; REP INSW/OUTSW on the primary data register with 32-bit offsets.
         ; QEMU SVM may omit the address-size field. Check the actual
         ; instruction bytes to verify 32-bit addressing and segment choice.
@@ -1548,6 +1651,8 @@ bi_k_khv:
         xor eax, eax
         jmp .finish
 .halt:
+        test word [rbx+0x4d0], 1 << 10
+        jnz .halt_exit
         cmp byte [rbx+KHV_FIRMWARE], 1
         jne .halt_exit
         test word [rbx+0x570], 0x200   ; IF
@@ -1606,6 +1711,60 @@ bi_k_khv:
 .firmware_instruction:
         cmp byte [rbx+KHV_FIRMWARE], 1
         jne .fault
+        test word [rbx+0x4d0], 1 << 10
+        jz .bootstrap_instruction
+        ; Fetch a short unprefixed instruction through the guest's
+        ; four-level tables. Never dereference a guest address directly.
+        cmp eax, 0x4e
+        je .fault
+        mov r8, [rbx+0x578]
+        test word [rbx+0x412], 0x200
+        jnz .linear
+        add r8, [rbx+0x418]
+.linear:
+        mov eax, r8d
+        and eax, 4095
+        cmp eax, 4094                 ; no split instruction fetches
+        ja .fault
+        jb .walk_start
+        cmp byte [rbx+0x70], 0x14     ; MOV to CR4 needs three bytes
+        je .fault
+        cmp byte [rbx+0x70], 0x10
+        je .fault
+.walk_start:
+        mov rdx, [rbx+0x550]
+        mov ecx, 39
+        mov r9, 0x000ffffffffff000
+.walk:
+        and rdx, r9
+        cmp rdx, [rbx+KHV_RAM_SIZE]
+        jae .fault
+        mov rax, r8
+        shr rax, cl
+        and eax, 511
+        lea rdi, [rbx+KHV_RAM+rdx]
+        mov rdx, [rdi+rax*8]
+        test dl, 1
+        jz .fault
+        cmp ecx, 12
+        je .leaf
+        test dl, 0x80
+        jz .descend
+        cmp ecx, 39
+        je .fault
+.leaf:
+        mov rax, -1
+        shl rax, cl
+        and rdx, r9
+        and rdx, rax
+        not rax
+        and rax, r8
+        lea rcx, [rdx+rax]
+        jmp .firmware_low
+.descend:
+        sub ecx, 9
+        jmp .walk
+.bootstrap_instruction:
         ; Only inspect bytes in the firmware's fixed identity mappings.
         ; CR3 and CR4 writes are intercepted, so these cannot be remapped.
         mov rcx, [rbx+0x418]           ; CS.base
@@ -1628,33 +1787,191 @@ bi_k_khv:
         je .firmware_cpuid
         cmp byte [rbx+0x70], 0x4e
         je .firmware_apic_version
+        cmp byte [rbx+0x70], 0x7c
+        je .check_msr
         lea rax, [rcx+3]
         cmp rax, rdi
         ja .fault
-        cmp word [rsi], 0x220f
-        jne .fault
+        movzx edx, byte [rbx+0x70]
         movzx ecx, byte [rsi+2]
-        sub ecx, 0xc0                  ; register form, CR0 only
+        ; ModRM must name a register and agree with the SVM exit.
+        mov eax, edx
+        and eax, 15
+        lea eax, [rax*8+0xc0]
+        sub ecx, eax
         cmp ecx, 7
         ja .fault
-        mov rax, [rbx+0x5f8]           ; EAX
         test ecx, ecx
-        jz .cr0_apply
+        lea rdi, [rbx+0x5f8]
+        jz .cr_operand
+        lea rdi, [rbx+0x5d8]
         cmp ecx, 4
-        je .cr0_esp
-        movzx ecx, byte [khv_cr0_gpr+rcx]
-        mov rax, [rbx+KHV_REGS+rcx*8]
-        jmp .cr0_apply
-.cr0_esp:
-        mov rax, [rbx+0x5d8]
-.cr0_apply:
-        ; Virtualize only PE here. Paging must stay enabled and the other
-        ; CR0 flags stay at their KHV reset settings.
+        je .cr_operand
+        movzx ecx, byte [khv_cr_gpr+rcx]
+        lea rdi, [rbx+KHV_REGS+rcx*8]
+.cr_operand:
+        test dl, 16
+        jz .cr_read
+        cmp word [rsi], 0x220f
+        jne .fault
+        mov eax, [rdi]
+        cmp dl, 0x13
+        je .write_cr3
+        cmp dl, 0x14
+        je .write_cr4
+        test word [rbx+0x4d0], 1 << 10
+        jnz .long_cr0
+        cmp byte [rbx+KHV_LME], 1
+        jne .bootstrap_pe
+        bt eax, 31
+        jnc .bootstrap_pe
+        test al, 1
+        jz .fault
+        test eax, ~0xe005003f
+        jnz .fault
+        mov rcx, [rbx+KHV_CR4]
+        test cl, 0x20
+        jz .fault
+        mov rdx, [rbx+KHV_CR3]
+        cmp rdx, [rbx+KHV_RAM_SIZE]
+        jae .fault
+        ; Commit the vCPU's own PML4 and enter compatibility mode. The
+        ; guest's far transfer selects 64-bit code. NPT stays in force.
+        mov [rbx+0x548], rcx
+        mov [rbx+0x550], rdx
+        or eax, 0x10
+        mov [rbx+0x558], rax
+        or word [rbx+0x4d0], (1 << 8) | (1 << 10)
+        mov qword [rbx+KHV_PD+(KHV_RESET_GPA>>21)*8], 0
+        ; Linux populates its direct map in its own page-fault handler.
+        and dword [rbx+8], ~(1 << 14)
+        and dword [rbx+12], ~(1 << 25) ; guest INVLPG, scoped to its ASID
+        and dword [rbx], ~((1 << 2) | (1 << 3) | (1 << 4) | (1 << 18) | (1 << 19))
+        jmp .cr_done
+.long_cr0:
+        ; Keep PE and PG set. Accept only the existing architectural mask.
+        mov ecx, eax
+        and ecx, 0x80000001
+        cmp ecx, 0x80000001
+        jne .fault
+        test eax, ~0xe005003f
+        jnz .fault
+        bt eax, 29
+        jnc .long_cr0_apply
+        bt eax, 30
+        jnc .fault
+.long_cr0_apply:
+        or eax, 0x10
+        mov [rbx+0x558], rax
+        jmp .cr_done
+.bootstrap_pe:
         and eax, 1
         and byte [rbx+0x558], 0xfe
         or [rbx+0x558], al
+        jmp .cr_done
+.write_cr3:
+        test eax, 0xfff
+        jnz .fault
+        cmp rax, [rbx+KHV_RAM_SIZE]
+        jae .fault
+        mov [rbx+KHV_CR3], rax
+        jmp .cr_done
+.write_cr4:
+        test eax, ~0x6b0              ; PSE, PAE, PGE, OSFXSR, OSXMMEXCPT
+        jnz .fault
+        test word [rbx+0x4d0], 1 << 10
+        jz .shadow_cr4
+        test al, 0x20
+        jz .fault
+        cmp qword [rdi], rax
+        jne .fault
+        mov [rbx+0x548], rax
+        jmp .cr_done
+.shadow_cr4:
+        mov [rbx+KHV_CR4], rax
+        jmp .cr_done
+.cr_read:
+        cmp word [rsi], 0x200f
+        jne .fault
+        mov rax, [rbx+KHV_CR3]
+        cmp dl, 4
+        cmove rax, [rbx+KHV_CR4]
+        mov [rdi], rax
+.cr_done:
         add qword [rbx+0x578], 3
         jmp .next
+.check_msr:
+        mov eax, 0x320f               ; RDMSR
+        mov edx, 0x300f               ; WRMSR
+        test byte [rbx+0x78], 1
+        cmovnz eax, edx
+        cmp [rsi], ax
+        jne .fault
+        cmp dword [rbx+KHV_REGS+8], 0xc0000101 ; GS_BASE
+        je .guest_gs_base
+        cmp dword [rbx+KHV_REGS+8], KHV_EFER
+        jne .fault
+        test byte [rbx+0x78], 1
+        jnz .write_efer
+        movzx eax, byte [rbx+KHV_LME]
+        shl eax, 8
+        test word [rbx+0x4d0], 1 << 10
+        jz .read_efer
+        or eax, 1 << 10
+        movzx edx, byte [rbx+0x4d0]
+        and edx, 1
+        or eax, edx
+.read_efer:
+        mov [rbx+0x5f8], rax
+        mov qword [rbx+KHV_REGS+16], 0
+        jmp .cpu_done
+.write_efer:
+        test word [rbx+0x4d0], 1 << 10
+        jnz .long_efer
+        cmp dword [rbx+KHV_REGS+16], 0
+        jne .fault
+        mov eax, [rbx+0x5f8]
+        test eax, ~(1 << 8)
+        jnz .fault
+        mov [rbx+KHV_LME], ah
+        jmp .cpu_done
+.long_efer:
+        ; Permit SCE while preserving LME, LMA and the internal SVME bit.
+        cmp dword [rbx+KHV_REGS+16], 0
+        jne .fault
+        mov eax, [rbx+0x5f8]
+        and eax, ~1
+        cmp eax, 0x500
+        jne .fault
+        mov al, [rbx+0x5f8]
+        and al, 1
+        and byte [rbx+0x4d0], ~1
+        or [rbx+0x4d0], al
+        jmp .cpu_done
+.guest_gs_base:
+        test word [rbx+0x4d0], 1 << 10
+        jz .fault
+        ; VMLOAD/VMSAVE switch the guest's GS base with its segment state.
+        test byte [rbx+0x78], 1
+        jnz .write_gs_base
+        mov rax, [rbx+0x458]
+        mov [rbx+0x5f8], eax
+        mov dword [rbx+0x5fc], 0
+        shr rax, 32
+        mov [rbx+KHV_REGS+16], rax
+        jmp .cpu_done
+.write_gs_base:
+        mov edx, [rbx+KHV_REGS+16]
+        shl rdx, 32
+        mov eax, [rbx+0x5f8]
+        or rax, rdx
+        mov rdx, rax
+        shl rdx, 16
+        sar rdx, 16
+        cmp rax, rdx
+        jne .fault
+        mov [rbx+0x458], rax
+        jmp .cpu_done
 .firmware_apic_version:
         ; SeaBIOS uses MOV EAX,moffs32 in its flat 32-bit firmware code.
         ; Keep the APIC page unmapped and handle only this version read.
@@ -1688,9 +2005,21 @@ bi_k_khv:
         mov qword [rbx+KHV_REGS+16], 0
         test eax, eax
         jz .cpu_vendor
+        cmp eax, 0x80000000
+        je .cpu_extended
+        cmp eax, 0x80000001
+        je .cpu_long
         cmp eax, 1
-        jne .cpu_done                  ; unsupported leaves return zero
-        mov dword [rbx+0x5f8], 0x600   ; family 6, no optional features
+        jne .cpu_done
+        mov dword [rbx+0x5f8], 0x600
+        ; FPU, MSR, PAE, CX8, CMOV, FXSR, SSE and SSE2.
+        mov dword [rbx+KHV_REGS+16], 0x07008161
+        jmp .cpu_done
+.cpu_extended:
+        mov dword [rbx+0x5f8], 0x80000001
+        jmp .cpu_done
+.cpu_long:
+        mov dword [rbx+KHV_REGS+16], 1 << 29
         jmp .cpu_done
 .cpu_vendor:
         mov dword [rbx+0x5f8], 1
@@ -1756,6 +2085,8 @@ khv_enter:
         vmsave
         mov rax, rbx
         mov byte [rax+0x5c], 1
+        fxsave64 [rax+KHV_HOST_FX]
+        fxrstor64 [rax+KHV_GUEST_FX]
         vmload
         khv_registers load,rbx,rcx,rdx,rsi,rdi,rbp,r8,r9,r10,r11,r12,r13,r14,r15
         sti
@@ -1763,6 +2094,8 @@ khv_enter:
         cli
         mov rax, [khv_active]
         khv_registers save,rbx,rcx,rdx,rsi,rdi,rbp,r8,r9,r10,r11,r12,r13,r14,r15
+        fxsave64 [rax+KHV_GUEST_FX]
+        fxrstor64 [rax+KHV_HOST_FX]
         vmsave
         add rax, KHV_HOST
         vmload
