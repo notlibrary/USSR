@@ -117,7 +117,20 @@ to `0xcfc–0xcff`. Disabled and absent targets read as all ones.
 The IDE command register's I/O enable bit controls the primary ports.
 BARs are fixed at zero and DMA is unavailable. No access reaches host PCI.
 
+## Legacy DMA initialization
+
+Each guest has two independent 8237 controller register sets. SeaBIOS can
+reset both controllers, set channel modes and unmask the cascade channel.
+KHV supports byte access to channel masks and reports idle status. There
+are no DMA transfers, address or count registers, or host DMA accesses.
+The ATAPI controller continues to use programmed I/O.
+
 ## Checks
+
+Assemble `nasm -f bin tests/khv_dma.nasm -o dma.bin` and launch it as
+a 32-bit flat guest. It checks independent controller resets, cascade
+setup, mask changes and idle status. Expect `P` followed by a halt.
+`F` indicates a failed check.
 
 Assemble `nasm -f bin tests/khv_cpu.nasm -o cpu.bin` and use it as a
 16-bit reset ROM. It prints `P` and halts after testing the EFLAGS.ID

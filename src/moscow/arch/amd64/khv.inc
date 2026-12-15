@@ -9,6 +9,9 @@ KHV_INPUT   equ 0x13088
 KHV_CMOS_INDEX equ 0x13089
 KHV_FIRMWARE equ 0x1308a
 KHV_PCI_ADDR equ 0x1308c
+; Each 8237 has a channel mask followed by four mode bytes.
+KHV_DMA1    equ 0x13090
+KHV_DMA2    equ 0x13098
 KHV_PCI_HOST equ 0x13700
 KHV_PCI_IDE  equ 0x13800
 KHV_CMOS    equ 0x13600
@@ -223,6 +226,8 @@ bi_k_khv:
         xor eax, eax
         shr rcx, 3
         rep stosq
+        mov byte [rbx+KHV_DMA1], 0x0f
+        mov byte [rbx+KHV_DMA2], 0x0f
         ; Synthetic PCI bus 0. The IDE controller uses fixed legacy ports
         ; (no native mode, BARs, IRQ routing or bus mastering).
         mov dword [rbx+KHV_PCI_HOST], 0x00011234
@@ -453,6 +458,15 @@ bi_k_khv:
         mov [rbx+0x578], rax
         mov eax, edx
         shr eax, 16
+        cmp eax, 0x08
+        jb .io_fault
+        cmp eax, 0x0f
+        jbe .dma_primary
+        cmp eax, 0xd0
+        jb .check_pci
+        cmp eax, 0xde
+        jbe .dma_secondary
+.check_pci:
         cmp eax, 0xcf8
         je .pci_address
         cmp eax, 0xcfc
@@ -484,6 +498,69 @@ bi_k_khv:
         cmp ax, 0xe9
         je .output
         jmp .io_fault
+; 8237 initialization only. No device can request a DMA transfer.
+.dma_secondary:
+        test al, 1
+        jnz .io_fault
+        sub eax, 0xc0
+        shr eax, 1                      ; even ports D0..DE map to 08..0F
+        lea rdi, [rbx+KHV_DMA2]
+        jmp .dma_control
+.dma_primary:
+        lea rdi, [rbx+KHV_DMA1]
+.dma_control:
+        mov ecx, edx
+        and ecx, 0x70
+        cmp ecx, 0x10
+        jne .io_fault
+        test dl, 1
+        jnz .dma_read
+        movzx ecx, byte [rbx+0x5f8]
+        cmp al, 0x0d                    ; master clear masks all channels
+        je .dma_reset
+        cmp al, 0x0e
+        je .dma_clear_masks
+        cmp al, 0x0f
+        je .dma_write_masks
+        cmp al, 0x0b
+        je .dma_mode
+        cmp al, 0x0a
+        jne .io_fault
+        mov eax, 1
+        and ecx, 3
+        shl eax, cl
+        test byte [rbx+0x5f8], 4        ; bit 2 sets or clears a mask
+        jnz .dma_mask
+        not al
+        and [rdi], al
+        jmp .next
+.dma_mask:
+        or [rdi], al
+        jmp .next
+.dma_mode:
+        mov eax, ecx
+        and ecx, 3
+        mov [rdi+1+rcx], al
+        jmp .next
+.dma_reset:
+        mov byte [rdi], 0x0f
+        jmp .next
+.dma_clear_masks:
+        xor ecx, ecx
+.dma_write_masks:
+        and cl, 0x0f
+        mov [rdi], cl
+        jmp .next
+.dma_read:
+        cmp al, 0x08
+        je .dma_idle
+        cmp al, 0x0f
+        jne .io_fault
+        mov al, [rdi]
+        jmp .in
+.dma_idle:
+        xor eax, eax                    ; no requests or terminal counts
+        jmp .in
 ; Configuration mechanism 1. The latch and configuration spaces are
 ; private to this slot and cleared when a new guest is created.
 .pci_address:
