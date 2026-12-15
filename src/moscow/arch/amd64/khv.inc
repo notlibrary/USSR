@@ -1,6 +1,9 @@
 ; KHV: kernel-only AMD SVM backend. Single physical CPU, one ASID reused
 ; with a full flush on entry. No host device or host page is passed through.
 ; AMD APM vol. 2, SVM and Appendix B (VMCB layout).
+KHV_RESET_PT equ 0x16000
+KHV_RESET_GPA equ 0x01000000          ; beyond the maximum guest RAM
+KHV_RESET_PAGES equ 6                ; directory, four low PTs, high PT
 KHV_RAM     equ 0x18000
 KHV_REGS    equ 0x13000
 KHV_OUTPUT  equ 0x13100
@@ -27,6 +30,21 @@ PIT_SNAPSHOT equ 16
 PIT_READ_PHASE equ 18
 KHV_PCI_HOST equ 0x13700
 KHV_PCI_IDE  equ 0x13800
+KHV_PS2     equ 0x13500
+PS2_CONFIG  equ 0
+PS2_PENDING equ 1
+PS2_PARAM   equ 2
+PS2_COUNT   equ 3                    ; low two bits count, bit 5 auxiliary
+PS2_BYTES   equ 4
+KHV_RAM_SIZE equ 0x13508
+KHV_UART    equ 0x13510              ; COM1 register storage
+KHV_TIMER_LAST equ 0x13520
+KHV_TIMER_MODE equ 0x13528
+KHV_TIMER_ON equ 0x13529
+KHV_HALTED equ 0x1352a
+PIC_ISR equ 6
+PIC_READ_ISR equ 7
+KHV_STRING_BASE equ 0x13530
 KHV_CMOS    equ 0x13600
 KHV_HSAVE   equ 0x1000
 KHV_HOST    equ 0x2000
@@ -103,6 +121,18 @@ bi_k_khv:
         pop rbx
         jmp bi_int_out
 .port_value:
+        test byte [rbx+0x78], 4
+        jz .scalar_value
+        mov ecx, [rbx+KHV_REGS+24]     ; DS:ESI, checked at .string_io
+        add rcx, [rbx+KHV_STRING_BASE]
+        movzx eax, word [rbx+KHV_RAM+rcx]
+        jmp .out
+.scalar_value:
+        test byte [rbx+0x78], 0x20
+        jnz .scalar_word
+        movzx eax, byte [rbx+0x5f8]
+        jmp .out
+.scalar_word:
         movzx eax, word [rbx+0x5f8]
         jmp .out
 .port_reply:
@@ -112,6 +142,8 @@ bi_k_khv:
         jne .out
         mov rdx, [rbx+0x78]
         mov eax, [rdi+40]
+        test dl, 4
+        jnz .string_reply
         test dl, 0x20
         jnz .reply_word
         mov [rbx+0x5f8], al
@@ -121,6 +153,33 @@ bi_k_khv:
 .reply_done:
         xor eax, eax
         jmp .out
+.string_reply:
+        ; Commit exactly one word after the device has serviced it.
+        lea rsi, [rbx+KHV_REGS+24]
+        test dl, 1
+        jz .string_advance
+        add rsi, 8
+        mov ecx, [rsi]
+        add rcx, [rbx+KHV_STRING_BASE]
+        mov [rbx+KHV_RAM+rcx], ax
+.string_advance:
+        mov ecx, 2
+        test word [rbx+0x570], 0x400   ; DF
+        jz .string_move
+        neg ecx
+.string_move:
+        add [rsi], ecx
+        dec dword [rbx+KHV_REGS+8]     ; ECX
+        jz .string_done
+        ; Resume REP at the same RIP after each bounded batch.
+        test dword [rbx+KHV_REGS+8], 63
+        jz .reply_done
+        mov eax, 1
+        jmp .out
+.string_done:
+        mov rax, [rbx+0x80]
+        mov [rbx+0x578], rax
+        jmp .reply_done
 .screen:
         lea rsi, [rbx+KHV_OUTPUT]
         mov ecx, [rbx+KHV_LENGTH]
@@ -226,6 +285,10 @@ bi_k_khv:
 .rom_size_ok:
         mov rdi, [kpool]
         lea rsi, [r9+KHV_RAM+4095]
+        cmp r11, 16
+        jne .alloc_guest
+        add rsi, KHV_RESET_PAGES*4096
+.alloc_guest:
         push r11
         call pool_alloc
         pop r11
@@ -236,9 +299,15 @@ bi_k_khv:
         and rbx, -4096
         mov rdi, rbx
         lea rcx, [r9+KHV_RAM]
+        cmp r11, 16
+        jne .clear_guest
+        add rcx, KHV_RESET_PAGES*4096
+.clear_guest:
         xor eax, eax
         shr rcx, 3
         rep stosq
+        mov [rbx+KHV_RAM_SIZE], r9
+        mov byte [rbx+KHV_PS2+PS2_CONFIG], 0x30
         mov byte [rbx+KHV_DMA1], 0x0f
         mov byte [rbx+KHV_DMA2], 0x0f
         mov byte [rbx+KHV_PIC1], 0xff
@@ -368,10 +437,16 @@ bi_k_khv:
         and dword [rbx], ~1           ; guest CR0 reads
         ; SVM switches the IDTR and GDTR on guest entry and exit. Firmware
         ; can load its own tables using the guest memory mappings.
+        and dword [rbx+12], ~((1 << 6) | (1 << 7))   ; SIDT and SGDT
         and dword [rbx+12], ~((1 << 10) | (1 << 11)) ; LIDT and LGDT
+        and dword [rbx+12], ~((1 << 12) | (1 << 13)) ; LLDT and LTR
         ; SeaBIOS toggles EFLAGS.ID to probe CPUID. Let the guest CPU
         ; apply stack width and privilege checks for PUSHF and POPF.
         and dword [rbx+12], ~((1 << 16) | (1 << 17))
+        ; Let guest INT and IRET use the guest vector table and stack.
+        and dword [rbx+12], ~((1 << 20) | (1 << 21))
+        ; Host timer interrupts still preempt firmware PAUSE loops.
+        and dword [rbx+12], ~(1 << 23)
         ; Alias the last 256 KiB of the first MiB at the top of 32-bit
         ; physical space. The reset fetch is at CS.base + IP = fffffff0.
         lea rax, [rbx+0x14000+7]
@@ -400,15 +475,27 @@ bi_k_khv:
         mov dword [rbx+0x4d0], 1 << 12
         ; Apply guest paging even with PE clear. The directory preserves
         ; the real-mode address space and redirects the reset ROM alias.
-        lea rdi, [rbx+KHV_RAM+0x1000]
+        ; Back the bootstrap tables beyond RAM. Only the hardware page
+        ; walker uses these GPAs. No guest linear mapping exposes them.
+        lea rax, [rbx+KHV_RESET_PT+7]
+        mov [rbx+KHV_PD+(KHV_RESET_GPA>>21)*8], rax
+        lea rsi, [rbx+r9+KHV_RAM]
+        lea rax, [rsi+7]
+        lea rdi, [rbx+KHV_RESET_PT]
+        mov ecx, KHV_RESET_PAGES
+.reset_nested:
+        stosq
+        add rax, 4096
+        loop .reset_nested
+        mov rdi, rsi
         lea rcx, [r9+0x3fffff]
         shr rcx, 22
-        mov eax, 0x20003
+        mov eax, KHV_RESET_GPA+0x1003
 .reset_directory:
         stosd
         add eax, 4096
         loop .reset_directory
-        lea rdi, [rbx+KHV_RAM+0x20000]
+        lea rdi, [rsi+0x1000]
         mov rcx, r9
         shr rcx, 12
         mov eax, 3
@@ -416,15 +503,15 @@ bi_k_khv:
         stosd
         add eax, 4096
         loop .reset_pages
-        mov dword [rbx+KHV_RAM+0x1ffc], 0x24003
-        lea rdi, [rbx+KHV_RAM+0x24f00]
+        mov dword [rsi+0xffc], KHV_RESET_GPA+0x5003
+        lea rdi, [rsi+0x5f00]
         mov eax, 0xc0001
         mov ecx, 64
 .reset_high:
         stosd
         add eax, 4096
         loop .reset_high
-        mov dword [rbx+0x550], 0x1000
+        mov dword [rbx+0x550], KHV_RESET_GPA
         mov dword [rbx+0x558], 0xe0000010
         mov dword [rbx+0x560], 0x400
         mov dword [rbx+0x568], 0xffff0ff0
@@ -452,6 +539,12 @@ bi_k_khv:
         mov eax, 64
         push rax
 .again:
+        cmp byte [rbx+KHV_FIRMWARE], 1
+        jne .enter
+        call .timer_irq
+        cmp byte [rbx+KHV_HALTED], 0
+        jne .yield
+.enter:
         call khv_enter
         mov rbx, [khv_active]
         mov rax, [rbx+0x70]
@@ -469,8 +562,8 @@ bi_k_khv:
         jne .fault
         mov rdx, [rbx+0x78]
         mov eax, edx
-        test eax, 0x0c                 ; no strings or REP
-        jnz .io_fault
+        test eax, 0x0c
+        jnz .string_io
         mov rax, [rbx+0x80]             ; IOIO next RIP
         mov [rbx+0x578], rax
         mov eax, edx
@@ -490,6 +583,10 @@ bi_k_khv:
         cmp eax, 0x43
         jbe .pit
 .check_dma_secondary:
+        cmp eax, 0x60
+        je .ps2
+        cmp eax, 0x64
+        je .ps2
         cmp eax, 0xd0
         jb .check_pci
         cmp eax, 0xde
@@ -502,30 +599,231 @@ bi_k_khv:
         cmp eax, 0xcff
         jbe .pci_data
 .check_ide:
+        cmp eax, 0x376
+        je .atapi
+        lea ecx, [rax-0x170]
+        cmp ecx, 7
+        jbe .atapi
         cmp eax, 0x3f6
         je .atapi
         cmp eax, 0x1f0
-        jb .check_cmos
+        jb .check_parallel
         cmp eax, 0x1f7
         jbe .atapi
+.check_parallel:
+        lea ecx, [rax-0x278]
+        cmp ecx, 2
+        jbe .legacy_port_absent
+        lea ecx, [rax-0x378]
+        cmp ecx, 2
+        jbe .legacy_port_absent
+        lea ecx, [rax-0x3bc]
+        cmp ecx, 2
+        jbe .legacy_port_absent
 .check_cmos:
         cmp ax, 0x510
         je .fw_select
         cmp ax, 0x511
         je .fw_data
+        cmp ax, 0x80
+        je .post_delay
         cmp ax, 0x92
         je .system_control
         cmp ax, 0x70
         je .cmos
         cmp ax, 0x71
         je .cmos
+        lea ecx, [rax-0x3f8]
+        cmp ecx, 7
+        jbe .uart
+        ; SeaBIOS also probes the three unpopulated COM ports.
+        lea ecx, [rax-0x2f8]
+        cmp ecx, 7
+        jbe .legacy_port_absent
+        lea ecx, [rax-0x3e8]
+        cmp ecx, 7
+        jbe .legacy_port_absent
+        lea ecx, [rax-0x2e8]
+        cmp ecx, 7
+        jbe .legacy_port_absent
         test dl, 1
-        jnz .input
-        cmp ax, 0x3f8
-        je .output
+        jnz .io_fault
         cmp ax, 0xe9
         je .output
         jmp .io_fault
+.post_delay:
+        ; POST/debug and I/O delay writes complete inside the guest.
+        cmp byte [rbx+KHV_FIRMWARE], 1
+        jne .io_fault
+        and edx, 0x71
+        cmp edx, 0x10
+        jne .io_fault
+        jmp .next
+.legacy_port_absent:
+        ; An unattached port reads high and ignores byte writes.
+        mov ecx, edx
+        and ecx, 0x70
+        cmp ecx, 0x10
+        jne .io_fault
+        test dl, 1
+        jz .next
+        mov al, 0xff
+        jmp .in
+; Polled 8042 controller for firmware. Replies are packed low byte first.
+.ps2:
+        mov ecx, edx
+        and ecx, 0x70
+        cmp ecx, 0x10
+        jne .io_fault
+        lea rdi, [rbx+KHV_PS2]
+        test dl, 1
+        jnz .ps2_read
+        cmp al, 0x64
+        mov al, [rbx+0x5f8]
+        je .ps2_command
+        xor ecx, ecx
+        xchg cl, [rdi+PS2_PENDING]
+        cmp cl, 0x60
+        je .ps2_config
+        cmp cl, 0xd1
+        je .ps2_output
+        cmp cl, 0xd4
+        je .ps2_mouse
+        ; Keyboard commands and their arguments.
+        and byte [rdi+PS2_CONFIG], ~0x10
+        cmp byte [rdi+PS2_PARAM], 0
+        jne .ps2_argument
+        cmp al, 0xff
+        je .ps2_reset
+        cmp al, 0xf2
+        je .ps2_identify
+        cmp al, 0xed
+        je .ps2_parameter
+        cmp al, 0xf0
+        je .ps2_parameter
+        cmp al, 0xf3
+        je .ps2_parameter
+        cmp al, 0xf4
+        jb .io_fault
+        cmp al, 0xf6
+        ja .io_fault
+        jmp .ps2_ack
+.ps2_parameter:
+        mov [rdi+PS2_PARAM], al
+        jmp .ps2_ack
+.ps2_argument:
+        xor ecx, ecx
+        xchg cl, [rdi+PS2_PARAM]
+        cmp cl, 0xf0
+        jne .ps2_ack
+        test al, al
+        jnz .ps2_ack
+        mov eax, 0x02fa
+        jmp .ps2_two
+.ps2_ack:
+        mov al, 0xfa
+        jmp .ps2_one
+.ps2_reset:
+        mov eax, 0xaafa
+.ps2_two:
+        mov cl, 2
+        jmp .ps2_reply
+.ps2_identify:
+        mov eax, 0x83abfa
+        mov cl, 3
+        jmp .ps2_reply
+.ps2_mouse:
+        ; Auxiliary port has no attached mouse. Report a resend.
+        mov al, 0xfe
+        mov cl, 0x21
+        jmp .ps2_reply
+.ps2_config:
+        mov [rdi+PS2_CONFIG], al
+        jmp .next
+.ps2_output:
+        test al, 1                     ; active-low reset, A20 stays high
+        jnz .next
+        mov eax, 3
+        jmp .finish
+.ps2_command:
+        mov byte [rdi+PS2_PENDING], 0
+        cmp al, 0x20
+        je .ps2_get_config
+        cmp al, 0x60
+        je .ps2_pending
+        cmp al, 0xd1
+        je .ps2_pending
+        cmp al, 0xd4
+        je .ps2_pending
+        cmp al, 0xaa
+        je .ps2_self_test
+        cmp al, 0xab
+        je .ps2_test_port
+        cmp al, 0xa9
+        je .ps2_test_port
+        cmp al, 0xd0
+        je .ps2_get_output
+        cmp al, 0xfe
+        je .ps2_output
+        mov cl, 0x10
+        cmp al, 0xad
+        je .ps2_disable
+        cmp al, 0xae
+        je .ps2_enable
+        mov cl, 0x20
+        cmp al, 0xa7
+        je .ps2_disable
+        cmp al, 0xa8
+        jne .io_fault
+.ps2_enable:
+        not cl
+        and [rdi+PS2_CONFIG], cl
+        jmp .next
+.ps2_disable:
+        or [rdi+PS2_CONFIG], cl
+        jmp .next
+.ps2_pending:
+        mov [rdi+PS2_PENDING], al
+        jmp .next
+.ps2_get_output:
+        mov al, 3
+        jmp .ps2_one
+.ps2_get_config:
+        mov al, [rdi+PS2_CONFIG]
+        jmp .ps2_one
+.ps2_self_test:
+        or byte [rdi+PS2_CONFIG], 4
+        mov al, 0x55
+        jmp .ps2_one
+.ps2_test_port:
+        xor eax, eax
+.ps2_one:
+        mov cl, 1
+.ps2_reply:
+        mov [rdi+PS2_BYTES], eax
+        mov [rdi+PS2_COUNT], cl
+        jmp .next
+.ps2_read:
+        cmp al, 0x64
+        je .ps2_status
+        xor eax, eax
+        cmp byte [rdi+PS2_COUNT], 0
+        je .in
+        mov al, [rdi+PS2_BYTES]
+        shr dword [rdi+PS2_BYTES], 8
+        and byte [rdi+PS2_COUNT], 3
+        dec byte [rdi+PS2_COUNT]
+        jmp .in
+.ps2_status:
+        mov al, [rdi+PS2_CONFIG]
+        and al, 4
+        cmp byte [rdi+PS2_COUNT], 0
+        je .in
+        mov cl, [rdi+PS2_COUNT]
+        and cl, 0x20
+        or al, cl
+        or al, 1
+        jmp .in
 ; Binary PIT counter programming. Elapsed time follows Moscow's 100 Hz
 ; clock. Counters and latches are per guest. No IRQ is generated here.
 .pit:
@@ -564,6 +862,14 @@ bi_k_khv:
         mov [rdi+PIT_RELOAD], ax
         mov rax, [ticks]
         mov [rdi+PIT_EPOCH], rax
+        lea rcx, [rbx+KHV_PIT]
+        cmp rdi, rcx
+        jne .next
+        mov [rbx+KHV_TIMER_LAST], rax
+        mov al, [rbx+KHV_TIMER_MODE]
+        and al, 6
+        cmp al, 4
+        sete byte [rbx+KHV_TIMER_ON]
         jmp .next
 .pit_control:
         test dl, 1
@@ -587,6 +893,12 @@ bi_k_khv:
         jz .pit_latch
         test cl, 1                     ; BCD counting is unsupported
         jnz .io_fault
+        lea rsi, [rbx+KHV_PIT]
+        cmp rdi, rsi
+        jne .pit_set_access
+        mov [rbx+KHV_TIMER_MODE], cl
+        mov byte [rbx+KHV_TIMER_ON], 0
+.pit_set_access:
         mov [rdi+PIT_ACCESS], al
         mov byte [rdi+PIT_PHASE], 0
         mov byte [rdi+PIT_READ_PHASE], 0
@@ -655,18 +967,25 @@ bi_k_khv:
         mov byte [rdi+KHV_PIC_STEP], 2
         jmp .next
 .pic_command:
-        ; No pending or in-service IRQs yet. IRR/ISR selection and
-        ; specific/non-specific end-of-interrupt leave the PIC idle.
         cmp al, 0x0a
-        je .next
+        je .pic_select_read
         cmp al, 0x0b
-        je .next
+        je .pic_select_read
         cmp al, 0x20
-        je .next
+        je .pic_eoi
+        cmp al, 0x60                  ; specific EOI for IRQ0
+        je .pic_eoi
         and al, 0xf8
         cmp al, 0x60
         je .next
         jmp .io_fault
+.pic_select_read:
+        and al, 1
+        mov [rdi+PIC_READ_ISR], al
+        jmp .next
+.pic_eoi:
+        mov byte [rdi+PIC_ISR], 0
+        jmp .next
 .pic_data:
         movzx ecx, byte [rdi+KHV_PIC_STEP]
         test ecx, ecx
@@ -697,7 +1016,12 @@ bi_k_khv:
         jmp .next
 .pic_read:
         and al, 1
-        jz .in                         ; IRR and ISR are both empty
+        jnz .pic_read_mask
+        cmp byte [rdi+PIC_READ_ISR], 0
+        je .in
+        mov al, [rdi+PIC_ISR]
+        jmp .in
+.pic_read_mask:
         mov al, [rdi]
         jmp .in
 ; 8237 initialization only. No device can request a DMA transfer.
@@ -836,6 +1160,93 @@ bi_k_khv:
 .pci_in16:
         mov [rbx+0x5f8], ax
         jmp .next
+.string_io:
+        ; REP INSW/OUTSW on the primary data register with 32-bit offsets.
+        ; QEMU SVM may omit the address-size field. Check the actual
+        ; instruction bytes to verify 32-bit addressing and segment choice.
+        mov ecx, edx
+        and ecx, 0xffff007c
+        cmp ecx, 0x01f0002c
+        jne .io_fault
+        test byte [rbx+KHV_PCI_IDE+4], 1
+        jz .io_fault
+        movzx ecx, word [rbx+0x412]
+        test ecx, 0x200               ; 64-bit code is unsupported
+        jnz .io_fault
+        mov rcx, [rbx+0x418]
+        add rcx, [rbx+0x578]
+        lea rsi, [rcx+3]
+        cmp rsi, [rbx+KHV_RAM_SIZE]
+        ja .io_fault
+        lea rsi, [rbx+KHV_RAM+rcx]
+        lea rdi, [rbx+0x430]           ; default OUTSW source is DS
+        cmp byte [rsi], 0x26
+        jne .string_prefixes
+        inc rsi
+        inc rcx
+        add rcx, 3
+        cmp rcx, [rbx+KHV_RAM_SIZE]
+        ja .io_fault
+        lea rdi, [rbx+0x400]           ; SeaBIOS packet source is ES
+.string_prefixes:
+        mov eax, 0x66                 ; 32-bit code needs a word override
+        test word [rbx+0x412], 0x400
+        jnz .string_check_prefix
+        mov eax, 0x67                 ; 16-bit code needs a 32-bit address
+.string_check_prefix:
+        mov ah, 0xf3
+        cmp [rsi], ax
+        je .string_opcode
+        xchg al, ah
+        cmp [rsi], ax
+        jne .io_fault
+.string_opcode:
+        mov ecx, [rbx+KHV_REGS+8]
+        test ecx, ecx
+        jz .string_empty
+        mov eax, [rbx+KHV_REGS+32]     ; ES:EDI
+        test dl, 1
+        jz .string_output
+        lea rdi, [rbx+0x400]
+        cmp byte [rsi+2], 0x6d
+        jne .io_fault
+        jmp .string_bounds
+.string_output:
+        cmp byte [rsi+2], 0x6f
+        jne .io_fault
+        mov eax, [rbx+KHV_REGS+24]     ; source offset ESI
+.string_bounds:
+        ; In 32-bit mode segment bases are 32-bit. Reject wraparound.
+        mov rsi, [rdi+8]
+        cmp rsi, [rbx+KHV_RAM_SIZE]
+        jae .io_fault
+        mov [rbx+KHV_STRING_BASE], rsi
+        ; Validate through the next multiple of 64 remaining words.
+        dec ecx
+        and ecx, 63
+        add ecx, ecx
+        test word [rbx+0x570], 0x400
+        jz .string_forward
+        cmp eax, ecx
+        jb .io_fault
+        xor ecx, ecx
+.string_forward:
+        lea rax, [rax+rcx+1]
+        mov ecx, [rdi+4]
+        cmp rax, rcx
+        ja .io_fault
+        add rax, rsi
+        cmp rax, [rbx+KHV_RAM_SIZE]
+        jae .io_fault
+        mov eax, 0x301f0               ; string device request + port
+        and edx, 1
+        shl edx, 12
+        or eax, edx
+        jmp .finish
+.string_empty:
+        mov rax, [rbx+0x80]
+        mov [rbx+0x578], rax
+        jmp .next
 .atapi:
         ; Forward scalar byte or word operations to the kernel device model.
         mov ecx, edx
@@ -845,8 +1256,14 @@ bi_k_khv:
         cmp ecx, 0x20
         jne .io_fault
 .atapi_decode:
+        ; Only the primary IDE channel is populated.
+        cmp eax, 0x376
+        je .ide_absent
+        cmp eax, 0x1f0
+        jb .ide_absent
         test byte [rbx+KHV_PCI_IDE+4], 1
         jnz .atapi_exit
+.ide_absent:
         test dl, 1
         jz .next
         mov eax, -1
@@ -938,15 +1355,84 @@ bi_k_khv:
 .cmos_read:
         mov al, [rbx+KHV_CMOS+rcx]
         jmp .in
-.input:
-        cmp ax, 0x3fd
-        je .lsr
-        cmp ax, 0x3f8
+.uart:
+        mov esi, edx
+        and esi, 0x70
+        cmp esi, 0x10
         jne .io_fault
+        lea rdi, [rbx+KHV_UART]
+        cmp ecx, 1
+        ja .uart_control
+        test byte [rdi+3], 0x80       ; divisor latch access bit
+        jz .uart_data
+        add ecx, 8
+        jmp .uart_register
+.uart_data:
+        test ecx, ecx
+        jnz .uart_register
+        test dl, 1
+        jz .uart_transmit
         xor eax, eax
         xchg al, [rbx+KHV_INPUT]
         jmp .in
-.lsr:
+.uart_transmit:
+        mov byte [rdi+10], 1          ; transmitter emptied
+        jmp .output
+.uart_control:
+        cmp ecx, 2
+        je .uart_fifo
+        cmp ecx, 5
+        je .uart_lsr
+        cmp ecx, 6
+        je .uart_msr
+.uart_register:
+        test dl, 1
+        jnz .uart_read
+        mov al, [rbx+0x5f8]
+        cmp ecx, 1
+        jne .uart_store
+        and al, 0x0f
+        test al, 2
+        jz .uart_store
+        test byte [rdi+1], 2
+        jnz .uart_store
+        mov byte [rdi+10], 1          ; THRE interrupt newly enabled
+.uart_store:
+        mov [rdi+rcx], al
+        jmp .next
+.uart_read:
+        mov al, [rdi+rcx]
+        jmp .in
+.uart_fifo:
+        test dl, 1
+        jnz .uart_iir
+        mov al, [rbx+0x5f8]
+        mov [rdi+2], al
+        test al, 2                    ; clear receive FIFO
+        jz .next
+        mov byte [rbx+KHV_INPUT], 0
+        jmp .next
+.uart_iir:
+        mov al, 1                     ; no interrupt pending by default
+        test byte [rdi+1], 2
+        jz .uart_iir_fifo
+        cmp byte [rdi+10], 0
+        je .uart_iir_fifo
+        mov al, 2                     ; THRE interrupt identification
+        mov byte [rdi+10], 0
+.uart_iir_fifo:
+        test byte [rdi+2], 1
+        jz .in
+        or al, 0xc0                   ; FIFOs enabled
+        jmp .in
+.uart_msr:
+        test dl, 1
+        jz .next
+        xor eax, eax
+        jmp .in
+.uart_lsr:
+        test dl, 1
+        jz .next
         cmp byte [rbx+KHV_INPUT], 0
         setne al
         or al, 0x60
@@ -970,8 +1456,61 @@ bi_k_khv:
         xor eax, eax
         jmp .finish
 .halt:
+        cmp byte [rbx+KHV_FIRMWARE], 1
+        jne .halt_exit
+        test word [rbx+0x570], 0x200   ; IF
+        jz .halt_exit
+        mov rax, [rbx+0x418]
+        add rax, [rbx+0x578]
+        cmp rax, [rbx+KHV_RAM_SIZE]
+        jae .halt_exit
+        cmp byte [rbx+KHV_RAM+rax], 0xf4
+        jne .halt_exit
+        inc qword [rbx+0x578]
+        and byte [rbx+0x68], ~1       ; HLT retires the STI shadow
+        mov byte [rbx+KHV_HALTED], 1
+        jmp .yield
+.halt_exit:
         mov eax, 1
         jmp .finish
+.timer_irq:
+        ; Deliver IRQ0 on the primary PIC's programmed vector. One edge is
+        ; coalesced while masked or in service. Host ticks are 10 ms apart.
+        cmp byte [rbx+KHV_TIMER_ON], 1
+        jne .timer_done
+        test word [rbx+0x570], 0x200
+        jz .timer_done
+        test byte [rbx+0x68], 1       ; interrupt shadow
+        jnz .timer_done
+        test byte [rbx+0xab], 0x80    ; event already queued
+        jnz .timer_done
+        cmp byte [rbx+KHV_PIC1+KHV_PIC_STEP], 0
+        jne .timer_done
+        test byte [rbx+KHV_PIC1], 1
+        jnz .timer_done
+        cmp byte [rbx+KHV_PIC1+PIC_ISR], 0
+        jne .timer_done
+        mov rax, [ticks]
+        sub rax, [rbx+KHV_TIMER_LAST]
+        imul rax, 11932
+        movzx ecx, word [rbx+KHV_PIT+PIT_RELOAD]
+        test ecx, ecx
+        jnz .timer_period
+        mov ecx, 65536
+.timer_period:
+        cmp rax, rcx
+        jb .timer_done
+        mov rax, [ticks]
+        mov [rbx+KHV_TIMER_LAST], rax
+        movzx eax, byte [rbx+KHV_PIC1+2]
+        or eax, 0x80000000           ; EVENTINJ valid, external interrupt
+        mov [rbx+0xa8], eax
+        mov byte [rbx+KHV_HALTED], 0
+        test byte [rbx+KHV_PIC1+4], 2 ; auto EOI
+        jnz .timer_done
+        mov byte [rbx+KHV_PIC1+PIC_ISR], 1
+.timer_done:
+        ret
 .firmware_instruction:
         cmp byte [rbx+KHV_FIRMWARE], 1
         jne .fault

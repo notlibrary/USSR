@@ -84,7 +84,11 @@ The ROM ends at 1 MiB and is aliased below 4 GiB. KHV starts the guest
 at 0xfffffff0 with paging enabled and protected mode disabled.
 Firmware can switch protected mode through CR0.PE. KHV keeps the
 boot page tables enabled and preserves the other reset CR0 flags.
-In firmware mode, PUSHF and POPF operate on guest flags. Unprefixed
+The bootstrap page tables sit outside guest RAM so firmware can clear
+conventional memory during POST.
+In firmware mode, INT and IRET use the guest vector table and stack.
+Firmware can read its IDTR and GDTR and execute PAUSE in polling loops.
+PUSHF and POPF operate on guest flags. Unprefixed
 CPUID reports a synthetic family 6 CPU with no optional feature bits.
 Only leaves 0 and 1 are defined. Other leaves return zeros. This is a
 firmware probe response, not a Linux-capable CPU model. SeaBIOS sees
@@ -130,20 +134,37 @@ The ATAPI controller continues to use programmed I/O.
 KHV emulates the initialization sequence of the two 8259 PICs on
 ports 0x20/0x21 and 0xa0/0xa1. Each guest keeps independent vector
 bases, cascade configuration and interrupt masks. The controllers
-accept end-of-interrupt commands and report empty request and
-in-service registers. KHV does not yet deliver hardware interrupts
-to the guest. The firmware can read a synthetic local APIC version
+accept end-of-interrupt commands and track IRQ0 in service. Other
+interrupt sources and request-register reporting remain unsupported. The firmware can read a synthetic local APIC version
 register at 0xfee00030. Other local APIC operations remain unsupported.
 
 ## Programmable interval timer
 
 Ports 0x40–0x43 support binary counter loading, count latching and
 SeaBIOS's channel 0 count read-back command. Counter reads approximate
-a periodic countdown using Moscow's 100 Hz tick. Exact mode timing,
-the channel 2 gate and output on port 0x61, and timer interrupts
-remain unsupported.
+a periodic countdown using Moscow's 100 Hz tick. Channel 0 mode 2
+delivers IRQ0 to firmware through the primary PIC and can wake an
+interrupt-enabled HLT. Exact mode timing and the channel 2 gate and
+output on port 0x61 remain unsupported.
+
+## PS/2 firmware probes
+
+The polled i8042 on ports 0x60 and 0x64 handles controller self-test,
+configuration, port enable and disable, keyboard identification and reset.
+The auxiliary port reports a resend for an absent mouse. Interactive input
+still uses the serial console. Keyboard IRQs and scan code delivery remain
+unsupported.
 
 ## Checks
+
+Assemble `nasm -f bin tests/khv_irq.nasm -o irq.bin` and run it as a
+16-bit reset ROM. It waits in HLT for two PIT interrupts, acknowledges
+each through the PIC, and prints `P` before halting with interrupts off.
+
+
+Assemble `nasm -f bin tests/khv_ps2.nasm -o ps2.bin` and launch it as a
+32-bit flat guest. It checks controller configuration, reply ordering and
+auxiliary status. Expect `P` followed by a halt, or `F` on failure.
 
 Assemble `nasm -f bin tests/khv_pit.nasm -o pit.bin` and run it as a
 32-bit flat guest. Expect `P` followed by a halt, or `F` on failure.
@@ -159,7 +180,8 @@ setup, mask changes and idle status. Expect `P` followed by a halt.
 `F` indicates a failed check.
 
 Assemble `nasm -f bin tests/khv_cpu.nasm -o cpu.bin` and use it as a
-16-bit reset ROM. It prints `P` and halts after testing the EFLAGS.ID
+16-bit reset ROM. It prints `P` and halts after testing software interrupt return,
+descriptor-table reads, the EFLAGS.ID
 toggle, CPUID leaves and absent fw_cfg signature. Failure prints `F`.
 
 Assemble `nasm -f bin tests/khv_pci.nasm -o pci.bin` and launch it as
@@ -182,5 +204,13 @@ Keep the file in place while the guest runs. The device reads one
 
 The current device handles scalar PIO and a subset of ATAPI packet
 commands including IDENTIFY PACKET DEVICE, READ CAPACITY and READ(10).
-SeaBIOS compatibility still requires string/REP port I/O, firmware
-startup validation and the remaining PC platform support.
+Firmware and flat guests can use `REP INSW` and `REP OUTSW` on port
+0x1f0 with 32-bit offsets and identity-mapped RAM. OUTSW supports
+SeaBIOS’s ES segment override. KHV checks the segment and RAM bounds before
+each batch of up to 64 words. Other string I/O forms stop the guest.
+
+Assemble `nasm -f bin tests/khv_atapi.nasm -o atapi.bin` and launch it
+as a flat 32-bit guest with CorePure64-17.1.iso copied to `atapi.iso`.
+The test reads the primary volume descriptor at sector 16, checks its
+`CD001` signature and verifies a backwards IDENTIFY transfer. Expect
+`P` followed by a halt, or `F` on failure.
