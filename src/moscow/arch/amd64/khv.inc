@@ -439,7 +439,7 @@ bi_k_khv:
         ; can load its own tables using the guest memory mappings.
         and dword [rbx+12], ~((1 << 6) | (1 << 7))   ; SIDT and SGDT
         and dword [rbx+12], ~((1 << 10) | (1 << 11)) ; LIDT and LGDT
-        and dword [rbx+12], ~(1 << 12) ; LLDT updates guest LDTR
+        and dword [rbx+12], ~((1 << 12) | (1 << 13)) ; LLDT and LTR
         ; SeaBIOS toggles EFLAGS.ID to probe CPUID. Let the guest CPU
         ; apply stack width and privilege checks for PUSHF and POPF.
         and dword [rbx+12], ~((1 << 16) | (1 << 17))
