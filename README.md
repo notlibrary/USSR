@@ -357,6 +357,10 @@ It can be called quasi-pseudo WINnix but it's authors do not share this thought
 Also it is full ultra monolith construction there is no difference between world ports/packages and kernel
 first party and third party
 
+Kernel also offers builtin KHV service(Kernel HyperVisor)
+ЯГА — Ядерный Гипервизор Автоматический
+It performs x86 virtualization when kernel ran bare metal
+
 ## Neuroslop and Dunning-Kruger effect
 The point against
 
