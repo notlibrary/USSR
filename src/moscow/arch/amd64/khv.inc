@@ -448,6 +448,8 @@ bi_k_khv:
         mov rax, [rbx+0x70]
         cmp rax, 0x10                   ; MOV to CR0
         je .firmware_instruction
+        cmp rax, 0x4e                   ; guest page fault
+        je .firmware_instruction
         cmp rax, 0x72                   ; CPUID
         je .firmware_instruction
         cmp rax, 0x60                   ; host interrupt
@@ -871,6 +873,8 @@ bi_k_khv:
         lea rsi, [rbx+KHV_RAM+rcx]
         cmp byte [rbx+0x70], 0x72
         je .firmware_cpuid
+        cmp byte [rbx+0x70], 0x4e
+        je .firmware_apic_version
         cmp rcx, 0xffffd
         ja .fault
         cmp word [rsi], 0x220f
@@ -896,6 +900,27 @@ bi_k_khv:
         and byte [rbx+0x558], 0xfe
         or [rbx+0x558], al
         add qword [rbx+0x578], 3
+        jmp .next
+.firmware_apic_version:
+        ; SeaBIOS uses MOV EAX,moffs32 in its flat 32-bit firmware code.
+        ; Keep the APIC page unmapped and handle only this version read.
+        cmp rcx, 0xffffb
+        ja .fault
+        test word [rbx+0x412], 0x400   ; CS.D: 32-bit operand/address size
+        jz .fault
+        cmp qword [rbx+0x438], 0      ; DS.base
+        jne .fault
+        cmp qword [rbx+0x78], 0      ; supervisor read, page absent
+        jne .fault
+        mov eax, 0xfee00030
+        cmp [rbx+0x80], rax
+        jne .fault
+        cmp byte [rsi], 0xa1
+        jne .fault
+        cmp [rsi+1], eax
+        jne .fault
+        mov qword [rbx+0x5f8], 0x00050014 ; integrated APIC, six LVT entries
+        add qword [rbx+0x578], 5
         jmp .next
 .firmware_cpuid:
         ; SeaBIOS uses unprefixed CPUID. Never expose host CPU features.

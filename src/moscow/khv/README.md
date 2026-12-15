@@ -132,7 +132,8 @@ ports 0x20/0x21 and 0xa0/0xa1. Each guest keeps independent vector
 bases, cascade configuration and interrupt masks. The controllers
 accept end-of-interrupt commands and report empty request and
 in-service registers. KHV does not yet deliver hardware interrupts
-to the guest or provide a local APIC.
+to the guest. The firmware can read a synthetic local APIC version
+register at 0xfee00030. Other local APIC operations remain unsupported.
 
 ## Checks
 
