@@ -84,6 +84,13 @@ khv_basic_ecx: dd 0
 khv_basic_edx: dd 0
 khv_extended_ecx: dd 0
 khv_ready: db 0
+; Lowercase letters ordered by ASCII. Input is a make/break pair.
+khv_keys_set1: db 0x1e,0x30,0x2e,0x20,0x12,0x21,0x22,0x23,0x17,0x24,0x25,0x26,0x32
+               db 0x31,0x18,0x19,0x10,0x13,0x1f,0x14,0x16,0x2f,0x11,0x2d,0x15,0x2c
+khv_keys_set2: db 0x1c,0x32,0x21,0x23,0x24,0x2b,0x34,0x33,0x43,0x3b,0x42,0x4b,0x3a
+               db 0x31,0x44,0x4d,0x15,0x2d,0x1b,0x2c,0x3c,0x2a,0x1d,0x22,0x35,0x1a
+khv_digits_set1: db 0x0b,0x02,0x03,0x04,0x05,0x06,0x07,0x08,0x09,0x0a
+khv_digits_set2: db 0x45,0x16,0x1e,0x26,0x25,0x2e,0x36,0x3d,0x3e,0x46
 n_k_khv: db "k_khv",0
 
 ; k_khv(result): op slot [arguments]. No program may call this primitive
@@ -127,6 +134,10 @@ bi_k_khv:
         je .sector_reply
         cmp rcx, 7
         je .port_reply
+        cmp rcx, 9
+        je .vga_screen
+        cmp rcx, 10
+        je .vga_key
         cmp rcx, 5
         jne .out
         cmp esi, 3
@@ -247,6 +258,95 @@ bi_k_khv:
         mov rax, [rbx+0x80]
         mov [rbx+0x578], rax
         jmp .reply_done
+.vga_key:
+        cmp esi, 3
+        jne .out
+        cmp qword [rdi+32], T_INT
+        jne .out
+        cmp byte [rbx+KHV_FIRMWARE], 1
+        jne .out
+        lea rsi, [rbx+KHV_PS2]
+        cmp byte [rsi+PS2_COUNT], 0
+        jne .out
+        mov rcx, [rdi+40]
+        lea rdx, [rcx-'a']
+        cmp rdx, 25
+        jbe .vga_letter
+        lea rdx, [rcx-'0']
+        cmp rdx, 9
+        jbe .vga_digit
+        cmp rcx, 32
+        je .vga_space
+        cmp rcx, 13
+        je .vga_enter
+        cmp rcx, 8
+        jne .out
+        mov edx, 0x660e
+        jmp .vga_enqueue
+.vga_enter:
+        mov edx, 0x5a1c
+        jmp .vga_enqueue
+.vga_space:
+        mov edx, 0x2939
+        jmp .vga_enqueue
+.vga_digit:
+        movzx ecx, byte [khv_digits_set2+rdx]
+        shl ecx, 8
+        movzx edx, byte [khv_digits_set1+rdx]
+        jmp .vga_codes
+.vga_letter:
+        movzx ecx, byte [khv_keys_set2+rdx]
+        shl ecx, 8
+        movzx edx, byte [khv_keys_set1+rdx]
+.vga_codes:
+        or edx, ecx
+.vga_enqueue:
+        test byte [rsi+PS2_CONFIG], 0x40
+        jz .vga_untranslated
+        movzx edx, dl
+        mov dh, dl
+        or dh, 0x80
+        mov byte [rsi+PS2_COUNT], 2
+        jmp .vga_write
+.vga_untranslated:
+        movzx edx, dh
+        imul edx, 0x10001
+        or edx, 0xf000
+        mov byte [rsi+PS2_COUNT], 3
+.vga_write:
+        mov [rsi+PS2_BYTES], edx
+        xor eax, eax
+        jmp .out
+.vga_screen:
+        ; All supported guests have at least 1 MiB of private RAM.
+        sub rsp, 2032
+        mov rdi, rsp
+        lea rsi, [rbx+KHV_RAM+0xb8000]
+        mov edx, 25
+.vga_row:
+        mov ecx, 80
+.vga_cell:
+        lodsw
+        cmp al, 32
+        jb .vga_blank
+        cmp al, 126
+        jbe .vga_character
+.vga_blank:
+        mov al, ' '
+.vga_character:
+        stosb
+        loop .vga_cell
+        mov al, 10
+        stosb
+        dec edx
+        jnz .vga_row
+        mov rsi, rsp
+        mov ecx, 2025
+        call new_string
+        add rsp, 2032
+        pop rdx
+        pop rbx
+        jmp bi_str_out
 .screen:
         lea rsi, [rbx+KHV_OUTPUT]
         mov ecx, [rbx+KHV_LENGTH]
@@ -1222,12 +1322,16 @@ bi_k_khv:
         je .pic_select_read
         cmp al, 0x20
         je .pic_eoi
-        cmp al, 0x60                  ; specific EOI for IRQ0
-        je .pic_eoi
+        movzx ecx, al
         and al, 0xf8
         cmp al, 0x60
-        je .next
-        jmp .io_fault
+        jne .io_fault
+        and ecx, 7
+        mov al, 1
+        shl al, cl
+        not al
+        and [rdi+PIC_ISR], al
+        jmp .next
 .pic_select_read:
         and al, 1
         mov [rdi+PIC_READ_ISR], al
@@ -1735,10 +1839,8 @@ bi_k_khv:
         mov eax, 1
         jmp .finish
 .timer_irq:
-        ; Deliver IRQ0 on the primary PIC's programmed vector. One edge is
-        ; coalesced while masked or in service. Host ticks are 10 ms apart.
-        cmp byte [rbx+KHV_TIMER_ON], 1
-        jne .timer_done
+        ; Deliver IRQ0 and IRQ1 on the primary PIC's programmed vectors.
+        ; Timer ticks coalesce while masked or in service.
         test word [rbx+0x570], 0x200
         jz .timer_done
         test byte [rbx+0x68], 1       ; interrupt shadow
@@ -1747,10 +1849,28 @@ bi_k_khv:
         jnz .timer_done
         cmp byte [rbx+KHV_PIC1+KHV_PIC_STEP], 0
         jne .timer_done
-        test byte [rbx+KHV_PIC1], 1
-        jnz .timer_done
         cmp byte [rbx+KHV_PIC1+PIC_ISR], 0
         jne .timer_done
+        ; Check keyboard before the periodic timer. The guest can return
+        ; to HLT after every tick, so a due PIT must not starve input.
+        test byte [rbx+KHV_PIC1], 2
+        jnz .pit_irq
+        mov al, [rbx+KHV_PS2+PS2_CONFIG]
+        and al, 0x11
+        cmp al, 1
+        jne .pit_irq
+        mov al, [rbx+KHV_PS2+PS2_COUNT]
+        test al, 0x20
+        jnz .pit_irq
+        test al, 3
+        jz .pit_irq
+        mov ecx, 1
+        jmp .pic_deliver
+.pit_irq:
+        cmp byte [rbx+KHV_TIMER_ON], 1
+        jne .timer_done
+        test byte [rbx+KHV_PIC1], 1
+        jnz .timer_done
         mov rax, [ticks]
         sub rax, [rbx+KHV_TIMER_LAST]
         imul rax, 11932
@@ -1763,13 +1883,19 @@ bi_k_khv:
         jb .timer_done
         mov rax, [ticks]
         mov [rbx+KHV_TIMER_LAST], rax
+        xor ecx, ecx
+        jmp .pic_deliver
+.pic_deliver:
         movzx eax, byte [rbx+KHV_PIC1+2]
+        add eax, ecx
         or eax, 0x80000000           ; EVENTINJ valid, external interrupt
         mov [rbx+0xa8], eax
         mov byte [rbx+KHV_HALTED], 0
         test byte [rbx+KHV_PIC1+4], 2 ; auto EOI
         jnz .timer_done
-        mov byte [rbx+KHV_PIC1+PIC_ISR], 1
+        mov al, 1
+        shl al, cl
+        mov [rbx+KHV_PIC1+PIC_ISR], al
 .timer_done:
         ret
 .firmware_instruction:

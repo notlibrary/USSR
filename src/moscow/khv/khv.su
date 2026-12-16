@@ -2,7 +2,7 @@
 $include "../../petersburg/petersburg.su"
 $include "../../petersburg/manual-events.su"
 $include "device.su"
-global(_): room_list room_first room_name room_canvas room_note room_dialog
+global(_): room_list room_first room_name room_canvas room_note room_dialog room_vga
 global(_): room_id room_ram room_rom room_bits room_editing room_error room_cache room_width room_height
 
 room_reload(r): widget [
@@ -45,9 +45,12 @@ room_draw(r): [
     set(output): ""
     if(_): {room_name != ""} [
         khv(state): "status" room_name
-        khv(output): "screen" room_name
+        if(_): room_vga [ khv(output): "vga" room_name ]
+        else(_): [ khv(output): "screen" room_name ]
     ]
-    concat(cache): room_name "/" state "/" output
+    set(console_title): "COM1    SERIAL CONSOLE"
+    if(_): room_vga [ set(console_title): "VGA TEXT CONSOLE" ]
+    concat(cache): room_name "/" state "/" console_title "/" output
     if(_): {cache = room_cache && w = room_width && h = room_height} [ return(r): 0 ]
     set(room_cache): cache
     set(room_width): w
@@ -80,16 +83,18 @@ room_draw(r): [
     ]
     canvastext(_): c 278 51 spec 0xdbe8f6
     canvasline(_): c 278 78 {w - 18} 78 0x334a60
-    canvastext(_): c 278 95 "COM1    SERIAL CONSOLE" 0x95adc5
+    canvastext(_): c 278 95 console_title 0x95adc5
     str_split(lines): output "\n"
     len(count): lines
     set(i): {count - 14}
+    if(_): room_vga [ set(i): 0 ]
     if(_): {i < 0} [ set(i): 0 ]
     set(y): 124
     while(_): {i < count} [
         at(line): lines i
         canvastext(_): c 278 y line 0xa4ebc3
-        set(y): {y + 16}
+        if(_): room_vga [ set(y): {y + 12} ]
+        else(_): [ set(y): {y + 16} ]
         set(i): {i + 1}
     ]
 ]
@@ -101,7 +106,7 @@ room_select(r): c x y [
     while(_): {y >= 74} [ set(i): {i + 1} set(y): {y - 30} ]
     if(_): {i < n} [
         at(room_name): room_list i
-        settext(_): room_note "Type to send ASCII keys to the selected guest."
+        room_console_note(_):
     ]
 ]
 
@@ -112,8 +117,25 @@ room_wheel(r): c x y delta [
     set(room_cache): ""
 ]
 
+room_console_note(r): [
+    if(_): room_vga [ settext(_): room_note "VGA input supports lowercase letters, digits, space, Enter and Backspace." ]
+    else(_): [ settext(_): room_note "Type to send ASCII keys to the selected guest." ]
+]
+
+room_toggle_console(r): widget [
+    set(room_vga): {room_vga = false}
+    room_console_note(_):
+    set(room_cache): ""
+]
+
 room_key(r): window key [
     if(_): {room_name = ""} [ return(r): 0 ]
+    if(_): room_vga [
+        if(_): {key = 257 || key = 10} [ set(key): 13 ]
+        if(_): {key = 259 || key = 127} [ set(key): 8 ]
+        khv(_): "vga-key" room_name key
+        return(r): 0
+    ]
     if(_): {key = 256} [ set(key): 27 ]
     if(_): {key = 257} [ set(key): 10 ]
     if(_): {key >= 10 && key < 127} [ khv(_): "key" room_name key ]
@@ -202,6 +224,9 @@ init(r): argc argv [
     button(new): bar "New"
     button(edit): bar "Edit"
     button(reload): bar "Reload"
+    button(console): bar "VGA / Serial"
+    on(_): console "click" "room_toggle_console"
+    set(room_vga): false
     on(_): new "click" "room_config"
     on(_): edit "click" "room_config"
     on(_): reload "click" "room_reload"
