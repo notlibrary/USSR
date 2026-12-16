@@ -119,9 +119,12 @@ EXTRA_DIST = \
 	novgorod/README.md \
 	novgorod/box.uno \
 	novgorod/deploy/README.md \
-	novgorod/deploy/apache-novgorod.conf \
 	novgorod/deploy/install.sh \
-	novgorod/deploy/novgorod.service \
+	novgorod/deploy/moscow.su \
+	novgorod/deploy/round-start.sh \
+	novgorod/deploy/round.service \
+	novgorod/deploy/round.su \
+	novgorod/deploy/round_deploy.su \
 	novgorod/docs/API.md \
 	novgorod/docs/MARKUP.md \
 	novgorod/examples/hello.su \
