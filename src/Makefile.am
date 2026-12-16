@@ -50,6 +50,7 @@ EXTRA_DIST = \
     ussr_bytecode.h \
     ussr_uuasm.h \
     ussr_ru.h \
+    ssh_console.h \
     uno.h \
     ussr_oop_builtins.h \
     regex.h \
@@ -67,6 +68,8 @@ EXTRA_DIST = \
     vm.h \
     pp.h \
     bestline.h \
+    win/getopt.h \
+    win/worstline.h \
     uthash.h \
 	prng64_xrp32.h \
 	autocomplete.h \
