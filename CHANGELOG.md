@@ -1,5 +1,116 @@
 # USSR programming language CHANGELOG
 
+## [0.5.2]
+
+### Moscow and KHV
+
+- Moscow adds experimental AMD-V virtualization through KHV. The Control
+  Room opens from Kremlin on eligible bare-metal hosts or via `kvh(_):`
+  in Rush. Each guest uses a UNO configuration under `/home/ted/khv`.
+  KHV supports up to 512 MiB of guest RAM, supplied SeaBIOS ROMs, bootable
+  ISO images over virtual ATAPI, and x86-64 guests.
+  [#236](https://github.com/notlibrary/USSR/pull/236)–[#240](https://github.com/notlibrary/USSR/pull/240)
+- KHV now reaches the normal Tiny Core 17.1 shell with 512 MiB. This work
+  adds the long-mode handoff, virtual interrupt and timer handling, syscall
+  registers, and CPU feature reporting compatible with glibc. The Control
+  Room can switch between serial output and an 80×25 VGA text console
+  with basic PS/2 keyboard input. In QEMU, typing `uname` at the regular
+  Tiny Core prompt returned `Linux`.
+  [#241](https://github.com/notlibrary/USSR/pull/241)–[#244](https://github.com/notlibrary/USSR/pull/244)
+- Moscow adds virtual consoles, English and Russian keyboard layouts,
+  and a reboot path for machines without a legacy keyboard controller.
+  The installer adds a license prompt.
+  [#181](https://github.com/notlibrary/USSR/pull/181) · [#185](https://github.com/notlibrary/USSR/pull/185) · [#186](https://github.com/notlibrary/USSR/pull/186)
+- Moscow resolves hostnames using DHCP-provided DNS, waits for Ethernet
+  carrier before requesting a lease, and retries DHCP after falling back
+  to a static address. BearSSL loads the complete CA bundle for HTTPS.
+  [#194](https://github.com/notlibrary/USSR/pull/194)–[#196](https://github.com/notlibrary/USSR/pull/196) · [#202](https://github.com/notlibrary/USSR/pull/202)
+- Moscow adds a system-wide clipboard. Novosibirsk, Siberia and Tula
+  exchange plain text with Ctrl+C, Ctrl+X and Ctrl+V. Mbltishi copies
+  selections and pastes on right-click. Kremlin supports copying,
+  cutting and pasting selected filesystem items.
+  [#201](https://github.com/notlibrary/USSR/pull/201)
+
+### Networking and services
+
+- Moscow adds `daemon(_):` for service lifecycle and boot configuration.
+  Its SSH server supports authenticated consoles, remote command
+  execution, and interpreter state that persists across commands in
+  a session.
+  [#205](https://github.com/notlibrary/USSR/pull/205) · [#223](https://github.com/notlibrary/USSR/pull/223) · [#226](https://github.com/notlibrary/USSR/pull/226)
+- Moscow starts cron by default. `/etc/crontab.su` uses USSR advanced
+  control blocks for recurring commands, with time or calendar anchors.
+  Moscow also adds NTP, a DNS forwarding server, and an SMTP daemon
+  for network mail delivery.
+  [#206](https://github.com/notlibrary/USSR/pull/206)–[#210](https://github.com/notlibrary/USSR/pull/210)
+- Moscow adds explicit FTPS through `bftpd`. Kaliningrad adds SCP over
+  SSH with `--scp`, including transfers to the Moscow SSH server.
+  [#234](https://github.com/notlibrary/USSR/pull/234)
+- Novgorod serves original uploaded images as files, generates JPEG
+  thumbnails, and adds authenticated moderation for deleting posts and
+  banning posters. The standalone ROUND service combines Novgorod with
+  its dependencies and serves HTTPS directly. Ubuntu deployment uses
+  Certbot certificates and a `round` systemd service. Moscow ships
+  `round.ru` and a USSR deployment script that uses Dubna KV and
+  looks for TLS certificates under `/home/ted`.
+  [#204](https://github.com/notlibrary/USSR/pull/204) · [#225](https://github.com/notlibrary/USSR/pull/225) · [#235](https://github.com/notlibrary/USSR/pull/235)
+
+### Desktop applications
+
+- Kazan adds HTTP and HTTPS browsing through Ryazan, with a scrollable
+  Petersburg canvas, selectable and copyable text, headings, links,
+  and basic forms including forum posts. It renders PNG, JPEG and GIF,
+  and improves CSS and multicolumn layout. The browser engine now
+  builds a DOM, applies CSS rules, and compiles a subset of JavaScript
+  into validated WebAssembly for its runtime.
+  [#187](https://github.com/notlibrary/USSR/pull/187)–[#191](https://github.com/notlibrary/USSR/pull/191) · [#200](https://github.com/notlibrary/USSR/pull/200) · [#216](https://github.com/notlibrary/USSR/pull/216)–[#223](https://github.com/notlibrary/USSR/pull/223) · [#227](https://github.com/notlibrary/USSR/pull/227) · [#231](https://github.com/notlibrary/USSR/pull/231)
+- Kazan downloads files to `~/Downloads` and shows filename, progress,
+  speed, and status in a session window. Ctrl+H opens persistent
+  browsing history stored in Dubna KV. The address bar supports
+  selection, cut and copy, and Backspace repeat.
+  [#199](https://github.com/notlibrary/USSR/pull/199) · [#228](https://github.com/notlibrary/USSR/pull/228) · [#229](https://github.com/notlibrary/USSR/pull/229)
+- Tatarstan adds a plain-text mail client with account and folder navigation,
+  a threaded message list, a reading pane, and separate composition and
+  account windows. Moscow ships five graphical apps with Kremlin launchers.
+  [#192](https://github.com/notlibrary/USSR/pull/192) · [#193](https://github.com/notlibrary/USSR/pull/193)
+- Siberia adds AutoSum, ascending and descending column sorts, bold and
+  italic cell text, and fill and text colors with an RGB picker. Toolbar
+  icons have a fallback for older Petersburg runtimes.
+  [#213](https://github.com/notlibrary/USSR/pull/213)–[#215](https://github.com/notlibrary/USSR/pull/215)
+- Tula adds a text-label dialog, Cyrillic input and a placement preview.
+  Moscow restores the crosshair and reduces pointer redraws. Sochi adds
+  a score sheet.
+  [#182](https://github.com/notlibrary/USSR/pull/182) · [#186](https://github.com/notlibrary/USSR/pull/186) · [#230](https://github.com/notlibrary/USSR/pull/230)
+- Tula, Siberia and Novosibirsk offer to save, quit or cancel when changes
+  are unsaved. Mbl rejects a normal quit in that case and accepts `q!`.
+  Kremlin opens text files in Novosibirsk and stabilizes its Start menu
+  redraw and hover tracking. Kazan and Novosibirsk use DejaVu Sans Mono on
+  Moscow.
+  [#196](https://github.com/notlibrary/USSR/pull/196)–[#198](https://github.com/notlibrary/USSR/pull/198) · [#212](https://github.com/notlibrary/USSR/pull/212)
+
+### Language and tools
+
+- The USSR command line adds `ussr --link script.su` to combine `.ru`
+  modules into a single bytecode program with a selected entry point
+  and output filename.
+  [#225](https://github.com/notlibrary/USSR/pull/225)
+- Ver adds distributed version control with branches, commits, diffs, and
+  HTTP peers, storing repository data in Dubna KV. Its Git compatibility
+  layer supports clone, add, commit, push, and pull against Git repositories
+  over Smart HTTP(S).
+  [#232](https://github.com/notlibrary/USSR/pull/232) · [#233](https://github.com/notlibrary/USSR/pull/233)
+- China adds a `make` command written in USSR, with `Makefile` and `all`
+  as defaults, and `cal` to show the current month in the console.
+  [#224](https://github.com/notlibrary/USSR/pull/224) · [#234](https://github.com/notlibrary/USSR/pull/234)
+- Lenin discovers OpenRouter models for experiments and ships as
+  `lenin.ru` on the Moscow live ISO, callable through `lenin(_):`.
+  [#183](https://github.com/notlibrary/USSR/pull/183) · [#184](https://github.com/notlibrary/USSR/pull/184) · [#203](https://github.com/notlibrary/USSR/pull/203)
+- Moscow CI installs CMake for the native daemon builds. Kazan includes
+  a Windows build command and regression coverage for HTML, CSS,
+  JavaScript-to-WebAssembly, and modern-page rendering.
+  [#191](https://github.com/notlibrary/USSR/pull/191) · [#211](https://github.com/notlibrary/USSR/pull/211) · [#231](https://github.com/notlibrary/USSR/pull/231)
+
+
 ## [0.5.1] - 2026-12-01
 
 ### Added

@@ -5,6 +5,6 @@
 
 #define USSR_VERSION_MAJOR 0
 #define USSR_VERSION_MINOR 5
-#define USSR_VERSION_PATCH 1
+#define USSR_VERSION_PATCH 2
 
 #endif
