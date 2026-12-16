@@ -68,6 +68,18 @@ khv(state): "resume" "alpha"
 khv(state): "stop" "alpha"
 ```
 
+Use **VGA / Serial** in the Control Room to select the VGA text console.
+It displays the 80-by-25 color text buffer as plain text. Lowercase
+letters, digits, Space, Enter and Backspace are sent as PS/2 events.
+
+```text
+khv(text): "vga" "alpha"
+khv(rc): "vga-key" "alpha" 117
+```
+
+The VGA console displays text-mode shells. Graphical Linux desktops
+need a graphics device and display backend.
+
 The host result is 1 for available, -1 for a detected hypervisor or SVM
 owner, -2 for an unsupported CPU and -3 for disabled SVM when reported
 by VM_CR. A faulted guest retains its serial log and reports the decimal
@@ -120,8 +132,9 @@ serial-enabled test under emulated SVM, Linux programmed its syscall
 MSRs, initialized the VGA cursor and probed PCI configuration. The
 full ISO test reached userspace after Linux woke from its idle HLT.
 With the AMD vendor ID and host-supported MMX exposed, glibc passed
-its ISA check and the standard startup scripts reached udev startup.
-A shell prompt has yet to be verified.
+its ISA check and the standard startup scripts reached the normal
+`tc@box:~$` VGA prompt. Sending `uname` through the guest keyboard
+returned `Linux` and displayed the prompt again.
 
 The i8042 auxiliary loopback command (0xd3) queues the supplied byte
 and marks it as auxiliary data until the guest reads it.
@@ -153,9 +166,8 @@ a pending key. IN from 0x3f8 consumes that byte. In a reset-ROM guest,
 HLT with interrupts enabled waits for a virtual IRQ, including after
 the switch to long mode. HLT with interrupts disabled ends execution.
 Unsupported control-register changes, other MSRs, CPUID outside firmware
-mode and unhandled device I/O stop the guest. The machine has no built-in
-BIOS, network, guest display or OS bootloader. A stock
-Moscow or Linux ISO cannot boot on this device model.
+mode and unhandled device I/O stop the guest. Booting an ISO requires
+a guest BIOS ROM. VGA support covers text mode and the text cursor.
 
 ## PCI configuration
 

@@ -200,7 +200,7 @@ sys_khv(r): args [
     kh_name(valid): name
     if(_): {valid = false} [ return(r): "invalid name" ]
     if(_): {action = "config"} [ kh_config(r): name return(r): r ]
-    if(_): {action != "start" && action != "pause" && action != "resume" && action != "stop" && action != "status" && action != "screen" && action != "key"} [
+    if(_): {action != "start" && action != "pause" && action != "resume" && action != "stop" && action != "status" && action != "screen" && action != "vga" && action != "key" && action != "vga-key"} [
         return(r): "unknown KHV action"
     ]
     set(free): -1
@@ -212,7 +212,7 @@ sys_khv(r): args [
         set(slot): {slot + 1}
     ]
     if(_): {slot = 4} [
-        if(_): {action = "screen"} [ return(r): "" ]
+        if(_): {action = "screen" || action = "vga"} [ return(r): "" ]
         if(_): {action != "start"} [ return(r): "stopped" ]
         if(_): {free < 0} [ return(r): "all four slots in use" ]
         kh_start(r): free name
@@ -220,6 +220,7 @@ sys_khv(r): args [
     ]
     btget(state): kh_status slot
     if(_): {action = "screen"} [ k_khv(r): 4 slot return(r): r ]
+    if(_): {action = "vga"} [ k_khv(r): 9 slot return(r): r ]
     if(_): {action = "stop"} [
         btkeys(ids): kh_tasks
         len(count): ids
@@ -239,10 +240,11 @@ sys_khv(r): args [
         btput(_): kh_status slot null
         return(r): "stopped"
     ]
-    if(_): {action = "key" && n = 3} [
+    if(_): {(action = "key" || action = "vga-key") && n = 3} [
         if(_): {state != "running"} [ return(r): -1 ]
         at(key): args 2
-        k_khv(r): 5 slot key
+        if(_): {action = "vga-key"} [ k_khv(r): 10 slot key ]
+        else(_): [ k_khv(r): 5 slot key ]
         return(r): r
     ]
     if(_): {action = "pause" && state = "running"} [ set(state): "paused" ]
