@@ -124,7 +124,7 @@ endef
 $(DL)/$(BEARSSL).tar.gz:
 	$(call fetch,https://bearssl.org/$(BEARSSL).tar.gz,$(BEARSSL_SHA256))
 $(DL)/$(MUSL).tar.gz:
-	$(call fetch,https://musl.libc.org/releases/$(MUSL).tar.gz,$(MUSL_SHA256))
+	$(call fetch,https://musl.libc.org/releases/$(MUSL).tar.gz https://distfiles.alpinelinux.org/distfiles/v3.21/$(MUSL).tar.gz,$(MUSL_SHA256))
 $(DL)/$(ZLIB).tar.gz:
 	$(call fetch,https://zlib.net/fossils/$(ZLIB).tar.gz https://github.com/madler/zlib/releases/download/v$(ZLIB:zlib-%=%)/$(ZLIB).tar.gz,$(ZLIB_SHA256))
 $(DL)/$(OPENSSL).tar.gz:
