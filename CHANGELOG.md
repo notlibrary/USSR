@@ -1,6 +1,6 @@
 # USSR programming language CHANGELOG
 
-## [0.5.2]
+## [0.5.2] - 2026-12-16
 
 ### Moscow and KHV
 
