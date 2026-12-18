@@ -119,6 +119,7 @@ typedef void (*GLFWframebuffersizefun)(GLFWwindow *, int, int);
 #define GLFW_CURSOR 0x00033001
 #define GLFW_CURSOR_NORMAL 0x00034001
 #define GLFW_CURSOR_HIDDEN 0x00034002
+#define GLFW_CURSOR_HRESIZE 0x00034f01 /* Moscow software cursor */
 #define GLFW_CONTEXT_VERSION_MAJOR 0x00022002
 #define GLFW_CONTEXT_VERSION_MINOR 0x00022003
 

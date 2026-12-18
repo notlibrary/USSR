@@ -102,6 +102,8 @@ typedef struct petersburg_widget
     int motion_dirty;  /* a move not sent yet (sent once per pump) */
     int motion_inside;
     int hide_cursor;   /* hide the system cursor over this canvas */
+    int resize_cursor; /* request the horizontal resize cursor */
+    int applied_cursor; /* cursor mode currently set on a native window */
     char *menu_items;      /* a menu's items, "|" between, "-" a line */
     char *select_callback; /* a menu's "select": menu, item index */
     unsigned char *icon; /* a button's picture, RGBA, drawn before its text */
@@ -188,6 +190,9 @@ static long petersburg_hovered_button;
 static long petersburg_hovered_window;
 static int petersburg_cursor_x;
 static int petersburg_cursor_y;
+#ifndef MOSCOW_GUI_SHIM_H
+static GLFWcursor *petersburg_hresize_cursor;
+#endif
 
 static petersburg_widget_t *petersburg_find(long id);
 
@@ -2335,6 +2340,25 @@ static void petersburg_flush_motion(void)
    "motion" callback, sent once per pump (so a fast mouse does not flood
    the scheduler); leaving a canvas sends -1, -1. A canvas may ask for the
    system cursor to be hidden over it (canvascursor). */
+/* Apply a canvas cursor only to the window currently under it. */
+static void petersburg_apply_cursor(petersburg_widget_t *window, GLFWwindow *native,
+                                    int hide, int resize)
+{
+    int shape = hide ? 1 : resize ? 2 : 0;
+    if (window->applied_cursor == shape)
+        return;
+    window->applied_cursor = shape;
+#ifdef MOSCOW_GUI_SHIM_H
+    glfwSetInputMode(native, GLFW_CURSOR, hide ? GLFW_CURSOR_HIDDEN :
+                     resize ? GLFW_CURSOR_HRESIZE : GLFW_CURSOR_NORMAL);
+#else
+    if (resize && !hide && petersburg_hresize_cursor == NULL)
+        petersburg_hresize_cursor = glfwCreateStandardCursor(GLFW_HRESIZE_CURSOR);
+    glfwSetCursor(native, resize && !hide ? petersburg_hresize_cursor : NULL);
+    glfwSetInputMode(native, GLFW_CURSOR, hide ? GLFW_CURSOR_HIDDEN : GLFW_CURSOR_NORMAL);
+#endif
+}
+
 static void petersburg_cursor_pos(GLFWwindow *native, double x, double y)
 {
     petersburg_widget_t *window = petersburg_window_for(native);
@@ -2343,7 +2367,7 @@ static void petersburg_cursor_pos(GLFWwindow *native, double x, double y)
     int logical_height;
     int framebuffer_width;
     int framebuffer_height;
-    int hide = 0;
+    int hide = 0, resize = 0;
 
     if (window == NULL || petersburg_input_blocked(native))
         return;
@@ -2425,6 +2449,8 @@ static void petersburg_cursor_pos(GLFWwindow *native, double x, double y)
                  y >= widget->y && y < widget->y + widget->height;
         if (inside && widget->hide_cursor)
             hide = 1;
+        if (inside && widget->resize_cursor)
+            resize = 1;
         if (widget->motion_callback == NULL)
             continue;
         if (inside)
@@ -2442,10 +2468,7 @@ static void petersburg_cursor_pos(GLFWwindow *native, double x, double y)
             widget->motion_inside = 0;
         }
     }
-    if (glfwGetInputMode(native, GLFW_CURSOR) !=
-        (hide ? GLFW_CURSOR_HIDDEN : GLFW_CURSOR_NORMAL))
-        glfwSetInputMode(native, GLFW_CURSOR,
-                         hide ? GLFW_CURSOR_HIDDEN : GLFW_CURSOR_NORMAL);
+    petersburg_apply_cursor(window, native, hide, resize);
 }
 
 /* an expose or a resize: the window is drawn again */
@@ -5112,12 +5135,12 @@ int ussr_petersburg_dispatch(
     if (strcmp(name, "petersburg_canvas_cursor") == 0)
     {
         const char *mode;
-        /* canvascursor(canvas, "hidden" | "normal") */
+        /* canvascursor(canvas, "hidden" | "normal" | "hresize") */
         if (!petersburg_arity(name, value_count, 2) ||
             !petersburg_expect_integer(values, 0, &id) ||
             !petersburg_expect_string(values, 1, &mode))
         {
-            fprintf(stderr, "USSR: %s expects a canvas and \"hidden\" or \"normal\"\n", name);
+            fprintf(stderr, "USSR: %s expects a canvas and \"hidden\", \"normal\" or \"hresize\"\n", name);
             return -1;
         }
         widget = petersburg_find(id);
@@ -5127,6 +5150,14 @@ int ussr_petersburg_dispatch(
             return -1;
         }
         widget->hide_cursor = strcmp(mode, "hidden") == 0;
+        widget->resize_cursor = strcmp(mode, "hresize") == 0;
+        if (widget->motion_inside)
+        {
+            petersburg_widget_t *window = petersburg_find(petersburg_window_of(widget));
+            if (window != NULL && window->native_window != NULL)
+                petersburg_apply_cursor(window, window->native_window,
+                                        widget->hide_cursor, widget->resize_cursor);
+        }
         *out = ussr_integer(0);
         return 1;
     }
@@ -5311,6 +5342,13 @@ void ussr_petersburg_cleanup(void)
         free(petersburg_fonts[petersburg_font_count].data);
         free(petersburg_font_paths[petersburg_font_count]);
     }
+#ifndef MOSCOW_GUI_SHIM_H
+    if (petersburg_hresize_cursor != NULL)
+    {
+        glfwDestroyCursor(petersburg_hresize_cursor);
+        petersburg_hresize_cursor = NULL;
+    }
+#endif
     if (petersburg_initialized)
         glfwTerminate();
     petersburg_initialized = 0;

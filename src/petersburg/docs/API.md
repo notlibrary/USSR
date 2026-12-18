@@ -48,7 +48,7 @@ a diagnostic.
 | `loadfont(path)` | Font file path | Font handle `1..64`, the same for the same path, or `0` when it cannot be used |
 | `fontwidth(font, size, text)` / `fontheight(font, size)` | Font handle, pixels per em, and text | Advance width of the text (a real) / line height (ascent + descent + line gap, an integer) in pixels; sizes are rounded to whole pixels as drawing does |
 | `canvascount(canvas)` | Canvas | Number of retained shapes |
-| `canvascursor(canvas, mode)` | Canvas, `"hidden"` or `"normal"` | Zero; `"hidden"` hides the system cursor while it is over the canvas, for programs that draw their own |
+| `canvascursor(canvas, mode)` | Canvas, `"hidden"`, `"normal"`, or `"hresize"` | Zero; `"hresize"` shows a horizontal resize cursor. `"hidden"` hides the system cursor while it is over the canvas, for programs that draw their own |
 | `setmodal(window, on)` | Window handle, boolean | Zero; while a modal window is open the other windows take no input, and a click on one brings the modal window to the front |
 | `buttonicon(button, picture)` | Button handle, `"folder"`, `"disk"`, `"pointer"` or a P6 PPM path | Zero; draws the picture in toolbar buttons; magenta (255, 0, 255) in a PPM is transparent |
 | `buttonhint(button, text)` | Button handle, tooltip text | Zero; shows the text while the pointer is held over the button |

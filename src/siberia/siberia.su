@@ -2992,6 +2992,18 @@ sb_col_at(r): x left [
     ]
 ]
 
+# Hit the divider within four pixels on either side of a column boundary.
+sb_header_divider(r): x y [
+    set(r): -1
+    if(_): {y < SB_BARH || y >= SB_BARH + SB_ROWH || x < SB_HEADW} [ return(r): r ]
+    set(left): sb_left?
+    sb_col_at(col): {x - 5} left
+    if(_): {col < left || col >= SB_COLS - 1} [ return(r): r ]
+    sb_col_offset(edge): left {col + 1}
+    add(edge): edge SB_HEADW
+    if(_): {x >= edge - 4 && x <= edge + 4} [ set(r): col ]
+]
+
 sb_visible_cols(r): w [
     set(left): sb_left?
     sb_col_at(end): {w - PSB_THICK} left
@@ -3513,6 +3525,8 @@ sb_sheet_click(r): x y double [
     if(_): onbar [ return(_): r ]
     if(_): {x < SB_HEADW || y < SB_BARH} [ return(_): r ]
     sb_col_at(col): x left
+    sb_header_divider(divider): x y
+    if(_): {divider >= 0} [ set(col): divider ]
     str_trunc(k): {(y - gy) / SB_ROWH}
     set(row): {top + k}
     if(_): {row >= SB_ROWS || col >= SB_COLS} [ return(_): r ]
@@ -3980,6 +3994,14 @@ sb_tools_refresh(r): [
 
 sb_app_motion(result): canvas x y [
     mouseheld(held): canvas
+    set(mode): sb_mode?
+    if(_): {mode != "pad"} [
+        sb_header_divider(divider): x y
+        set(cursor): "normal"
+        set(resizing): sb_resize_col?
+        if(_): {divider >= 0 || (held = 1 && resizing >= 0 && x >= 0)} [ set(cursor): "hresize" ]
+        try(_): "canvascursor" canvas cursor
+    ]
     sbmotion(_): x y {held = 1}
 ]
 
