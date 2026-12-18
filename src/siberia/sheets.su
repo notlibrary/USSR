@@ -24,7 +24,8 @@ sbs_state(r): [
     set(r): 0
     vec(v): ""
     set(rows): sb_rows?
-    new(s): "SbSheet" "Sheet1" rows -1 -1 0 0 0 0 -1 -1
+    btree(widths):
+    new(s): "SbSheet" "Sheet1" rows -1 -1 0 0 0 0 -1 -1 widths
     push(_): v s
     set(sb_sheets): v!
     set(sb_sheet): 0!
@@ -113,6 +114,7 @@ sbs_load(r): i [
     set(sb_sheet): i!
     set(sb_edit): false!
     set(sb_drag): false!
+    set(sb_resize_col): -1!
 ]
 
 sbs_new_rows(r): [
@@ -140,7 +142,8 @@ sbsheetadd(r): name [
         ]
     ]
     sbs_new_rows(rows):
-    new(s): "SbSheet" name rows -1 -1 0 0 0 0 -1 -1
+    btree(widths):
+    new(s): "SbSheet" name rows -1 -1 0 0 0 0 -1 -1 widths
     push(_): v s
     set(r): n
 ]

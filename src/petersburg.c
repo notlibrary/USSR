@@ -1453,6 +1453,12 @@ static unsigned char *petersburg_builtin_icon(const char *name, int *width,
     int bold = strcmp(name, "cell-bold") == 0;
     int italic = strcmp(name, "cell-italic") == 0;
     int fill = strcmp(name, "cell-fill") == 0;
+    int clear_format = strcmp(name, "cell-clear-format") == 0;
+    int clone_format = strcmp(name, "cell-clone-format") == 0;
+    static const char *const eraser[7] = {
+        "   XXX ", "  X..XX", " X..X X", "X..X X ", "XX.XX  ", " XXX   ", "   XXXX"};
+    static const char *const clone[7] = {
+        "XXXX   ", "X..X   ", "X.XXXXX", "X.X...X", "XXX...X", "  X...X", "  XXXXX"};
     int ink_icon = strncmp(name, "font-color:", 11) == 0 && strlen(name) == 17;
     int swatch = strncmp(name, "swatch:", 7) == 0 && strlen(name) == 13;
     unsigned ink_rgb = 0;
@@ -1512,7 +1518,8 @@ static unsigned char *petersburg_builtin_icon(const char *name, int *width,
         }
     }
     if (!folder && !disk && !pointer && !sigma && !az && !za &&
-        !bold && !italic && !fill && !ink_icon && !swatch)
+        !bold && !italic && !fill && !ink_icon && !swatch &&
+        !clear_format && !clone_format)
         return NULL;
     p = calloc(W * H, 4);
     if (p == NULL)
@@ -1522,7 +1529,19 @@ static unsigned char *petersburg_builtin_icon(const char *name, int *width,
         {
             unsigned char *q = p + (y * W + x) * 4;
             unsigned r = 0, g = 0, b = 0, a = 0;
-            if (bold || italic || fill || ink_icon || swatch)
+            if (clear_format || clone_format)
+            {
+                char glyph = ' ';
+                if (x >= 2 && x < 16 && y >= 2 && y < 16)
+                    glyph = (clear_format ? eraser : clone)[(y - 2) / 2][(x - 2) / 2];
+                unsigned rgb = glyph == 'X' ? 0x26354a :
+                               glyph == '.' ? (clear_format ? 0xe69bb1 : 0x9fcaff) : 0xf4f4f4;
+                r = (rgb >> 16) & 255;
+                g = (rgb >> 8) & 255;
+                b = rgb & 255;
+                a = 255;
+            }
+            else if (bold || italic || fill || ink_icon || swatch)
             {
                 unsigned rgb = swatch ? ink_rgb : 0xf4f4f4;
                 if (y >= 2 && y < 16)

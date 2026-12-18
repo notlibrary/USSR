@@ -60,6 +60,14 @@ the current cell or selection. The color dialog takes red, green, and blue
 values from 0 to 255. Ctrl+Z undoes a formatting change. ODS and FODS
 retain these styles. CSV stores cell contents only.
 
+Use the eraser icon (**Clear format**) to reset the selected cells' styles.
+Use the overlapping-cells icon (**Clone format**) to apply the style of
+the active cell from your last formatting change to the current selection.
+Both actions preserve values and formulas and support Undo.
+
+Drag a column heading left or right to resize it. Widths are tracked
+separately for each sheet during the current session.
+
 ## Sheets
 
 A workbook has one or more sheets, shown as tabs under the grid.

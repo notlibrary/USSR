@@ -35,6 +35,15 @@ sbf_apply(r): change color [
         set(bits): {(color + 1) << 27}
     ]
     if(_): {(change = "bold" || change = "italic") && (old & mask) != 0} [ set(bits): 0 ]
+    if(_): {change = "clear" || change = "clone"} [
+        set(mask): {(1 << 52) - 1}
+        set(bits): 0
+        if(_): {change = "clone"} [
+            set(bits): sb_last_style?
+            if(_): {bits < 0} [ return(r): 0 ]
+        ]
+    ]
+    set(changed): false
     sbe_bounds(bounds):
     at(row): bounds 0
     at(first): bounds 1
@@ -52,10 +61,17 @@ sbf_apply(r): change color [
                 sbm_record(_): row col old style
                 sbf_store(_): index style
                 set(sb_dirty): true!
+                set(changed): true
             ]
             add(col): col 1
         ]
         add(row): row 1
+    ]
+    if(_): {changed && change != "clear" && change != "clone"} [
+        set(index): {active_row * SB_COLS + active_col}
+        sb_cell(cell): index
+        getf(style): cell "style"
+        set(sb_last_style): style!
     ]
 ]
 
@@ -199,7 +215,7 @@ sbf_fonts(r): [
     push(_): r f
 ]
 
-sbf_draw_text(r): x y text color style numeric [
+sbf_draw_text(r): x y text color style numeric colw [
     set(fonts): sb_cell_fonts?
     at(font): fonts {style & 3}
     if(_): {font = 0} [ set(font): sb_uifont? ]
@@ -207,19 +223,19 @@ sbf_draw_text(r): x y text color style numeric [
         set(canvas): sb_canvas?
         fontwidth(width): font SB_UIPX text
         len(n): text
-        while(_): {n > 0 && width > SB_COLW - 8} [
+        while(_): {n > 0 && width > colw - 8} [
             utf8_prev(n): text n
             slice(text): text 0 n
             fontwidth(width): font SB_UIPX text
         ]
-        if(_): numeric [ set(x): {x + SB_COLW - 8 - width} ]
+        if(_): numeric [ set(x): {x + colw - 8 - width} ]
         canvasfonttext(r): canvas x y text color font SB_UIPX
     ]
     else(_): [
-        sb_fit(text): text {SB_COLW - 8}
+        sb_fit(text): text {colw - 8}
         if(_): numeric [
             sb_ui_width(width): text
-            set(x): {x + SB_COLW - 8 - width}
+            set(x): {x + colw - 8 - width}
         ]
         sb_ui_text(r): x y text color
     ]
