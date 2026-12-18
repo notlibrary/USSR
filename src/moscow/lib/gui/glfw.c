@@ -78,7 +78,7 @@ static struct
     int hint_decorated;
     int cursor_x, cursor_y;
     int drawn_cursor_x, drawn_cursor_y;
-    int cursor_drawn, cursor_dirty;
+    int cursor_drawn, cursor_dirty, drawn_cursor_resize;
     int buttons;
     GLFWwindow *pressed;    /* where the button went down */
     GLFWwindow *dragging;
@@ -528,6 +528,13 @@ static const char *glfw_arrow[19] = {
     "X...X..X", "X..XX..X", "X.X  X..X", "XX   X..X", "     X..X", "      XX"
 };
 
+static const char *glfw_resize_arrow[19] = {
+    "    X         X", "   XX         XX", "  X.X         X.X",
+    " X..XXXXXXXXXXX..X", "X.................X", " X..XXXXXXXXXXX..X",
+    "  X.X         X.X", "   XX         XX", "    X         X",
+    "", "", "", "", "", "", "", "", "", ""
+};
+
 static uint32_t glfw_screen_pixel(uint32_t color)
 {
     if (glfw.lfb_bgrx)
@@ -541,13 +548,17 @@ static uint32_t glfw_screen_pixel(uint32_t color)
 static void glfw_pointer(void)
 {
     int r, c;
+    const char **shape;
+    int resize = glfw.cursor_window != NULL &&
+                 glfw.cursor_window->cursor_mode == GLFW_CURSOR_HRESIZE;
     if (glfw.cursor_drawn)
     {
+        shape = glfw.drawn_cursor_resize ? glfw_resize_arrow : glfw_arrow;
         for (r = 0; r < 19 && glfw.drawn_cursor_y + r < glfw.height; ++r)
-            for (c = 0; glfw_arrow[r][c] && glfw.drawn_cursor_x + c < glfw.width; ++c)
+            for (c = 0; shape[r][c] && glfw.drawn_cursor_x + c < glfw.width; ++c)
             {
                 int x = glfw.drawn_cursor_x + c, y = glfw.drawn_cursor_y + r;
-                if (glfw_arrow[r][c] != ' ')
+                if (x >= 0 && y >= 0 && shape[r][c] != ' ')
                     glfw.lfb[(size_t)y * glfw.lfb_stride + x] =
                         glfw_screen_pixel(glfw.screen[(size_t)y * glfw.width + x]);
             }
@@ -557,15 +568,17 @@ static void glfw_pointer(void)
     if (glfw.cursor_window != NULL &&
         glfw.cursor_window->cursor_mode == GLFW_CURSOR_HIDDEN)
         return;
-    glfw.drawn_cursor_x = glfw.cursor_x;
-    glfw.drawn_cursor_y = glfw.cursor_y;
+    glfw.drawn_cursor_x = glfw.cursor_x - (resize ? 9 : 0);
+    glfw.drawn_cursor_y = glfw.cursor_y - (resize ? 4 : 0);
+    glfw.drawn_cursor_resize = resize;
     glfw.cursor_drawn = 1;
+    shape = resize ? glfw_resize_arrow : glfw_arrow;
     for (r = 0; r < 19; ++r)
-        for (c = 0; glfw_arrow[r][c] != '\0'; ++c)
+        for (c = 0; shape[r][c] != '\0'; ++c)
         {
-            int x = glfw.cursor_x + c, y = glfw.cursor_y + r;
-            char k = glfw_arrow[r][c];
-            if (k == ' ' || x >= glfw.width || y >= glfw.height)
+            int x = glfw.drawn_cursor_x + c, y = glfw.drawn_cursor_y + r;
+            char k = shape[r][c];
+            if (k == ' ' || x < 0 || y < 0 || x >= glfw.width || y >= glfw.height)
                 continue;
             glfw.lfb[(size_t)y * glfw.lfb_stride + x] = k == 'X' ? 0x000000 : 0xffffff;
         }
@@ -1005,7 +1018,8 @@ int glfwGetInputMode(GLFWwindow *w, int mode)
 void glfwSetInputMode(GLFWwindow *w, int mode, int value)
 {
     if (mode == GLFW_CURSOR &&
-        (value == GLFW_CURSOR_NORMAL || value == GLFW_CURSOR_HIDDEN))
+        (value == GLFW_CURSOR_NORMAL || value == GLFW_CURSOR_HIDDEN ||
+         value == GLFW_CURSOR_HRESIZE))
     {
         w->cursor_mode = value;
         glfw.cursor_dirty = 1;
