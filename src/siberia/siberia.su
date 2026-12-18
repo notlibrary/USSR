@@ -83,7 +83,7 @@ $ifdef SB_PAD
 $endif
     struct(SbParse): "toks:vector" "pos:number"
     struct(SbRow): "cells:vector"
-    struct(SbSheet): "name:string" "rows:vector" "maxrow:number" "maxcol:number" "row:number" "col:number" "top:number" "left:number" "arow:number" "acol:number"
+    struct(SbSheet): "name:string" "rows:vector" "maxrow:number" "maxcol:number" "row:number" "col:number" "top:number" "left:number" "arow:number" "acol:number" "widths:any"
     sbstate(r):
 ]
 
@@ -114,6 +114,10 @@ sbstate(r): [
     push(_): cell_fonts 0
     set(sb_cell_fonts): cell_fonts!
     set(sb_rgb_busy): false!
+    set(sb_last_style): -1!
+    set(sb_resize_col): -1!
+    set(sb_resize_x): 0!
+    set(sb_resize_width): SB_COLW!
     set(sb_filemenu): 0!
     set(sb_drag): false!
     # a scrollbar thumb being dragged: "v", "h" (the sheet), "p" (the
@@ -2952,8 +2956,46 @@ sb_visible_rows(r): h [
     if(_): {r < 1} [ set(r): 1 ]
 ]
 
+sb_widths(r): [
+    set(sheets): sb_sheets?
+    set(cur): sb_sheet?
+    at(sheet): sheets cur
+    getf(r): sheet "widths"
+]
+
+sb_col_width(r): col [
+    sb_widths(widths):
+    btget(r): widths col SB_COLW
+]
+
+# Pixel offset of a column edge, relative to the first visible column.
+sb_col_offset(r): first end [
+    sb_widths(widths):
+    set(r): 0
+    while(_): {first < end} [
+        btget(width): widths first SB_COLW
+        add(r): r width
+        add(first): first 1
+    ]
+]
+
+sb_col_at(r): x left [
+    sb_widths(widths):
+    set(r): left
+    set(rem): {x - SB_HEADW}
+    if(_): {rem < 0} [ return(r): {left - 1} ]
+    while(_): {r < SB_COLS} [
+        btget(width): widths r SB_COLW
+        if(_): {rem < width} [ return(r): r ]
+        set(rem): {rem - width}
+        add(r): r 1
+    ]
+]
+
 sb_visible_cols(r): w [
-    str_trunc(r): {(w - SB_HEADW - PSB_THICK) / SB_COLW}
+    set(left): sb_left?
+    sb_col_at(end): {w - PSB_THICK} left
+    set(r): {end - left}
     if(_): {r < 1} [ set(r): 1 ]
 ]
 
@@ -2963,7 +3005,6 @@ sb_reveal(r): [
     at(w): size 0
     at(h): size 1
     sb_visible_rows(vr): h
-    sb_visible_cols(vc): w
     set(row): sb_row?
     set(col): sb_col?
     set(top): sb_top?
@@ -2971,7 +3012,12 @@ sb_reveal(r): [
     if(_): {row < top} [ set(top): row ]
     if(_): {row >= top + vr} [ set(top): {row - vr + 1} ]
     if(_): {col < left} [ set(left): col ]
-    if(_): {col >= left + vc} [ set(left): {col - vc + 1} ]
+    sb_col_offset(edge): left {col + 1}
+    while(_): {left < col && edge > w - SB_HEADW - PSB_THICK} [
+        sb_col_width(width): left
+        set(edge): {edge - width}
+        add(left): left 1
+    ]
     set(sb_top): top!
     set(sb_left): left!
     set(r): 0
@@ -3024,9 +3070,10 @@ sb_sheet_draw(r): [
         if(_): {sr0 < top} [ set(sr0): top ]
         if(_): {sc0 < left} [ set(sc0): left ]
         if(_): {sr1 >= sr0 && sc1 >= sc0} [
-            set(sx): {SB_HEADW + (sc0 - left) * SB_COLW}
+            sb_col_offset(sx): left sc0
+            add(sx): sx SB_HEADW
             set(sy): {SB_BARH + SB_ROWH + (sr0 - top) * SB_ROWH}
-            set(sw): {(sc1 - sc0 + 1) * SB_COLW}
+            sb_col_offset(sw): sc0 {sc1 + 1}
             set(sh): {(sr1 - sr0 + 1) * SB_ROWH}
             if(_): {sx + sw > w} [ set(sw): {w - sx} ]
             if(_): {sy + sh > h - SB_FOOTH} [ set(sh): {h - SB_FOOTH - sy} ]
@@ -3038,22 +3085,23 @@ sb_sheet_draw(r): [
     ]
     # headers
     sb_visible_rows(vr): h
-    sb_visible_cols(vc): w
     set(gy): {SB_BARH + SB_ROWH}
     canvasfill(_): canvas 0 SB_BARH w SB_ROWH 15329769
     canvasfill(_): canvas 0 SB_BARH SB_HEADW {h - SB_BARH - SB_FOOTH} 15329769
     set(c): 0
-    while(_): {c <= vc && left + c < SB_COLS} [
-        set(x): {SB_HEADW + c * SB_COLW}
+    set(x): SB_HEADW
+    while(_): {x < w - PSB_THICK && left + c < SB_COLS} [
+        sb_col_width(colw): {left + c}
         sb_colname(cn): {left + c}
         sb_ui_width(cnw): cn
         set(fill): 15329769
         if(_): {left + c = col} [
-            canvasfill(_): canvas x SB_BARH SB_COLW SB_ROWH 13883606
+            canvasfill(_): canvas x SB_BARH colw SB_ROWH 13883606
         ]
-        str_trunc(cx): {x + (SB_COLW - cnw) / 2}
+        str_trunc(cx): {x + (colw - cnw) / 2}
         sb_ui_text(_): cx {SB_BARH + 3} cn 3355443
-        canvasline(_): canvas {x + SB_COLW} SB_BARH {x + SB_COLW} {h - SB_FOOTH} 14211288
+        canvasline(_): canvas {x + colw} SB_BARH {x + colw} {h - SB_FOOTH} 14211288
+        add(x): x colw
         set(c): {c + 1}
     ]
     set(k): 0
@@ -3075,14 +3123,16 @@ sb_sheet_draw(r): [
     set(k): 0
     while(_): {k <= vr && top + k < SB_ROWS} [
         set(c): 0
-        while(_): {c <= vc && left + c < SB_COLS} [
+        set(x): SB_HEADW
+        while(_): {x < w - PSB_THICK && left + c < SB_COLS} [
+            sb_col_width(colw): {left + c}
             set(ci): {(top + k) * SB_COLS + left + c}
             sb_cell(cell): ci
             getf(text): cell "text"
             getf(style): cell "style"
             set(fill): {(style >> 27) & SBF_COLOR_MASK}
             if(_): {fill > 0} [
-                canvasfill(_): canvas {SB_HEADW + c * SB_COLW + 1} {gy + k * SB_ROWH + 1} {SB_COLW - 1} {SB_ROWH - 1} {fill - 1}
+                canvasfill(_): canvas {x + 1} {gy + k * SB_ROWH + 1} {colw - 1} {SB_ROWH - 1} {fill - 1}
             ]
             if(_): {text != "" && (ci != index || editing != true)} [
                 sb_value(v): ci
@@ -3093,29 +3143,32 @@ sb_sheet_draw(r): [
                 if(_): ise [ set(color): 12592896 ]
                 set(ink): {(style >> 2) & SBF_COLOR_MASK}
                 if(_): {ink > 0} [ set(color): {ink - 1} ]
-                set(x): {SB_HEADW + c * SB_COLW + 4}
-                sbf_draw_text(_): x {gy + k * SB_ROWH + 3} s color style isn
+                set(tx): {x + 4}
+                sbf_draw_text(_): tx {gy + k * SB_ROWH + 3} s color style isn colw
             ]
+            add(x): x colw
             set(c): {c + 1}
         ]
         set(k): {k + 1}
     ]
     # the current cell
     if(_): {row >= top && col >= left} [
-        set(x): {SB_HEADW + (col - left) * SB_COLW}
+        sb_col_offset(x): left col
+        add(x): x SB_HEADW
+        sb_col_width(colw): col
         set(y): {gy + (row - top) * SB_ROWH}
         if(_): {editing = true} [
             set(buf): sb_buf?
-            canvasfill(_): canvas {x + 1} {y + 1} {SB_COLW - 1} {SB_ROWH - 1} 16777215
+            canvasfill(_): canvas {x + 1} {y + 1} {colw - 1} {SB_ROWH - 1} 16777215
             set(caret): sb_caret?
-            sbe_view(cv): buf caret {SB_COLW - 10}
+            sbe_view(cv): buf caret {colw - 10}
             at(shown): cv 0
             at(bw): cv 1
             sb_ui_text(_): {x + 4} {y + 3} shown 0
             canvasfill(_): canvas {x + 5 + bw} {y + 3} 1 16 0
         ]
-        canvasrect(_): canvas x y {SB_COLW + 1} {SB_ROWH + 1} 2192198
-        canvasrect(_): canvas {x + 1} {y + 1} {SB_COLW - 1} {SB_ROWH - 1} 2192198
+        canvasrect(_): canvas x y {colw + 1} {SB_ROWH + 1} 2192198
+        canvasrect(_): canvas {x + 1} {y + 1} {colw - 1} {SB_ROWH - 1} 2192198
     ]
     sb_sheet_bars_draw(_): w h
     sbs_draw_tabs(_): w h
@@ -3441,6 +3494,7 @@ sb_sheet_char(r): s [
 
 sb_sheet_click(r): x y double [
     set(r): 0
+    set(sb_resize_col): -1!
     set(top): sb_top?
     set(left): sb_left?
     set(gy): {SB_BARH + SB_ROWH}
@@ -3458,13 +3512,18 @@ sb_sheet_click(r): x y double [
     sb_sheet_bar_press(onbar): x y
     if(_): onbar [ return(_): r ]
     if(_): {x < SB_HEADW || y < SB_BARH} [ return(_): r ]
-    str_trunc(c): {(x - SB_HEADW) / SB_COLW}
+    sb_col_at(col): x left
     str_trunc(k): {(y - gy) / SB_ROWH}
     set(row): {top + k}
-    set(col): {left + c}
     if(_): {row >= SB_ROWS || col >= SB_COLS} [ return(_): r ]
     sb_sheet_commit(_):
     if(_): {y < gy} [
+        if(_): {double = false} [
+            sb_col_width(width): col
+            set(sb_resize_col): col!
+            set(sb_resize_x): x!
+            set(sb_resize_width): width!
+        ]
         set(last): sb_maxrow?
         if(_): {last < 0} [ set(last): 0 ]
         set(sb_col): col!
@@ -3513,12 +3572,10 @@ sb_sheet_drag(r): x y held [
     set(top): sb_top?
     set(left): sb_left?
     set(gy): {SB_BARH + SB_ROWH}
-    str_trunc(c): {(x - SB_HEADW) / SB_COLW}
+    sb_col_at(col): x left
     str_trunc(k): {(y - gy) / SB_ROWH}
-    if(_): {x < SB_HEADW} [ set(c): -1 ]
     if(_): {y < gy} [ set(k): -1 ]
     set(row): {top + k}
-    set(col): {left + c}
     if(_): {row < 0} [ set(row): 0 ]
     if(_): {col < 0} [ set(col): 0 ]
     if(_): {row > SB_ROWS - 1} [ set(row): {SB_ROWS - 1} ]
@@ -3536,9 +3593,34 @@ sb_sheet_drag(r): x y held [
     set(r): true
 ]
 
+# Returns true when a header drag changes a column's width.
+sb_resize_move(r): col x held [
+    set(r): false
+    if(_): {held = false} [ set(sb_resize_col): -1! return(r): r ]
+    set(origin): sb_resize_x?
+    set(original): sb_resize_width?
+    set(width): {original + x - origin}
+    if(_): {width < 32} [ set(width): 32 ]
+    if(_): {width > 768} [ set(width): 768 ]
+    sb_widths(widths):
+    btget(old): widths col SB_COLW
+    if(_): {old != width} [
+        btput(_): widths col width
+        set(r): true
+    ]
+]
+
 # the "motion" event: a drag over the sheet
 sbmotion(r): x y held [
     set(r): 0
+    set(col): sb_resize_col?
+    if(_): {col >= 0} [
+        uilock(_):
+        sb_resize_move(moved): col x held
+        if(_): moved [ sb_redraw(_): ]
+        uiunlock(_):
+        return(r): 0
+    ]
     set(bar): sb_bar?
     if(_): {bar != ""} [
         uilock(_):
@@ -3719,7 +3801,7 @@ sbtool(r): button [
         elif(_): {action = "sort-az" || action = "sort-za"} [
             sbe_sort_column(_): {action = "sort-az"}
         ]
-        elif(_): {action = "bold" || action = "italic"} [ sbf_apply(_): action 0 ]
+        elif(_): {action = "bold" || action = "italic" || action = "clear" || action = "clone"} [ sbf_apply(_): action 0 ]
         elif(_): {action = "fill" || action = "ink"} [
             uiunlock(_):
             sbf_choose(r): action button
@@ -3739,6 +3821,7 @@ $endif
 ]
 
 sbfocus(r): focused [
+    set(sb_resize_col): -1!
     set(sb_shift): false!
     set(sb_ctrl): false!
     set(sb_alt): false!
@@ -3832,6 +3915,10 @@ $endif
         try(_): "buttonicon" fill "cell-fill"
         sb_add_button(ink): bar "A" "Cell font color" "ink"
         try(_): "buttonicon" ink "font-color:0048ad"
+        sb_add_button(clear): bar "Clear format" "Clear selected cell formatting" "clear"
+        try(_): "buttonicon" clear "cell-clear-format"
+        sb_add_button(clone): bar "Clone format" "Apply the last cell format" "clone"
+        try(_): "buttonicon" clone "cell-clone-format"
         button(_): bar "|"
     ]
     sb_add_button(_): bar "?" "Help" "help"
