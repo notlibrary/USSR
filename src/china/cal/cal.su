@@ -20,10 +20,11 @@ cal_month(r): year month day weekday [
     while(_): {i <= days} [
         encode(d): i
         if(_): {i < 10} [ concat(d): " " d ]
+        if(_): {i = day} [ concat(d): "[" d "]" ]
         concat(line): line d
         set(col): {(col + 1) % 7}
         if(_): {col = 0 || i = days} [ print(_): line set(line): "" ]
-        else(_): [ concat(line): line " " ]
+        elif(_): {i != day || i >= 9} [ concat(line): line " " ]
         set(i): {i + 1}
     ]
     set(r): 0
