@@ -252,27 +252,29 @@ start:
         mov edi, val_single_user
         call env_set_z
 .input:
-        cmp dword [rbx + BI_UEFI], 1
-        je .uefi_usb
-        mov edi, val_input_legacy
-        call .input_status
-        mov esi, msg_boot_legacy
-        call boot_progress
-        jmp .devices_ready
-.uefi_usb:
         mov esi, msg_boot_usb_probe
         call boot_progress
         mov edi, ticks
         mov esi, xhci_trace
         call xhci_call
         mov [xhci_input], rax
-        test al, 2
+        call usb_drive_init
+        test byte [xhci_input], 2
         jz .usb_keyboard
         mov esi, msg_boot_usb_mouse
         call boot_progress
 .usb_keyboard:
         test byte [xhci_input], 1
         jnz .usb_ready
+        mov rbx, [boot_info]
+        cmp dword [rbx + BI_UEFI], 1
+        je .usb_missing
+        mov edi, val_input_legacy
+        call .input_status
+        mov esi, msg_boot_legacy
+        call boot_progress
+        jmp .devices_ready
+.usb_missing:
         mov edi, val_input_missing
         call .input_status
         mov esi, msg_boot_usb_missing
@@ -8466,14 +8468,14 @@ msg_boot_serial: db "Moscow runtime: serial ready", 10, 0
 msg_boot_keyboard: db "Moscow runtime: legacy keyboard probe complete", 10, 0
 msg_boot_usb:   db "Moscow runtime: xHCI USB keyboard ready", 10, 0
 msg_boot_usb_mouse: db "Moscow runtime: xHCI USB mouse ready", 10, 0
-msg_boot_legacy: db "Moscow runtime: legacy boot; xHCI probe skipped", 10, 0
-msg_boot_usb_probe: db "Moscow runtime: probing xHCI after UEFI handoff", 10, 0
+msg_boot_legacy: db "Moscow runtime: legacy boot; using legacy keyboard input", 10, 0
+msg_boot_usb_probe: db "Moscow runtime: probing xHCI root ports", 10, 0
 msg_boot_usb_missing: db "Moscow runtime: no xHCI USB boot keyboard", 10, 0
 msg_boot_usb_detail: db "  xHCI: ", 0
 env_single_user:   db "USSR_SINGLE_USER", 0
 val_single_user:   db "1", 0
 env_usb_input:     db "USSR_USB_INPUT", 0
-val_input_legacy:  db "legacy boot, xHCI probe skipped", 0
+val_input_legacy:  db "legacy keyboard", 0
 val_input_missing: db "no xHCI USB boot keyboard detected", 0
 val_input_usb:     db "xHCI USB keyboard detected", 0
 msg_boot_platform: db "Moscow runtime: platform ready", 10, 0

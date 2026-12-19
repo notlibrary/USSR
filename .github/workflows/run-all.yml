@@ -141,6 +141,9 @@ jobs:
       - name: Read the ISO's Joliet tree and boot record
         run: python3 src/moscow/tools/iso_test.py build/moscow/ussr.iso build/moscow/iso
 
+      - name: Flash and read back a QEMU USB disk
+        run: python3 src/moscow/tools/usb_storage_test.py
+
       # QEMU's software CPU: what the timeouts in qemu_test.py are set for
       - name: Test
         run: python3 src/moscow/tools/qemu_test.py

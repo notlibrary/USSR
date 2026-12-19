@@ -1506,6 +1506,7 @@ mo_syscalls(r): [
     k_syscall(_): "china_du" "sys_china_du"
     k_syscall(_): "china_copy" "sys_china_copy"
     k_syscall(_): "china_mount" "sys_china_mount"
+    k_syscall(_): "china_dd_check" "sys_china_dd_check"
     k_syscall(_): "shell_run" "sys_shell_run"
     k_syscall(_): "shell_compile" "sys_shell_compile"
     k_syscall(_): "help" "sys_help"

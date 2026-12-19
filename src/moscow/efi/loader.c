@@ -6,10 +6,10 @@
  *
  * It finds the Moscow image - the disk image whose sector 16 holds the
  * file table ("MOSCOWFS"), as ussr.img starts - through the firmware's
- * block devices: on a disk at its start, on a CD (the ISO) where its El
- * Torito BIOS entry, /boot/ussr.img, lies. Read through UEFI, the CD may
- * be on any controller. It loads the files the table lists (the NASM
- * USSR runtime first) from 1 MiB up, as boot.nasm does; from a CD the
+ * block devices: at the start of a raw Moscow disk image, or at the El
+ * Torito BIOS entry (/boot/ussr.img) of an ISO on optical or USB media.
+ * It loads the files the table lists (the NASM USSR runtime first)
+ * from 1 MiB up, as boot.nasm does; from an ISO it loads the
  * whole image too, wherever the firmware has room below 4 GiB, a RAM disk
  * (/dev/ram) the kernel takes as its root. The files and RAM disk are
  * EfiLoaderData, reserved in the memory map so the kernel's heap stays off
@@ -571,7 +571,7 @@ static int image_read(const image_t *img, u64 offset, UINTN n, void *dst)
 }
 
 /* a device holding the image: at its start (a disk), or where its El
- * Torito BIOS entry lies (a CD) */
+ * Torito BIOS entry lies (an optical ISO or an ISO flashed to USB) */
 static int image_on(EFI_BLOCK_IO_PROTOCOL *io, image_t *img)
 {
     u8 sector[2048];
@@ -588,7 +588,8 @@ static int image_on(EFI_BLOCK_IO_PROTOCOL *io, image_t *img)
         img->ram = 0;
         return 1;
     }
-    if (bs_ == 2048 && read_bytes(io, 17 * 2048, 2048, sector) && sector[0] == 0 &&
+    if ((bs_ == 512 || bs_ == 2048 || bs_ == 4096) &&
+        read_bytes(io, 17 * 2048, 2048, sector) && sector[0] == 0 &&
         same(sector + 1, "CD001", 5) && same(sector + 7, "EL TORITO SPECIFICATION", 23))
     {
         u32 catalog = *(u32 *)(sector + 71);

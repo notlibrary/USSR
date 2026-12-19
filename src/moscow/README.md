@@ -165,8 +165,22 @@ drive parameters identify the boot device as USB, Moscow copies the
 Belarus partition into RAM for `/dev/ram`. This root is writable for that
 boot, but its changes are lost at power-off; it needs enough contiguous
 RAM below 4 GiB. On other BIOS boot devices the root stays on the IDE or
-AHCI SATA disk. Native USB and NVMe storage drivers are not there yet.
-The installer writes only to virtual disks: QEMU's and VirtualBox's.
+AHCI SATA disk. Moscow exposes one USB mass-storage device connected
+directly to an xHCI root port at boot as `/dev/sdi`. The driver uses
+Bulk-Only Transport and SCSI logical unit zero with 512-byte sectors.
+USB hubs, hotplug, UAS, 4 KiB logical sectors and NVMe are outside its
+current support. The installer writes only to virtual disks: QEMU's and
+VirtualBox's.
+
+New UEFI-enabled `ussr.iso` builds include an EFI System Partition for
+raw writing to a USB drive. The same ISO still boots as optical media.
+For BIOS USB boot, use `ussr.img`. To write either image from Moscow,
+use China's [`dd` command](../china/README.md#flash-a-usb-drive).
+
+Test the USB write and read path against an emulated disk after building
+`ussr.img`:
+
+    python src/moscow/tools/usb_storage_test.py
 
 In VirtualBox: the ISO on an IDE (PIIX4) CD drive, a disk on the SATA
 (AHCI) controller, `install(_):` onto `/dev/sda`, then the ISO out and

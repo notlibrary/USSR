@@ -85,7 +85,7 @@ def boot_record(f):
     if catalog is None:
         return ["no El Torito boot record"]
     f.seek(catalog * SECTOR)
-    c = f.read(64)
+    c = f.read(SECTOR)
     wrong = []
     if c[0] != 1 or c[30:32] != b"\x55\xaa":
         wrong.append("the boot catalog has no validation entry")
@@ -104,6 +104,19 @@ def boot_record(f):
         wrong.append("the boot file has no boot sector")
     if int.from_bytes(head[12:16], "little") != lba:
         wrong.append("the boot information table does not say where the file is")
+    if c[64] in (0x90, 0x91) and c[65] == 0xef:
+        f.seek(0)
+        mbr = f.read(512)
+        esp_lba = int.from_bytes(c[104:108], "little") * (SECTOR // 512)
+        esp_blocks = int.from_bytes(c[102:104], "little")
+        partitions = (mbr[at:at + 16] for at in range(446, 510, 16))
+        if mbr[510:512] != b"\x55\xaa" or not any(
+            part[4] == 0xef
+            and int.from_bytes(part[8:12], "little") == esp_lba
+            and int.from_bytes(part[12:16], "little") == esp_blocks
+            for part in partitions
+        ):
+            wrong.append("the EFI boot image is not an MBR EFI System Partition")
     return wrong
 
 

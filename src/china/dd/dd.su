@@ -1,0 +1,67 @@
+$include "../common.su"
+
+dd_usage(r): [
+    china_error(r): "usage: dd if=FILE of=/dev/DISK [bs=BYTES (512..32768, multiple of 512)]"
+]
+
+init(r): argc argv [
+    set(source): ""
+    set(target): ""
+    set(block): 512
+    set(has_block): false
+    set(i): 0
+    while(_): {i < argc} [
+        at(arg): argv i
+        len(n): arg
+        if(_): {n < 4} [ dd_usage(r): return(r): r ]
+        slice(key): arg 0 3
+        slice(value): arg 3 {n - 3}
+        if(_): {key = "if=" && source = ""} [ set(source): value ]
+        elif(_): {key = "of=" && target = ""} [ set(target): value ]
+        elif(_): {key = "bs=" && has_block = false} [
+            china_number(block): value 32768
+            if(_): {block < 512 || block % 512 != 0} [ dd_usage(r): return(r): r ]
+            set(has_block): true
+        ]
+        else(_): [ dd_usage(r): return(r): r ]
+        set(i): {i + 1}
+    ]
+    if(_): {source = "" || target = ""} [ dd_usage(r): return(r): r ]
+    china_path(source): source
+    china_path(target): target
+    china_dd_check(problem): source target
+    if(_): {problem != ""} [ china_error(r): problem return(r): r ]
+    bsize(size): source
+    bsize(capacity): target
+    if(_): {size <= 0 || size % 512 != 0} [
+        china_error(r): "dd: input must be a nonempty file with a whole number of 512-byte sectors"
+        return(r): r
+    ]
+    if(_): {size > capacity} [
+        china_error(r): "dd: image is larger than the destination"
+        return(r): r
+    ]
+    set(offset): 0
+    while(_): {offset < size} [
+        set(count): block
+        if(_): {size - offset < count} [ set(count): {size - offset} ]
+        bread(bytes): source offset count 1
+        typeof(kind): bytes
+        if(_): {kind != "vector"} [
+            china_error(r): "dd: input read failed"
+            return(r): r
+        ]
+        len(n): bytes
+        if(_): {n != count} [ china_error(r): "dd: short input read" return(r): r ]
+        bwrite(written): target offset bytes 1
+        if(_): {written != count} [
+            china_error(r): "dd: destination write or flush failed"
+            return(r): r
+        ]
+        set(offset): {offset + count}
+    ]
+    encode(total): offset
+    concat(message): total " bytes written"
+    print(_): message
+    set(r): 0
+]

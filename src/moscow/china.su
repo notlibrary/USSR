@@ -129,3 +129,28 @@ sys_china_mount(r): args [
     str_from_int(sector): mo_base
     concat(r): mo_dev " on / (Belarus, sector " sector ")"
 ]
+
+# Validate the file and whole-disk destination before dd starts writing.
+sys_china_dd_check(r): args [
+    mo_arg(source): args 0 ""
+    mo_arg(target): args 1 ""
+    if(_): {mo_role != "ted"} [ return(r): "dd: writing raw disks requires the master admin" ]
+    mo_is_dev(input_raw): source
+    if(_): input_raw [ return(r): "dd: input must be a regular file" ]
+    mo_is_dev(raw): target
+    if(_): {raw = false || target = mo_dev || target = "/dev/ram"} [
+        return(r): "dd: destination must be a whole disk other than the active root or RAM disk"
+    ]
+    bsize(capacity): target
+    if(_): {capacity <= 0} [ return(r): "dd: destination disk is unavailable" ]
+    mo_fs(fs):
+    if(_): {fs = null} [ return(r): "dd: no root file system" ]
+    account_access(ok): fs source 4
+    if(_): {ok = false} [ return(r): "dd: cannot read input file" ]
+    bl_get(rec): fs source
+    typeof(kind): rec
+    if(_): {kind != "vector"} [ return(r): "dd: input file is unavailable" ]
+    at(kind): rec 0
+    if(_): {kind != "f"} [ return(r): "dd: input must be a regular file" ]
+    set(r): ""
+]
