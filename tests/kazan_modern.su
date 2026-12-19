@@ -1,4 +1,5 @@
 $include "../src/kazan/html.su"
+$include "../src/kazan/assets.su"
 
 # One small Wasm body with no locals. Cases here use single-byte sizes.
 check_wasm(r): source expected [
@@ -85,6 +86,21 @@ init(r): argc argv [
     check_wasm(_): "[65,1,4,64,65,1,5,11,65,0,11]" null
     check_wasm(_): "[65,7,65,0,4,64,26,65,7,11,11]" null
     check_wasm(_): "[65,128,128,128,128,8,11]" null
+    # Release fragments must not import executable markup or foreign links.
+    kz_dom(fragment): "<a href='/owner/project/releases/download/v1/app.zip' onclick='bad()'>App ZIP</a><a href='/other/project/releases/download/v1/bad.zip'>Other</a><a href='/owner/project/releases/download/v1/../bad.zip'>Traversal</a><script>bad()</script>"
+    vec(links): ""
+    kazan_release_links(_): fragment "/owner/project" links
+    len(count): links
+    if(_): {count != 1} [ fail(_): "Release fragment allowed an invalid target" ]
+    at(row): links 0
+    btget(children): row "children"
+    at(link): children 0
+    btget(attrs): link "attrs"
+    btget(href): attrs "href"
+    bthas(handler): attrs "onclick"
+    if(_): {href != "https://github.com/owner/project/releases/download/v1/app.zip" || handler} [
+        fail(_): "Release link was not isolated from its fragment"
+    ]
     print(_): "Kazan modern page tests passed."
     set(r): 0
 ]
