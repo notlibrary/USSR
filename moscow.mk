@@ -587,12 +587,14 @@ $(ISO): $(IMG) $(ISO_EFI) FORCE
 # the BIOS loads the boot sector and stage 2: 16 sectors of 512 (TOC_LBA);
 # the boot information table is written afterwards (boot_info.sh), as
 # xorriso cannot for a boot file this big
-# UEFI: a second El Torito entry, the EFI system partition image
+# UEFI: share the appended EFI partition with the El Torito entry so the
+# same ISO boots from optical media and from a USB disk in UEFI mode.
 	$(XORRISO) -as mkisofs -quiet -iso-level 3 -R -J -joliet-long -V USSR -o $@ \
 	    -graft-points -b boot/ussr.img -c boot/boot.catalog -no-emul-boot \
 	    -boot-load-size 16 \
-	    $(if $(ISO_EFI),-eltorito-alt-boot -e boot/efiboot.img -no-emul-boot) \
-	    "boot/ussr.img=$(IMG)" $(if $(ISO_EFI),"boot/efiboot.img=$(ESP_IMG)") "/=$(STAGE)"
+	    $(if $(ISO_EFI),-append_partition 2 0xef "$(ESP_IMG)" \
+	        -eltorito-alt-boot -e --interval:appended_partition_2:all:: -no-emul-boot) \
+	    "boot/ussr.img=$(IMG)" "/=$(STAGE)"
 	sh $(HERE)/tools/boot_info.sh $@
 	@echo "build/moscow/ussr.iso: $$(wc -c < $@) bytes"
 iso: $(ISO)

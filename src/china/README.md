@@ -27,6 +27,7 @@ current Belarus directory unless they start with `/`.
 | `kill` | `TASK_ID`, stop a Moscow task |
 | `ls`, `tree` | `[PATH]`, default current directory |
 | `df` | Report Belarus root capacity |
+| `dd` | `if=FILE of=/dev/DISK [bs=BYTES]`, write a binary image to a whole disk |
 | `du` | `[PATH]`, total logical file bytes under the path |
 | `mount` | Show the active Belarus root and its start sector |
 | `dmesg` | Show the runtime and kernel boot log captured before Rush starts, up to 4 KiB |
@@ -43,6 +44,23 @@ current Belarus directory unless they start with `/`.
 | `touch` | `FILE`, create an empty file if absent and preserve an existing file |
 | `wc` | `FILE`, count text lines (including a final unterminated line) and bytes |
 | `make` | `[TARGET]` or `FILE TARGET` in one string. Defaults to `Makefile` and `all`. |
+
+### Flash a USB drive
+
+Connect the destination before Moscow starts. Use `bdevices(disks):` and
+`print(_): disks` in Rush to check the device name and capacity. Moscow
+assigns `/dev/sdi` to its xHCI USB mass-storage disk. Run as the master
+administrator and replace the example input path with the downloaded file.
+
+    dd(_): "if=/home/ted/Downloads/USSR.iso" "of=/dev/sdi" "bs=4096"
+
+The write starts at byte zero and overwrites the destination's partition
+table and data. Only use a disk you intend to erase. The input must be
+nonempty, a multiple of 512 bytes and no larger than the destination.
+`bs` defaults to 512 and accepts multiples of 512 through 32768.
+The active Belarus root and `/dev/ram` are refused. A successful
+USB write includes a cache flush. Wait for the byte count before removing
+the drive.
 
 ### Make
 

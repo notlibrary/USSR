@@ -1,6 +1,6 @@
-/* Polled xHCI boot-protocol input for Moscow. DMA uses the runtime's
- * low identity map. Select a keyboard and relative mouse on root ports
- * at boot. */
+/* Polled xHCI HID and bulk-only storage for Moscow. DMA uses the runtime's
+ * low identity map. Select a keyboard, relative mouse and disk on
+ * root ports at boot. */
 #include <stdint.h>
 #include "hid_mouse.h"
 
@@ -9,6 +9,7 @@ enum {
     CONFIG = 0x38, PORTSC = 0x400, PORT_STRIDE = 16,
     RUN = 1, RESET = 2, HALTED = 1, NOT_READY = 1 << 11,
     CONNECTED = 1, ENABLED = 2, PORT_RESET = 1 << 4, PORT_POWER = 1 << 9,
+    CONNECT_CHANGED = 1 << 17,
     PORT_WARM_RESET = 1u << 31,
     PORT_PRESERVE = PORT_POWER | (3 << 14) | (7 << 25),
     IMAN = 0, ERSTSZ = 8, ERSTBA = 0x10, ERDP = 0x18,
@@ -36,7 +37,8 @@ struct ring {
     unsigned next, cycle;
 };
 
-enum { KEYBOARD, MOUSE, INPUT_COUNT };
+enum { KEYBOARD, MOUSE, INPUT_COUNT, STORAGE = INPUT_COUNT, DEVICE_COUNT };
+enum { STORAGE_BYTES = 32 * 1024 };
 
 struct input_device {
     struct ring ring;
@@ -48,7 +50,7 @@ struct input_device {
 };
 
 struct controller {
-    struct ring command_ring, control_rings[INPUT_COUNT];
+    struct ring command_ring, control_rings[DEVICE_COUNT];
     volatile struct trb events[RING_COUNT] ALIGNED(512);
     struct {
         uint64_t base;
@@ -57,19 +59,19 @@ struct controller {
     uint64_t dcbaa[256] ALIGNED(64);
     uint64_t scratch_ptrs[SCRATCH_COUNT] ALIGNED(64);
     uint8_t scratch[SCRATCH_COUNT][4096] ALIGNED(4096);
-    volatile uint32_t output_contexts[INPUT_COUNT][32 * 16] ALIGNED(4096);
+    volatile uint32_t output_contexts[DEVICE_COUNT][32 * 16] ALIGNED(4096);
     uintptr_t operational, doorbells, interrupter;
     unsigned event_next, event_cycle, slots_kept;
 };
 
-static struct controller controllers[INPUT_COUNT];
+static struct controller controllers[DEVICE_COUNT];
 static struct controller *controller;
 static unsigned controllers_kept;
 static struct ring *control_ring;
 static struct input_device inputs[INPUT_COUNT];
 static struct mouse_layout mouse_report;
 static uint64_t mmio_directory[512] ALIGNED(4096);
-static uint64_t mmio_pages[INPUT_COUNT][512] ALIGNED(4096);
+static uint64_t mmio_pages[DEVICE_COUNT][512] ALIGNED(4096);
 static volatile uint32_t *output_context;
 static uint32_t input_context[33 * 16] ALIGNED(4096);
 static volatile uint8_t descriptor[CONFIG_BYTES] ALIGNED(1024);
@@ -81,6 +83,18 @@ static volatile uint64_t *clock_ticks;
 static uint64_t probe_start;
 static void (*trace)(const char *, uintptr_t);
 static unsigned completion_code;
+static struct {
+    struct controller *host;
+    struct ring in, out;
+    unsigned slot, in_dci, out_dci;
+    uintptr_t port;
+    uint32_t tag;
+    uint64_t sectors;
+    volatile uint8_t cbw[31] ALIGNED(64), csw[13] ALIGNED(64);
+    volatile uint8_t dma[STORAGE_BYTES * 2] ALIGNED(4096);
+} storage;
+
+static void service_input_event(struct controller *host, const struct trb *event);
 
 static void clear(volatile void *ptr, unsigned bytes)
 {
@@ -258,7 +272,11 @@ static int wait_event(unsigned type, volatile struct trb *request,
     uint64_t start = *clock_ticks;
     completion_code = 0;
     for (unsigned spin = 0; within(start, 50, spin); ++spin) {
-        if (take_event(controller, result) && event_type(result) == type) {
+        if (take_event(controller, result)) {
+            if (event_type(result) != type) {
+                service_input_event(controller, result);
+                continue;
+            }
             unsigned code = result->status >> 24;
             if (result->parameter == (uintptr_t)request) {
                 completion_code = code;
@@ -272,6 +290,7 @@ static int wait_event(unsigned type, volatile struct trb *request,
                 completion_code = code;
                 return 0;
             }
+            service_input_event(controller, result);
         }
         __asm__ volatile("pause");
     }
@@ -382,7 +401,192 @@ static int read_interrupt_endpoint(struct boot_interface *interface, unsigned ki
     return 1;
 }
 
-static unsigned configure_input(unsigned speed)
+/* An xHCI Normal TRB cannot cross a 64 KiB boundary. */
+static volatile uint8_t *storage_data(void)
+{
+    uintptr_t address = (uintptr_t)storage.dma;
+    if ((address & 65535) > 65536 - STORAGE_BYTES)
+        address = (address + 65535) & ~(uintptr_t)65535;
+    return (volatile uint8_t *)address;
+}
+
+/* Bulk-Only Transport, SCSI transparent command set, logical unit zero. */
+static int bulk(int in, volatile uint8_t *buffer, unsigned bytes)
+{
+    struct ring *ring = in ? &storage.in : &storage.out;
+    unsigned dci = in ? storage.in_dci : storage.out_dci;
+    volatile struct trb *request =
+        enqueue(ring, (uintptr_t)buffer, bytes, TYPE(NORMAL) | IOC | ISP);
+    ring_doorbell(storage.host, storage.slot, dci);
+    uint64_t start = *clock_ticks;
+    for (unsigned spin = 0; within(start, 500, spin); ++spin) {
+        struct trb event;
+        if (take_event(storage.host, &event)) {
+            if (event_type(&event) == TRANSFER_EVENT &&
+                (event.control >> 24) == storage.slot &&
+                ((event.control >> 16) & 31) == dci) {
+                return event.parameter == (uintptr_t)request &&
+                       (event.status >> 24) == SUCCESS &&
+                       (event.status & 0xffffff) == 0;
+            }
+            service_input_event(storage.host, &event);
+        }
+        __asm__ volatile("pause");
+    }
+    return 0;
+}
+
+static uint32_t load_word(const volatile uint8_t *bytes, int big_endian)
+{
+    uint32_t value = 0;
+    for (unsigned i = 0; i < 4; ++i)
+        value = (value << 8) | bytes[big_endian ? i : 3 - i];
+    return value;
+}
+
+static void store_le32(volatile uint8_t *bytes, uint32_t value)
+{
+    for (unsigned i = 0; i < 4; ++i)
+        bytes[i] = value >> (8 * i);
+}
+
+/* A command failure with a valid CSW leaves the transport synchronized.
+ * A transport failure retires the disk, keeping its DMA buffers reserved. */
+static int scsi(const uint8_t *cdb, unsigned length, unsigned bytes, int in)
+{
+    clear(storage.cbw, sizeof storage.cbw);
+    store_le32(storage.cbw, 0x43425355);
+    store_le32(storage.cbw + 4, ++storage.tag);
+    store_le32(storage.cbw + 8, bytes);
+    storage.cbw[12] = in ? 0x80 : 0;
+    storage.cbw[14] = length;
+    for (unsigned i = 0; i < length; ++i)
+        storage.cbw[15 + i] = cdb[i];
+
+    if (!bulk(0, storage.cbw, sizeof storage.cbw) ||
+        (bytes && !bulk(in, storage_data(), bytes)) ||
+        !bulk(1, storage.csw, sizeof storage.csw) ||
+        load_word(storage.csw, 0) != 0x53425355 ||
+        load_word(storage.csw + 4, 0) != storage.tag ||
+        storage.csw[12] > 1) {
+        storage.sectors = 0;
+        return -1;
+    }
+    return storage.csw[12] == 0 && load_word(storage.csw + 8, 0) == 0;
+}
+
+static unsigned configure_storage(unsigned speed, unsigned bytes, uintptr_t port)
+{
+    if (storage.slot || speed < 1 || speed == 2)
+        return 0;
+    unsigned in = 0, out = 0, in_packet = 0, out_packet = 0;
+    unsigned in_burst = 0, out_burst = 0, active = 0;
+    for (unsigned offset = 9; offset + 2 <= bytes;) {
+        unsigned length = descriptor[offset], type = descriptor[offset + 1];
+        if (length < 2 || length > bytes - offset)
+            return 0;
+        if (type == 4) {
+            if (in && out)
+                break;
+            in = out = 0;
+            active = length >= 9 && descriptor[offset + 3] == 0 &&
+                     descriptor[offset + 5] == 8 && descriptor[offset + 6] == 6 &&
+                     descriptor[offset + 7] == 0x50;
+        } else if (active && type == 5 && length >= 7 &&
+                   (descriptor[offset + 3] & 3) == 2) {
+            unsigned address = descriptor[offset + 2];
+            unsigned ep = address & 15, packet = le16(offset + 4), burst = 0;
+            if (!ep || (address & 0x70) || !packet ||
+                packet > (speed == 4 ? 1024u : speed == 3 ? 512u : 64u))
+                return 0;
+            if (speed == 4) {
+                unsigned next = offset + length;
+                if (next + 6 > bytes || descriptor[next] != 6 ||
+                    descriptor[next + 1] != 0x30 || descriptor[next + 2] > 15)
+                    return 0;
+                burst = descriptor[next + 2];
+            }
+            if (address & 0x80) {
+                in = 2 * ep + 1;
+                in_packet = packet;
+                in_burst = burst;
+            } else {
+                out = 2 * ep;
+                out_packet = packet;
+                out_burst = burst;
+            }
+        }
+        offset += length;
+    }
+    if (!in || !out)
+        return 0;
+
+    clear(input_context, sizeof input_context);
+    input_context[1] = 1u | (1u << in) | (1u << out);
+    uint32_t *slot_context = input_context + context_words;
+    unsigned last = in > out ? in : out;
+    slot_context[0] = (output_context[0] & ~(31u << 27)) | (last << 27);
+    slot_context[1] = output_context[1];
+    slot_context[2] = output_context[2];
+    ring_init(&storage.in);
+    ring_init(&storage.out);
+    endpoint(in, 6, in_packet, 0, in_burst, 0, &storage.in);
+    endpoint(out, 2, out_packet, 0, out_burst, 0, &storage.out);
+    struct trb event;
+    if (!command(CONFIGURE_ENDPOINT, (uintptr_t)input_context, slot << 24, &event) ||
+        !control(0, 9, descriptor[5], 0, 0))
+        return 0;
+    storage.host = controller;
+    storage.slot = slot;
+    storage.in_dci = in;
+    storage.out_dci = out;
+    storage.port = port;
+    write32(port, (read32(port) & PORT_PRESERVE) | CONNECT_CHANGED);
+
+    const uint8_t ready[6] = {0};
+    const uint8_t sense[6] = {3, 0, 0, 0, 18};
+    const uint8_t capacity[10] = {0x25};
+    int result = scsi(ready, sizeof ready, 0, 0);
+    if (result == 0 && scsi(sense, sizeof sense, 18, 1) == 1)
+        result = scsi(ready, sizeof ready, 0, 0);
+    if (result == 1 && scsi(capacity, sizeof capacity, 8, 1) == 1) {
+        uint32_t last_lba = load_word(storage_data(), 1);
+        if (last_lba != UINT32_MAX && load_word(storage_data() + 4, 1) == 512)
+            storage.sectors = (uint64_t)last_lba + 1;
+    }
+    trace("USB storage sectors", storage.sectors);
+    /* Keep the slot and buffers even if the medium was rejected. */
+    return 1u << STORAGE;
+}
+
+static int storage_transfer(uint64_t lba, uint8_t *buffer, unsigned sectors, int write)
+{
+    if (storage.sectors &&
+        (read32(storage.port) & (CONNECTED | ENABLED | CONNECT_CHANGED)) != (CONNECTED | ENABLED))
+        storage.sectors = 0;
+    if (!sectors || sectors > STORAGE_BYTES / 512 ||
+        lba >= storage.sectors || sectors > storage.sectors - lba)
+        return 0;
+    uint8_t cdb[10] = {
+        write ? 0x2a : 0x28, 0, lba >> 24, lba >> 16, lba >> 8, lba,
+        0, sectors >> 8, sectors, 0
+    };
+    unsigned bytes = sectors * 512;
+    if (write)
+        for (unsigned i = 0; i < bytes; ++i)
+            storage_data()[i] = buffer[i];
+    if (scsi(cdb, sizeof cdb, bytes, !write) != 1)
+        return 0;
+    if (write) {
+        const uint8_t sync_cache[10] = {0x35};
+        return scsi(sync_cache, sizeof sync_cache, 0, 0) == 1;
+    }
+    for (unsigned i = 0; i < bytes; ++i)
+        buffer[i] = storage_data()[i];
+    return 1;
+}
+
+static unsigned configure_input(unsigned speed, uintptr_t port)
 {
     clear(descriptor, 9);
     if (!control(0x80, 6, 0x200, 0, 9) || descriptor[0] != 9 ||
@@ -447,7 +651,7 @@ static unsigned configure_input(unsigned speed)
                  &inputs[kind].ring);
     }
     if (!last_dci)
-        return 0;
+        return configure_storage(speed, bytes, port);
     uint32_t *slot_context = input_context + context_words;
     input_context[1] = flags;
     slot_context[0] = (output_context[0] & ~(31u << 27)) | (last_dci << 27);
@@ -526,7 +730,8 @@ static unsigned enumerate(unsigned port, unsigned speed_id, unsigned speed, unsi
                 return 0;
         }
     }
-    return configure_input(speed);
+    return configure_input(speed, controller->operational + PORTSC +
+                           (port - 1) * PORT_STRIDE);
 }
 
 static void submit_report(struct input_device *device)
@@ -695,7 +900,7 @@ static unsigned start_controller(uintptr_t base, uint32_t address, uint16_t pci_
         if (attached) {
             ++controller->slots_kept;
             found |= attached;
-            if (inputs[KEYBOARD].slot && inputs[MOUSE].slot)
+            if (inputs[KEYBOARD].slot && inputs[MOUSE].slot && storage.slot)
                 break;
             continue;
         }
@@ -754,7 +959,7 @@ static unsigned probe(void)
                 continue;
             ++controllers_kept;
             found |= attached;
-            if (found == (1u << INPUT_COUNT) - 1)
+            if (controllers_kept == DEVICE_COUNT || found == (1u << DEVICE_COUNT) - 1)
                 goto ready;
         }
     }
@@ -857,31 +1062,35 @@ static void decode_report(const volatile uint8_t report[8], int gui)
         previous[i] = report[i + 2];
 }
 
+static void service_input_event(struct controller *host, const struct trb *event)
+{
+    if (event_type(event) != TRANSFER_EVENT)
+        return;
+    for (unsigned kind = 0; kind < INPUT_COUNT; ++kind) {
+        struct input_device *device = &inputs[kind];
+        if (device->controller != host || !device->slot ||
+            (event->control >> 24) != device->slot ||
+            ((event->control >> 16) & 31) != device->dci ||
+            event->parameter != (uintptr_t)device->request)
+            continue;
+        unsigned code = event->status >> 24, remaining = event->status & 0xffffff;
+        if (code != SUCCESS && code != SHORT_PACKET) {
+            device->slot = 0;
+            device->disconnected = 1;
+        } else if (remaining < device->length) {
+            device->received = device->length - remaining;
+        } else {
+            submit_report(device);
+        }
+        break;
+    }
+}
+
 static void service_events(struct controller *host)
 {
     struct trb event;
-    for (unsigned i = 0; i < RING_COUNT && take_event(host, &event); ++i) {
-        if (event_type(&event) != TRANSFER_EVENT)
-            continue;
-        for (unsigned kind = 0; kind < INPUT_COUNT; ++kind) {
-            struct input_device *device = &inputs[kind];
-            if (device->controller != host || !device->slot ||
-                (event.control >> 24) != device->slot ||
-                ((event.control >> 16) & 31) != device->dci ||
-                event.parameter != (uintptr_t)device->request)
-                continue;
-            unsigned code = event.status >> 24, remaining = event.status & 0xffffff;
-            if (code != SUCCESS && code != SHORT_PACKET) {
-                device->slot = 0;
-                device->disconnected = 1;
-            } else if (remaining < device->length) {
-                device->received = device->length - remaining;
-            } else {
-                submit_report(device);
-            }
-            break;
-        }
-    }
+    for (unsigned i = 0; i < RING_COUNT && take_event(host, &event); ++i)
+        service_input_event(host, &event);
 }
 
 static unsigned poll_keyboard(int gui)
@@ -938,16 +1147,22 @@ static uint64_t poll_mouse(void)
 /* Boot returns an input-device mask. A null timer polls the indicated
  * input. Modes 0 and 2 return console and GUI scan codes, respectively.
  * Mode 1 returns mouse buttons, signed X, Y and wheel, with bit 32 set.
- * Mode 3 clears keyboard state when switching between console and GUI. */
+ * Mode 3 clears keyboard state when switching between console and GUI.
+ * Mode 4 returns disk capacity in 512-byte sectors. Modes 5 and 6 read
+ * and write those sectors, using arg as the starting LBA. */
 __attribute__((section(".text.entry")))
-uint64_t xhci(volatile uint64_t *ticks, void (*log)(const char *, uintptr_t),
-              unsigned kind)
+uint64_t xhci(volatile uint64_t *ticks, uintptr_t arg, unsigned kind,
+              uint8_t *buffer, unsigned sectors)
 {
     if (ticks) {
         clock_ticks = ticks;
-        trace = log;
+        trace = (void (*)(const char *, uintptr_t))arg;
         return probe();
     }
+    if (kind == 4)
+        return storage.sectors;
+    if (kind == 5 || kind == 6)
+        return storage_transfer(arg, buffer, sectors, kind == 6);
     if (kind == 3) {
         pending_next = pending_count = previous_modifiers = 0;
         clear(previous, sizeof previous);

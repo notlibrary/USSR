@@ -25,7 +25,8 @@ IDE_DRIVES      equ 4                   ; /dev/hda .. /dev/hdd
 SATA_FIRST      equ IDE_DRIVES          ; /dev/sda, the drive table's 5th
 AHCI_MAX        equ 8                   ; SATA disks, /dev/sda .. /dev/sdh
 RAM_DRIVE       equ IDE_DRIVES + AHCI_MAX   ; /dev/ram
-ATA_DRIVES      equ RAM_DRIVE + 1
+USB_DRIVE       equ RAM_DRIVE + 1      ; /dev/sdi, xHCI mass storage
+ATA_DRIVES      equ USB_DRIVE + 1
 ATA_CHUNK       equ 64                  ; sectors per transfer (32 KiB)
 ATA_TIMEOUT     equ 20000000
 ; a drive record
@@ -532,6 +533,8 @@ cd_transfer:
 ; buffer, r8d = 1 to write -> CF set on an error. Keeps rbx, rbp, r12 ..
 ; r15. A SATA drive's go to ahci.inc.
 ata_transfer:
+        cmp edi, USB_DRIVE
+        je usb_transfer
         cmp edi, RAM_DRIVE
         je ram_transfer
         cmp edi, SATA_FIRST
@@ -655,6 +658,36 @@ ram_transfer:
         pop rax
         ret
 
+; Same inputs as ata_transfer. The driver's DMA buffers are private.
+usb_transfer:
+        push rdi
+        mov r9, rsi
+        mov rsi, rax                    ; LBA
+        lea edx, [r8d + 5]              ; xHCI modes 5 read, 6 write
+        mov r8d, ecx                    ; sector count
+        mov rcx, r9                     ; transfer buffer
+        xor edi, edi
+        call xhci_call
+        pop rdi
+        cmp eax, 1                     ; carry on failure
+        ret
+
+usb_drive_init:
+        xor edi, edi
+        mov edx, 4
+        call xhci_call
+        test rax, rax
+        jz .done
+        mov rdx, ata_drive + USB_DRIVE * ATAD_SIZE
+        mov qword [rdx + ATAD_PRESENT], 1
+        mov [rdx + ATAD_SECTORS], rax
+        lea rdi, [rdx + ATAD_MODEL]
+        mov esi, s_usb_disk
+        mov ecx, s_usb_disk_end - s_usb_disk
+        rep movsb
+.done:
+        ret
+
 ; rsi = string value (a device name) -> eax: the drive 0 .. 3, or -1
 ; when it is not a present disk. Keeps the others.
 ata_drive_of:
@@ -678,7 +711,11 @@ ata_drive_of:
         cmp byte [rsi + STR_BYTES + 5], 's'
         jne .none
         cmp eax, AHCI_MAX
-        jae .none
+        ja .none
+        jne .sata
+        mov eax, USB_DRIVE
+        jmp .known
+.sata:
         add eax, SATA_FIRST
         jmp .known
 .ide:
@@ -1201,6 +1238,11 @@ bi_bdevices:
         jb .named
         mov byte [dev_name + 5], 's'
         sub byte [dev_name + 7], SATA_FIRST
+        cmp ebx, USB_DRIVE
+        jne .check_ram_name
+        mov dword [dev_name + 4], '/sdi'
+        jmp .named
+.check_ram_name:
         cmp ebx, RAM_DRIVE
         jne .named
         mov dword [dev_name + 4], '/ram'
@@ -1228,6 +1270,11 @@ bi_bdevices:
         cmp ebx, SATA_FIRST
         jb .bus
         mov esi, s_sata
+        cmp ebx, USB_DRIVE
+        jne .check_ram_bus
+        mov esi, s_usb
+        jmp .bus
+.check_ram_bus:
         cmp ebx, RAM_DRIVE
         jne .bus
         mov esi, s_ram
@@ -1271,6 +1318,9 @@ s_virtual:      db "virtual", 0
 s_ata:          db "ATA", 0
 s_sata:         db "SATA", 0
 s_ram:          db "RAM", 0
+s_usb:          db "USB", 0
+s_usb_disk:     db "USB Mass Storage", 0
+s_usb_disk_end:
 e_bread:        db "bread(v): device lba [count [sector]]", 0
 e_bread_numbers: db "bread/bwrite/bcopy: bad lba, count or sector size", 0
 e_bwrite:       db "bwrite(n): device lba bytes [sector]", 0
