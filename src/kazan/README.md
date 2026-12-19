@@ -153,6 +153,11 @@ link. Kazan saves HTTP attachments and file types it cannot display to
 `~/Downloads` (`%USERPROFILE%\Downloads` on native Windows). If a filename
 is taken, Kazan adds a number before the extension.
 
+On a public GitHub Releases page, Kazan loads the release asset list
+under **Assets**. Double-click the filename to download it. Kazan reads
+only the download links from GitHub's same-origin asset fragment and
+blocks HTTPS redirects to HTTP.
+
 Click **Downloads** on the toolbar to see this session's files, their
 status, bytes received, total size when the server provides it, and
 current transfer speed. You can continue browsing while a download runs.
