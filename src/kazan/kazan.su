@@ -161,7 +161,13 @@ kazan_exchange(r): url method body encoding stream [
             set(method): "GET"
             set(body): ""
         ]
+        str_starts(secure): url "https://"
         kazan_resolve(url): url location
+        str_starts(next_secure): url "https://"
+        if(_): {secure && url != "" && next_secure = false} [
+            btput(_): r "error" "An HTTPS redirect to an insecure URL was blocked."
+            return(r): r
+        ]
         if(_): {url = ""} [
             btput(_): r "error" "The redirect target is an invalid or unsupported URL."
             return(r): r
@@ -214,7 +220,10 @@ kazan_response(r): response [
         set(html): {doctype || root || head || content}
     ]
     kz_prepare(doc): body html
-    if(_): html [ kazan_load_assets(_): doc url ]
+    if(_): html [
+        kazan_load_assets(_): doc url
+        kazan_release_assets(_): doc url
+    ]
     kz_finish(_): doc
     btput(_): r "document" doc
 ]
