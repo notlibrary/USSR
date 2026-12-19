@@ -2,7 +2,7 @@
 # while loading a stylesheet or script. A failed request leaves the DOM usable.
 $once
 
-kazan_asset_text(r): url script [
+kazan_asset_text(r): url kind [
     set(r): ""
     btree(opts):
     btput(_): opts "stream" true
@@ -12,8 +12,8 @@ kazan_asset_text(r): url script [
     set(jar): kazan_cookies?
     if(_): {jar != null} [ btput(_): opts "cookies" jar ]
     ryazan_fetch(response): "GET" url "Accept-Encoding: identity" "" opts
-    typeof(kind): response
-    if(_): {kind != "btree"} [ return(r): r ]
+    typeof(response_kind): response
+    if(_): {response_kind != "btree"} [ return(r): r ]
     btget(conn): response "stream"
     if(_): {conn = null} [ return(r): r ]
     btget(status): response "status"
@@ -21,9 +21,13 @@ kazan_asset_text(r): url script [
     str_lower(type): type
     ryazan_resp_header(encoding): response "content-encoding"
     str_lower(encoding): encoding
-    if(_): script [
+    if(_): {kind = "script"} [
         re_test(ok): "^(text|application)/(javascript|ecmascript)(;|$)" type
         set(limit): 16384
+    ]
+    elif(_): {kind = "fragment"} [
+        re_test(ok): "^text/(html|fragment\\+html)(;|$)" type
+        set(limit): 65536
     ]
     else(_): [
         re_test(ok): "^text/css(;|$)" type
@@ -74,7 +78,110 @@ kazan_load_assets(r): doc url [
         if(_): {origin != other} [ continue(_): ]
         set(requests): {requests + 1}
         btget(tag): node "tag"
-        kazan_asset_text(text): address {tag = "script"}
+    if(_): {tag = "#text"} [ return(r): 0 ]
+        kazan_asset_text(text): address tag
         btput(_): node "loaded" text
     ]
+]
+
+# GitHub's release assets are fetched by an include-fragment custom element.
+# Import only link labels and validated same-repository download targets.
+# Scripts, styles, forms and event attributes in the fragment stay inert.
+kazan_release_links(r): node repo out [
+    btget(tag): node "tag"
+    if(_): {tag = "#text"} [ return(r): 0 ]
+    if(_): {tag = "a"} [
+        btget(attrs): node "attrs"
+        btget(href): attrs "href" ""
+        concat(prefix): repo "/releases/download/"
+        str_starts(match): href prefix
+        if(_): {match = false} [
+            concat(prefix): repo "/archive/refs/tags/"
+            str_starts(match): href prefix
+        ]
+        if(_): match [
+            len(n): prefix
+            len(total): href
+            slice(tail): href n {total - n}
+            re_test(safe): "^[A-Za-z0-9._%+-]+(/[A-Za-z0-9._%+-]+)*$" tail
+            re_test(unsafe): "(^|/)\\.{1,2}(/|$)|%2e|%2f|%5c|%00" tail "i"
+            if(_): {safe && unsafe = false} [
+                kz_text_content(label): node
+                kz_space(label): label
+                str_trim(label): label
+                if(_): {label = ""} [ set(label): tail ]
+                kz_node(row): "p"
+                kz_node(link): "a"
+                btget(la): link "attrs"
+                concat(target): "https://github.com" href
+                btput(_): la "href" target
+                kz_append_text(_): link label
+                btget(children): row "children"
+                push(_): children link
+                push(_): out row
+            ]
+        ]
+        return(r): 0
+    ]
+    btget(children): node "children"
+    len(n): children
+    set(i): 0
+    while(_): {i < n} [
+        at(child): children i
+        kazan_release_links(_): child repo out
+        add(i): i 1
+    ]
+]
+
+kazan_release_walk(r): node repo details budget [
+    btget(tag): node "tag"
+    if(_): {tag = "#text"} [ return(r): 0 ]
+    if(_): {tag = "details"} [ set(details): node ]
+    if(_): {tag = "include-fragment"} [
+        btget(attrs): node "attrs"
+        btget(src): attrs "src" ""
+        kazan_resolve(url): "https://github.com/" src
+        concat(prefix): "https://github.com" repo "/releases/expanded_assets/"
+        str_starts(match): url prefix
+        if(_): {match = false} [ return(r): 0 ]
+        len(n): prefix
+        len(total): url
+        slice(tail): url n {total - n}
+        re_test(safe): "^[A-Za-z0-9._+-]+$" tail
+        btget(left): budget "left"
+        if(_): {safe = false || left <= 0} [ return(r): 0 ]
+        btput(_): budget "left" {left - 1}
+        kazan_asset_text(text): url "fragment"
+        if(_): {text = ""} [ return(r): 0 ]
+        kz_dom(root): text
+        vec(links): ""
+        kazan_release_links(_): root repo links
+        len(n): links
+        if(_): {n > 0} [
+            btput(_): node "children" links
+            if(_): {details != null} [
+                btget(da): details "attrs"
+                btput(_): da "open" ""
+            ]
+        ]
+        return(r): 0
+    ]
+    btget(children): node "children"
+    len(n): children
+    set(i): 0
+    while(_): {i < n} [
+        at(child): children i
+        kazan_release_walk(_): child repo details budget
+        add(i): i 1
+    ]
+]
+
+kazan_release_assets(r): doc url [
+    re_find(page): "^https://github\\.com(/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/releases(?:[/?]|$)" url
+    if(_): {page = null} [ return(r): 0 ]
+    at(repo): page 1
+    btget(root): doc "dom"
+    btree(budget):
+    btput(_): budget "left" 8
+    kazan_release_walk(r): root repo null budget
 ]
